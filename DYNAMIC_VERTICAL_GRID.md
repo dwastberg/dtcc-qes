@@ -481,7 +481,7 @@ record precision explicitly. Precision/tolerance switches rebuild the active
 solver, discard the other workspace and restart from zero.
 
 The [implementation and verification report](docs/precision-and-horizontal-verification.md)
-and [raw precision matrices](docs/data/precision-remedy/) include 16 float64
+and [raw precision matrices](docs/data/precision-remedy) include 16 float64
 cases and two new float32 controls per backend. All 32 float64 cases pass the
 full common N/2N/4N residual/vector/mask gate from zero, restoring accepted
 references for the eight finer-horizontal and four original 0.25 m vertical

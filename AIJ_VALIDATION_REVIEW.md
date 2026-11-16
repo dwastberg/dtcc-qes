@@ -1,7 +1,7 @@
 # Review of the AIJ validation, and where dtcc-qes should go next
 
 - **Date:** 2026-11-02
-- **Reviewed:** [`validation/AIJ_VALIDATION.md`](validation/AIJ_VALIDATION.md) (dtcc-qes `c9e31e8`, native policy `b26d15fd`), with `validation/DTCC_REQUESTS.md` and the native sources under `src/qes_core/winds/`.
+- **Reviewed:** [`experiments/validation/docs/AIJ_VALIDATION.md`](experiments/validation/docs/AIJ_VALIDATION.md) (dtcc-qes `c9e31e8`, native policy `b26d15fd`), with `experiments/validation/docs/DTCC_REQUESTS.md` and the native sources under `src/qes_core/winds/`.
 - **Reviewer:** Claude
 - **Asked for:** an honest opinion of the tool and its future. Can it be made more useful and more accurate without a large performance cost, or has the approach reached its limits? The state of the art was surveyed for this review (section 3).
 - **Evidence levels:** each claim is marked as one of three kinds:

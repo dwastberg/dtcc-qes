@@ -37,7 +37,7 @@ AIJ cases, `wake=3` scalar speed against thermistors, 2 m grid (Case C at 1 m):
 | Case D (100 m tower), hit rate / bias / MAE | 0.414 / −0.120 / 0.152 | 0.515 / −0.033 / 0.131 | |
 | Case C, change within 15 m when the central block doubles in height | +0.074 | +0.173 | +0.194 |
 
-Cases A and B (isolated buildings) are bit-identical. The result is stable under ±25 % on every constant. Measurements, gates and sensitivities: [validation/ACCURACY_RESULTS.md](../validation/ACCURACY_RESULTS.md), sections 2 and 5 to 8.
+Cases A and B (isolated buildings) are bit-identical. The result is stable under ±25 % on every constant. Measurements, gates and sensitivities: [experiments/validation/docs/ACCURACY_RESULTS.md](../experiments/validation/docs/ACCURACY_RESULTS.md), sections 2 and 5 to 8.
 
 ## Limits
 

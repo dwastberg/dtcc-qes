@@ -59,5 +59,5 @@ for upstream discussion, separate from the contaminated-reference reproduction.
 Tests include isolated-building controls, input-order reversal, calm/reused
 conditions, turning profiles and asymmetric mirror layouts. The implementation
 and measurement record are in `tests/native/check_symmetry.cpp`,
-`check_incident_reference.cpp`, and `validation/PHYSICS_BUG_FIX_RESULTS.md`
+`check_incident_reference.cpp`, and `experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md`
 in dtcc-qes. Public commit links can be added if this draft is submitted.

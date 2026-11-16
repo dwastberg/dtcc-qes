@@ -18,7 +18,7 @@ Current exact comparisons select schema 2; they skip only on a different recorde
 toolchain. Uncomputed archive floats remain zero, while runtime outputs use NaN.
 F5 modifies only actively limited stress tensors (with the mean wind held fixed);
 F6 modifies first-two-ground-layer derivatives and dependent turbulence fields.
-See [per-fix results](../validation/PHYSICS_BUG_FIX_RESULTS.md).
+See [per-fix results](../experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md).
 
 Wind-only `tests/fixtures/reference/{flat,one_building}` archives are unchanged.
 Their standard cardinal rectangular cases do not exercise F1's angle defect or

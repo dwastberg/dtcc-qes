@@ -38,7 +38,7 @@ class Parameterizations:
     of its aligned direction, so a whole zone appears between two wind
     directions. With a half-width h the zone has full strength up to 10 - h
     degrees and fades to nothing at 10 + h. ``0`` keeps the switch; ``2.5`` is
-    the validated value (``validation/ACCURACY_RESULTS.md``). Cell flags keep the
+    the validated value (``experiments/validation/docs/ACCURACY_RESULTS.md``). Cell flags keep the
     switch.
 
     ``tall_buildings=1`` (experimental, needs ``wake=3``) adds two things that

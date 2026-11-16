@@ -1,7 +1,7 @@
-"""Build dtcc-core City models of the AIJ pedestrian-wind benchmark cases A, B, D and E.
+"""Build dtcc-core City models of AIJ pedestrian-wind benchmark cases A through E.
 
-See ``validation/AIJ_CITY_MODELS.md`` (D, E) and ``validation/AIJ_AB_VALIDATION.md``
-(A, B) for the source data findings and modelling decisions. Every City is in
+See ``validation/README.md`` for execution and reference-data requirements.
+Every City is in
 full-scale metres in the AIJ measurement frame (origin at the centre of the
 reproduced area, or of the building in A and B), on flat ground at z = 0.
 """

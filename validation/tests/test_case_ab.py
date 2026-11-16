@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from aij import CASE_A_XLS, CASE_B_XLS, campaigns, case_ab, compare, cityutil, grids, runner, sampling, tables
+from aij import campaigns, CASE_A_XLS, CASE_B_XLS, case_ab, compare, cityutil, grids, runner, sampling, tables
 from aij.conventions import AB_DIRECTION, flow_vector
 from aij.runspec import AB_DOMAIN, RunSpec
 
@@ -99,9 +99,7 @@ def test_runspec():
         RunSpec("A", "0 deg.", 270.0)
     with pytest.raises(ValueError, match="downstream"):
         campaigns.case_d(0.0, downstream=100.0)
-    for name in ("ab_smoke", "ab_convergence", "ab_baseline", "ab_grid", "ab_sensitivity"):
-        specs = campaigns.campaign(name)
-        assert {s.case for s in specs} == {"A", "B"} and len({s.key for s in specs}) == len(specs)
+
 
 
 def test_reattachment():

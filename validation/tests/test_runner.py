@@ -41,8 +41,6 @@ def test_runspec_key():
     assert spec.key == campaigns.case_e("N", resolution=2.0).key
     assert spec.key != campaigns.case_e("N", resolution=1.0).key
     assert campaigns.case_d(45.0).direction == 225.0 and campaigns.case_d(45.0).min_detail is None
-    keys = [s.key for s in campaigns.campaign("convergence")]
-    assert len(keys) == len(set(keys)) == 32
     # Keys of stored runs must not change when campaigns move or grow.
     assert campaigns.case_d(0.0, resolution=2.0, turbulence=False).key == "3af75ea91b3dfde2"
 
@@ -61,7 +59,7 @@ def test_runspec_parameterizations():
 
 
 def test_baseline_campaign():
-    specs = campaigns.campaign("baseline")
+    specs = campaigns.baseline()
     assert len(specs) == 3 + 2 * 16
     assert all(s.max_iterations == 2000 and s.tolerance == campaigns.FIXED_WORK_TOLERANCE for s in specs)
     assert {s.state for s in specs if s.case == "E"} == {"before", "after"}

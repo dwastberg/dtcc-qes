@@ -148,7 +148,7 @@ Public `Parameterizations.street_canyon` remains 0–1. The private bridge requi
 explicit legacy solver control and rejects stacked canopy/wake/stopping
 prototypes. Its explicit turbulence allowance covers the original one-way
 height-based calculation. Failure injection defaults off and changes native
-identity when enabled. See [private validation usage](../validation/CANYON_EXPERIMENT.md).
+identity when enabled. See [private validation usage](../experiments/validation/docs/CANYON_EXPERIMENT.md).
 
 ## Compatibility and physical evidence
 

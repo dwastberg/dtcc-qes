@@ -1,7 +1,7 @@
 # Wake handling: investigation and decision
 
 - **Date:** 2026-11-11. Follows `FABEL_DESIGN_AND_ALGORITHM_REVIEW.md` (S4) and replaces its two wake options.
-- **Status:** implemented as opt-in `wake=3`, merged into `main` on 2026-11-13 (0.1.0b3). See [implementation and deviations](WAKE_UPDATE_V2.md) and [merged validation](validation/WAKE_UPDATE_V2_RESULTS.md). The historical prototype remains in `build/fabel-wake/` in the research checkout (section 9).
+- **Status:** implemented as opt-in `wake=3`, merged into `main` on 2026-11-13 (0.1.0b3). See [implementation and deviations](WAKE_UPDATE_V2.md) and [merged validation](experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md). The historical prototype remains in `build/fabel-wake/` in the research checkout (section 9).
 - **Evidence:** about 600 runs of AIJ Cases A, B, D and E at 2 m (A and B also at 1 m), plus 182 runs of one isolated building for continuity.
 
 ## 1. Decision

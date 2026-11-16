@@ -393,3 +393,9 @@ reporting false connections, lost spaces, closed passages and resolution
 warnings. Unsupported terrain, roof-crossing layers and mask disagreement
 remain explicitly unavailable. Limits produce `budget_limited`, never a pass.
 The check does not change geometry or certify pedestrian accessibility.
+
+Reusable development utilities for evidence, experiment supervision, paired
+scoring and field diagnostics live in
+[tools/experiment_tools](tools/experiment_tools/README.md), with unit tests in
+`tests/experiment_tools/`. Recorded experiments remain in the local, Git-ignored
+`experiments/` directory.

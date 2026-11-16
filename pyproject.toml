@@ -27,14 +27,14 @@ build-dir = "build/{wheel_tag}"
 sdist.include = [
     "/src/**", "/tests/**", "/tools/**", "/research/unified_v2/**", "/examples/**", "/demo/**", "/docs/**", "/CMakeLists.txt",
     "/README.md", "/CHANGELOG.md", "/DYNAMIC_VERTICAL_GRID.md", "/SOLVER_CONTROL_REFACTOR.md", "/WIND_PROFILES.md", "/LICENSE", "/NOTICE",
-    "/validation/aij/*.py", "/validation/tests/*.py", "/validation/*.py", "/validation/*.md", "/validation/specifications/*",
+    "/validation/aij/*.py", "/validation/tests/*.py", "/validation/*.py", "/validation/*.md",
     "!**/__pycache__/**", "!**/*.pyc", "!/docs/data/**",
 ]
 # The QES-Public submodule is reference-only; the build uses src/qes_core.
 # Qualification evidence (docs/data, about 1.8 GB) stays in git; tools/check_artifacts.py
 # audits it on the checkout.
 sdist.exclude = [".idea/**", "dtcc-qes/**", "/QES-Public/**", "/build/**", "**/__pycache__/**", "**/*.pyc",
-                 "/docs/data/**"]
+                 "/docs/data/**", "/experiments/**"]
 
 [tool.uv.sources]
 dtcc-core = { git = "https://github.com/dtcc-platform/dtcc-core.git", branch = "dev/qes-updates" }

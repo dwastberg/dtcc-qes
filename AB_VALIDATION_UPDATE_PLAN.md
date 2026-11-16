@@ -1,6 +1,6 @@
 # Improving dtcc-qes after the AIJ Case A and B validation: findings and plan
 
-**Status (2026-11-05): plan, not started.** This builds on `validation/AIJ_AB_VALIDATION.md` (the A/B setup and results) and `validation/DTCC_REQUESTS.md` (R18, R19). It follows the governing `docs/WIND_SIMULATION_IMPROVEMENT_PLAN.md` and the experiment reports in `experiments/`. An independent review of the draft has been folded in: the corrections are marked "(review)".
+**Status (2026-11-05): plan, not started.** This builds on `experiments/validation/docs/AIJ_AB_VALIDATION.md` (the A/B setup and results) and `experiments/validation/docs/DTCC_REQUESTS.md` (R18, R19). It follows the governing `docs/WIND_SIMULATION_IMPROVEMENT_PLAN.md` and the experiment reports in `experiments/`. An independent review of the draft has been folded in: the corrections are marked "(review)".
 
 ## Context
 

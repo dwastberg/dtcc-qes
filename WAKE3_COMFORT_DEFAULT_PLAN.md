@@ -1,8 +1,8 @@
 # Plan: `wake=3` and the scalar speed as the pedestrian comfort defaults
 
-- **Date:** 2026-11-12. Follows [`WAKE_UPDATE_V2.md`](WAKE_UPDATE_V2.md) (called "the wake plan" below) and its results, [`validation/WAKE_UPDATE_V2_RESULTS.md`](validation/WAKE_UPDATE_V2_RESULTS.md) ("the results").
+- **Date:** 2026-11-12. Follows [`WAKE_UPDATE_V2.md`](WAKE_UPDATE_V2.md) (called "the wake plan" below) and its results, [`experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`](experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md) ("the results").
 - **Goal:** decide on evidence whether pedestrian comfort assessments should default to `Parameterizations(wake=3)` with `comfort.assess_results(..., speed="scalar")`, and make the switch if they should.
-- **Status:** C1 implemented; M2 fails C4 on the stored development cases. C2/C3 diagnostics are partly complete; the switch waits for tower-remedy work and independent data. See [execution report](validation/WAKE_COMFORT_RESULTS.md). Today both are opt-in; the defaults are `wake=2` and `speed="vector"`. Reviewed 2026-11-12 in [`WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md`](WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md) ("the review"). The candidate M2 is registered in section 10.
+- **Status:** C1 implemented; M2 fails C4 on the stored development cases. C2/C3 diagnostics are partly complete; the switch waits for tower-remedy work and independent data. See [execution report](experiments/validation/docs/WAKE_COMFORT_RESULTS.md). Today both are opt-in; the defaults are `wake=2` and `speed="vector"`. Reviewed 2026-11-12 in [`WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md`](WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md) ("the review"). The candidate M2 is registered in section 10.
 
 ## 1. Why the switch is not made yet
 
@@ -98,7 +98,7 @@ Each step ends with its results recorded in this file (section 9) and the test s
   - **the worst-rotation statistic T:** the largest of the 16 mean differences.
     - Its 95 % interval comes from a probe bootstrap: 4000 resamples of the 80 probes with a fixed seed, with T recomputed, including its maximum over rotations, in every resample.
     - The equal-sector difference is reported, not gated.
-- Add the test to `validation/run_wake_validation.py` (a `comfort classes` report) with tests in `validation/tests/test_wake.py`; it needs no new runs.
+- Add the test to `experiments/validation/run_wake_validation.py` (a `comfort classes` report) with tests in `experiments/validation/tests/test_wake.py`; it needs no new runs.
 - Record today's numbers before any change: they are the baseline every later step must beat.
 
 ### C2. The scalar speed for comfort
@@ -223,7 +223,7 @@ Depends on C3; at most one remedy at a time, each with its own check.
 
 ## 8. Done when
 
-- C1's comfort-class test and the windy-tail report are part of `validation/run_wake_validation.py`, with tests;
+- C1's comfort-class test and the windy-tail report are part of `experiments/validation/run_wake_validation.py`, with tests;
 - the comfort comparator is decided and documented (C2);
 - the windy-point bias is attributed (C3), and either remedied (C4) and confirmed (C5), or the switch is recorded as waiting for the named work (the tower effect, a dataset);
 - if confirmed: `pedestrian-v2` is qualified (C6) and the defaults are switched with a migration note (C7).
@@ -232,7 +232,7 @@ Depends on C3; at most one remedy at a time, each with its own check.
 
 Each step's outcome, in order.
 
-- **Execution (2026-11-13):** C1 now runs through `comfort.assess`, including M2 and a Gaussian mean sensitivity estimate. Discrete climate levels match D3. M2 fails D7 at four of six levels and fails safety at Case E after 7.75 m/s. The E2 cavity stratum overlaps 15 of 135 windy pairs. Full results and the remaining C2–C7 dependencies are in [the execution report](validation/WAKE_COMFORT_RESULTS.md). The following review entries remain the historical pre-C1 record.
+- **Execution (2026-11-13):** C1 now runs through `comfort.assess`, including M2 and a Gaussian mean sensitivity estimate. Discrete climate levels match D3. M2 fails D7 at four of six levels and fails safety at Case E after 7.75 m/s. The E2 cavity stratum overlaps 15 of 135 windy pairs. Full results and the remaining C2–C7 dependencies are in [the execution report](experiments/validation/docs/WAKE_COMFORT_RESULTS.md). The following review entries remain the historical pre-C1 record.
 
 - **Review (2026-11-12).**
   - `WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md`, from the stored W4 runs; no new runs.
@@ -246,7 +246,7 @@ Each step's outcome, in order.
     - `pedestrian_policy.cpp` requires `wake_flag == 2` (line 44), and W6 records why a switch needs a new study;
     - the wake constants (0.2, 0.22, 0.9, 0.08) are those of the wake plan;
     - `K_scalar_wake_rule` is the run's default 5.5 u*² scalar speed, sampled exactly like K (`aij/runner.py`, `_wake_scalar`);
-    - the S7 tools and documents named in C6 and C7 exist, and so does `validation/tests/test_wake.py`;
+    - the S7 tools and documents named in C6 and C7 exist, and so does `experiments/validation/tests/test_wake.py`;
     - the NEN 8100 classes and the class indexing match `comfort.py`;
     - the section 1 figures match the results;
     - M2's K₀ equals the run profile's value at every AIJ evaluation height (section 10.1).

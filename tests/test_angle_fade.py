@@ -59,7 +59,7 @@ def test_the_weight_acts_only_inside_the_ramp(direction, changed):
 
 
 def test_the_direction_step_at_the_switch_is_removed():
-    # the gate of validation/ACCURACY_RESULTS.md, section 1: wake code 3 and the sweep's solver settings
+    # the gate of experiments/validation/docs/ACCURACY_RESULTS.md, section 1: wake code 3 and the sweep's solver settings
     sweep = wind.Solver(tolerance=1e-6, max_iterations=3000, stop="multiplier_change")
     steps = {}
     for fade in (0.0, 2.5):

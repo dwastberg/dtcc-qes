@@ -2,9 +2,9 @@
 
 - **Date:** 2026-11-12.
 - **Implements:** suggestion S2 of `FABEL_DESIGN_AND_ALGORITHM_REVIEW.md`. This is not stage S2 of the solver-control refactor (`docs/solver-control-s2.md`).
-- **Also closes:** R14 in `validation/DTCC_REQUESTS.md` (a stop rule at fine grids), and F02's H2a–H2c in `CLAUDE_WIND_EXPERIMENTS.md` (the best ω).
+- **Also closes:** R14 in `experiments/validation/docs/DTCC_REQUESTS.md` (a stop rule at fine grids), and F02's H2a–H2c in `CLAUDE_WIND_EXPERIMENTS.md` (the best ω).
 - **Goal:** a stop rule that bounds the remaining velocity error, as a fraction of the reference speed, together with a better default ω. With these, `Solver()` stops early on coarse grids and keeps going on fine ones.
-- **Status:** D1–D5 accepted as recommended (2026-11-12). P1a–P1c implemented on branch `feat/solver-stop-rule` (worktree `/private/tmp/dtcc-qes-solver-stop-rule`, from `main` at `d968aa7`), independent of `feat/wake-update-v2`. Gate G1 passed at P1 (section 7). P2 and P3 (study E1) done: results in `validation/SOLVER_STOP_RULE_RESULTS.md`. P4 done (D6–D10, `0877136`): `relaxation="grid"`, κ = 6 and passes from the fourth check are in the opt-in rule, native identity `1319a43d…`. G1 passed again for that identity. P5 done: `1319a43d…` re-qualified and promoted (results, section 7). P6 done: the velocity rule is the default (`06b2e7d`), and G6 passed (worst pooled-score change 0.0053; results, section 8). P7 done: a 16-direction Case E comfort series takes 10.1 s instead of 19.4 s (sweeps 5.8× fewer; results, section 9). Every step of the plan is complete. Merged into `main` as version 0.1.0b2 (`MAIN_INTEGRATION_PLAN.md`, part A).
+- **Status:** D1–D5 accepted as recommended (2026-11-12). P1a–P1c implemented on branch `feat/solver-stop-rule` (worktree `/private/tmp/dtcc-qes-solver-stop-rule`, from `main` at `d968aa7`), independent of `feat/wake-update-v2`. Gate G1 passed at P1 (section 7). P2 and P3 (study E1) done: results in `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md`. P4 done (D6–D10, `0877136`): `relaxation="grid"`, κ = 6 and passes from the fourth check are in the opt-in rule, native identity `1319a43d…`. G1 passed again for that identity. P5 done: `1319a43d…` re-qualified and promoted (results, section 7). P6 done: the velocity rule is the default (`06b2e7d`), and G6 passed (worst pooled-score change 0.0053; results, section 8). P7 done: a 16-direction Case E comfort series takes 10.1 s instead of 19.4 s (sweeps 5.8× fewer; results, section 9). Every step of the plan is complete. Merged into `main` as version 0.1.0b2 (`MAIN_INTEGRATION_PLAN.md`, part A).
 
 ## 1. Findings that shape the plan
 
@@ -16,7 +16,7 @@
 | Adaptive (`pedestrian-v1`) | 1.90 | Fixed sweeps; the monitor decides acceptance | same |
 | AIJ validation | 1.78 | Fixed work: tolerance 1.2e-7, below the float32 stall; 2,000 sweeps at 2 m, 6,000 at 1 m | `validation/aij/campaigns.py:21-22` |
 
-**The λ rule cannot tell when the solve has converged.** In float32 the λ change stalls at 0.8–1.5e-4, which is about the default tolerance, even after the probe values have stopped changing (`validation/AIJ_VALIDATION.md:404`). λ is in m²/s, so the rule also depends on the wind speed and the grid spacing.
+**The λ rule cannot tell when the solve has converged.** In float32 the λ change stalls at 0.8–1.5e-4, which is about the default tolerance, even after the probe values have stopped changing (`experiments/validation/docs/AIJ_VALIDATION.md:404`). λ is in m²/s, so the rule also depends on the wind speed and the grid spacing.
 
 **A fixed 1,000 sweeps is more than 2 m needs and less than 1 m needs.** From the convergence campaign (`AIJ_VALIDATION.md:394-408`), at ω = 1.78:
 
@@ -35,7 +35,7 @@ The work needed grows about 4× for each halving of the cell size. A stop rule t
 
 Section 3.1 replaces it with the actual velocity change over a block of sweeps.
 
-**Changing the default has to be its own step.** Re-qualification (`docs/solver-control-requalification.md`) requires exact agreement on two things: the outputs of the non-adaptive runs (step 2) and the 24 frozen S7 workers (step 4). A deliberate numerical change needs its affected cases, its correctness criteria and its measured impact declared before it is accepted (the last paragraph of that document). The wake update was blocked at exactly this point (`validation/WAKE_UPDATE_V2_RESULTS.md` on `feat/wake-update-v2`). This plan therefore:
+**Changing the default has to be its own step.** Re-qualification (`docs/solver-control-requalification.md`) requires exact agreement on two things: the outputs of the non-adaptive runs (step 2) and the 24 frozen S7 workers (step 4). A deliberate numerical change needs its affected cases, its correctness criteria and its measured impact declared before it is accepted (the last paragraph of that document). The wake update was blocked at exactly this point (`experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md` on `feat/wake-update-v2`). This plan therefore:
 - adds everything as opt-in first, with the defaults bit-identical, which the standard procedure can re-qualify;
 - switches the default afterwards, as a separate declared numerical change;
 - leaves the adaptive policy alone throughout.
@@ -139,7 +139,7 @@ D1–D5 were accepted as recommended on 2026-11-12, and D6–D10 (the P4 choices
   - Add `relaxation`, `stop` and `velocity_tolerance` to the RunSpec later fields. The defaults keep the existing run keys, as F02's snippet already shows.
   - Pass them through `runner.inputs`.
   - Add a `stop_rule_study` campaign (section 6).
-- **P3. Study E1.** Section 6. Write the results to `validation/SOLVER_STOP_RULE_RESULTS.md`.
+- **P3. Study E1.** Section 6. Write the results to `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md`.
 - **P4. Choose ω and τ.** Take the largest τ, and the ω, that pass G2–G5. Record the declaration that stage 2 needs: affected cases, criteria and measured impact.
 - **P5. Re-qualify stage 1** with `tools/check_policy_compatibility.py` and the procedure in `docs/solver-control-requalification.md`. The defaults are bit-identical, so every frozen worker must match exactly. If other native changes are on `main` by then, qualify the combined identity once.
 - **P6. Stage 2: switch the defaults.**
@@ -150,7 +150,7 @@ D1–D5 were accepted as recommended on 2026-11-12, and D6–D10 (the P4 choices
 
 ## 6. Study E1
 
-> **As run (2026-11-12):** 2 m and 1 m only. Case D at 0.5 m is 142 M cells (about 5 h for its part of the matrix), and the 0.5 m part was dropped by decision; the rule is validated down to 1 m. The full-field subset also ran at ω 1.95 and 1.97. Results and P4 recommendations: `validation/SOLVER_STOP_RULE_RESULTS.md`.
+> **As run (2026-11-12):** 2 m and 1 m only. Case D at 0.5 m is 142 M cells (about 5 h for its part of the matrix), and the 0.5 m part was dropped by decision; the rule is validated down to 1 m. The full-field subset also ran at ω 1.95 and 1.97. Results and P4 recommendations: `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md`.
 
 **Runs.**
 - The convergence-campaign matrix: Case D at 0°, 22.5° and 45°, and Case E "after" at N, E, S and W, at 2 m and 1 m.

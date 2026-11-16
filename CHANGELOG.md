@@ -47,11 +47,11 @@ predates this release.
 Native identity `e130c2fbf47179923862c037a9a370ec17b91788a01f6719cd282506ba43471a`
 (AppleClang 17 Release, default arithmetic); the build is not qualified for `pedestrian-v1`, as 0.1.0b5.
 
-No default result changes: every default run of the validation cases is bit-identical to 0.1.0b5. Two experimental, opt-in settings of `wind.Parameterizations` are added; both are outside `pedestrian-v1`. Measurements: [diagnostics](validation/ACCURACY_DIAGNOSTICS.md) and [results](validation/ACCURACY_RESULTS.md).
+No default result changes: every default run of the validation cases is bit-identical to 0.1.0b5. Two experimental, opt-in settings of `wind.Parameterizations` are added; both are outside `pedestrian-v1`. Measurements: [diagnostics](experiments/validation/docs/ACCURACY_DIAGNOSTICS.md) and [results](experiments/validation/docs/ACCURACY_RESULTS.md).
 
 - **`angle_fade` (degrees, default 0):** the sidewall zone and the upwind cavity fade with angle instead of switching on at 10° from alignment. With `2.5` the largest step of the 2 m field between wind directions one degree apart falls from 0.032 to 0.015 in K (one building, `wake=3`); the AIJ scores do not move. Cell flags keep the switch. See [the angle fade](docs/angle-fade.md).
 - **`tall_buildings` (0 or 1, default 0; needs `wake=3`):** far-wake deficits combine by the root sum of squares, and a building much taller than its neighbours gets a zone of faster air near the ground, from the speed ratios of Reiter (2010); part of the rise is carried as turbulence in `result.wake.tke`. In AIJ Case E the change within 30 m of the new 60 m tower goes from +0.024 to +0.227 (measured +0.262) and the error before construction from +0.176 to +0.093; in Case D the bias goes from −0.120 to −0.033. **It is a scalar-speed model:** at the Case D points where the flow direction is measured, sign errors rise from 5 to 10 of 29. It has no independent test yet. See [tall buildings](docs/tall-buildings.md) for the eight documented limits.
-- **Scoring protocol** in `validation/accuracy/`: paired bootstrap intervals over probe and direction groups, shrinkage comparators, the tower table, the 1° direction sweep.
+- **Scoring protocol** in `experiments/accuracy/`: paired bootstrap intervals over probe and direction groups, shrinkage comparators, the tower table, the 1° direction sweep.
 - **Version string:** `dtcc_qes.__version__` now follows `pyproject.toml` (it still said 0.1.0b4 in 0.1.0b5), with a test.
 - **Known at release, fixed in 0.1.0b7:** with `wake=3` on AIJ Case C at 1 m the velocity stop rule did not trigger and the run went to the sweep cap; the fields were converged.
 
@@ -59,7 +59,7 @@ No default result changes: every default run of the validation cases is bit-iden
 
 Native identity `b69e655c0ca10190b72b95c2c08c3296e0267c3312b1301a83f9dd0268222761`
 (AppleClang 17 Release, default arithmetic). The six corrections replace the
-old behaviour without switches. See [measurements and per-fix comparisons](validation/PHYSICS_BUG_FIX_RESULTS.md).
+old behaviour without switches. See [measurements and per-fix comparisons](experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md).
 
 - **Upwind cavity angles:** wrap face normals correctly and cover the missing
   angle sector. Rotated-building and opposite-wind tests check initial and solved fields.
@@ -123,7 +123,7 @@ Native identity `bf48ef3f660d09c3c57a8198ceeac13e4ce9511383a119ea2a17714c5de22ab
 ### Changed
 
 - **Exposed-face wake cavities.** With exposed faces, the wake cavity now fits the gap (`canyon_factor`) for every wake code, including the default `wake=2`. Results change in exposed slab gaps and courtyards.
-  - **Checked:** on AIJ Case E, 1.6 % of probe-directions change by more than 0.01 in K and pooled K scores by at most 0.001 ([validation/WAKE_UPDATE_V2_RESULTS.md](validation/WAKE_UPDATE_V2_RESULTS.md)).
+  - **Checked:** on AIJ Case E, 1.6 % of probe-directions change by more than 0.01 in K and pooled K scores by at most 0.001 ([experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md](experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md)).
 
 ## 0.1.0b2 (2026-11-13)
 

@@ -48,7 +48,7 @@ to add AIJ-specific branches to dtcc-core.
 
 The investigation covered these dtcc-qes files:
 
-- [validation/build_cities.py](validation/build_cities.py): orchestration,
+- [experiments/validation/build_cities.py](experiments/validation/build_cities.py): orchestration,
   serialization, plots and geometry/grid reports.
 - [validation/aij/dxf.py](validation/aij/dxf.py): DXF face extraction and block
   placement.
@@ -60,8 +60,8 @@ The investigation covered these dtcc-qes files:
   [validation/aij/case_e.py](validation/aij/case_e.py): benchmark-specific choices.
 - [validation/tests/test_cities.py](validation/tests/test_cities.py): regression
   and agreement tests.
-- [validation/AIJ_CITY_MODELS.md](validation/AIJ_CITY_MODELS.md) and
-  [validation/DTCC_REQUESTS.md](validation/DTCC_REQUESTS.md): earlier observations
+- [experiments/validation/docs/AIJ_CITY_MODELS.md](experiments/validation/docs/AIJ_CITY_MODELS.md) and
+  [experiments/validation/docs/DTCC_REQUESTS.md](experiments/validation/docs/DTCC_REQUESTS.md): earlier observations
   and outstanding requests, especially R5.
 
 The installed dtcc-core and the neighboring source checkout identify revision
@@ -982,7 +982,7 @@ as the sole correctness criterion.
 Run from the dtcc-qes repository with its validation dependencies installed:
 
 ```sh
-uv run --group validate python validation/build_cities.py
+uv run --group validate python experiments/validation/build_cities.py
 uv run --group validate pytest validation/tests/test_cities.py -q
 ```
 

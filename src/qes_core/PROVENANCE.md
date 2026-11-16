@@ -35,9 +35,9 @@ into the extension as `_qes.qes_revision`.
 Six embedded-core changes correct cavity angles, exposed wake blocking,
 incident reference capture, façade simplification, the stress bound and ground
 derivatives. The vendored origin revision above remains the origin, not a claim
-of standalone parity after these changes. [Results](../../../validation/PHYSICS_BUG_FIX_RESULTS.md)
+of standalone parity after these changes. [Results](../../../experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md)
 record individual commits and tests (from the repository root, see
-`validation/PHYSICS_BUG_FIX_RESULTS.md`).
+`experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md`).
 
 Release native identity on AppleClang 17 is
 `b69e655c0ca10190b72b95c2c08c3296e0267c3312b1301a83f9dd0268222761`.
@@ -282,7 +282,7 @@ synchronized. See `docs/CODE_REVIEW_2026_11.md` for scope and verification.
   `1319a43d89ce2abf951c3eae48d8047457049e31c28a9938e10b4722fbcf4bf6` was
   re-qualified by the procedure of `docs/solver-control-requalification.md`
   (evidence in `docs/data/solver-stop-rule/`; summary in
-  `validation/SOLVER_STOP_RULE_RESULTS.md`). There are no numerical differences
+  `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md`). There are no numerical differences
   from `main`.
 
 ### Wake update v2 (WAKE_UPDATE_V2.md)
@@ -301,7 +301,7 @@ synchronized. See `docs/CODE_REVIEW_2026_11.md` for scope and verification.
   re-qualified for the default `wake=2` by the procedure of
   `docs/solver-control-requalification.md` (evidence in
   `docs/data/wake-update-v2/`; summary in
-  `validation/WAKE_UPDATE_V2_RESULTS.md`). The only numerical differences from
+  `experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`). The only numerical differences from
   `main` are the declared W1b exposed-face cases.
 - **Re-qualification with the stop rule.** After `main` (with the stop rule,
   `1319a43d…`) was merged into the wake update, the combined identity

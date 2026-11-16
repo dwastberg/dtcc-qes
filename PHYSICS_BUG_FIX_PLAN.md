@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-14, revision 6 (implemented). Revision 2 closed decisions D1, D3 and D4. Revision 3 answered the external review of revision 2 (section 9) and re-checked the plan against the source. Revision 4 closes D6 (spectral scale) and D7 (no re-qualification in this release). Revision 5 is a final check of every file, line and formula against the source; section 10 lists what it corrected.
 **Base:** `main` `033df33`. The two commits after `134396b` (0.1.0b4) touch only `.gitignore` and three test and tool files, so the native identity is unchanged.
-**Source of the findings:** [END_TO_END_REVIEW.md](END_TO_END_REVIEW.md), section 3. All six fixes are implemented. [Execution results](validation/PHYSICS_BUG_FIX_RESULTS.md) record step-by-step reassessment, validation and release checks.
+**Source of the findings:** [END_TO_END_REVIEW.md](END_TO_END_REVIEW.md), section 3. All six fixes are implemented. [Execution results](experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md) record step-by-step reassessment, validation and release checks.
 
 **Scope.** Six bugs, four in the building parameterizations and two in the turbulence model:
 
@@ -202,7 +202,7 @@ The step has three parts, following the review: the incident reference, the dire
     3. Otherwise, the variant with the smaller mean `u0` mirror error over the synthetic layouts, if the two differ by more than 0.05 m/s.
     4. Otherwise V1, the simpler and order-independent one.
   - **Frame consistency is a criterion, not a gate.** V1 gives every building one frame; V3 can orient a building's sidewall and rooftop against its own wake. Revision 2 treated that as a failure. It is a modelling choice: a reversed local wind behind a tower is physical, and a rooftop vortex aligned with it may be closer to the real flow. The benchmark reports it, and it enters the decision only through the scores and the mirror error.
-  - **Output:** a table per variant in `validation/PHYSICS_BUG_FIX_RESULTS.md`, with the rule applied step by step and a recommendation. **The user makes the choice**; work continues with F5 and F6 meanwhile, since they do not depend on it.
+  - **Output:** a table per variant in `experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md`, with the rule applied step by step and a recommendation. **The user makes the choice**; work continues with F5 and F6 meanwhile, since they do not depend on it.
 - **Tests (new, failing today).**
   - Required: a 30 × 32 × 90 m tower with a 10 × 12 × 8 m building 6 m in front, wind 270°. The low building's upwind cavity cells lie on its windward side, and the mean u at the first cell centre in the strip upwind of it is positive. Today: 114 cavity cells upwind, mean u −0.08 m/s.
   - Required: the same case with `wake=3`.
@@ -300,7 +300,7 @@ The step has three parts, following the review: the incident reference, the dire
 **Acceptance.** These are bug fixes, so a lower score does not block a fix on its own. The rule:
 - Each fix must pass its own tests.
 - A fix whose pooled q or R falls by more than 0.02 in any case gets an attribution note before the batch proceeds: which probes moved and why. A score that depended on a defect is recorded, not restored.
-- The batch as a whole is reported against the P1 baseline in `validation/PHYSICS_BUG_FIX_RESULTS.md`, citing the archive folders.
+- The batch as a whole is reported against the P1 baseline in `experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md`, citing the archive folders.
 
 **Tower effect.** After F2 and F3, rerun `experiments/e2e_review/x3.py`: the change in K within 30 m of the Case E tower, measured +0.23 to +0.32, simulated 0.00 today. This shows whether part of the missed tower effect was a bug.
 
@@ -330,7 +330,7 @@ No re-qualification in this release (D7). `dtcc/pedestrian_qualification.h` and 
    - `QES_TURBULENCE.md`: hazard 9 (ground-cell gradient) closed for the ground by F6, with the remaining mixing-length factor (finding 16) stated; hazard 14 (stress validity) updated with the spectral limiter contract and the fact that it does not repair indefinite tensors;
    - `docs/wind-comfort.md`: gust results change;
    - `src/qes_core/PROVENANCE.md`: the new native identity, marked unqualified;
-   - `validation/AIJ_VALIDATION.md`: a short note with the new headline block.
+   - `experiments/validation/docs/AIJ_VALIDATION.md`: a short note with the new headline block.
 4. **Merge to `main`** after the user has seen the results file. Check first that `main` has not moved.
 5. **Draft the upstream issue** for F1 and F3 (decision D5).
 

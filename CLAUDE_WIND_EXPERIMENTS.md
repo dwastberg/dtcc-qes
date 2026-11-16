@@ -3,7 +3,7 @@
 - **Date:** 2026-11-02 (rewritten the same day into two groups, then revised after a cross-check with `QES_PHYSICS_MODEL_EXPERIMENTS.md`)
 - **Basis:**
   - [`AIJ_VALIDATION_REVIEW.md`](AIJ_VALIDATION_REVIEW.md) proposes the ideas tested here.
-  - [`validation/AIJ_VALIDATION.md`](validation/AIJ_VALIDATION.md) holds the evidence and the harness.
+  - [`experiments/validation/docs/AIJ_VALIDATION.md`](experiments/validation/docs/AIJ_VALIDATION.md) holds the evidence and the harness.
   - [`QES_PHYSICS_MODEL_EXPERIMENTS.md`](QES_PHYSICS_MODEL_EXPERIMENTS.md) is a parallel plan. Section 5 lists what was adopted from it and where this document disagrees.
 - **Author:** Claude
 - **Status:** design only. Nothing here has been implemented or run.
@@ -821,7 +821,7 @@ def relaxation_study() -> list[RunSpec]:
 ```
 
 ```sh
-uv run --group validate python validation/run_validation.py --campaign relaxation_study --jobs 6
+uv run --group validate python experiments/validation/run_validation.py --campaign relaxation_study --jobs 6
 ```
 
 **Analysis.**
@@ -888,7 +888,7 @@ def members(spec):
 
 specs = [m for s in campaigns.baseline(2.0) for m in members(s)]   # 35 x 9 = 315 runs at 2 m
 # Registered as campaign "ensemble" in aij/campaigns.py, then:
-#   uv run --group validate python validation/run_validation.py --campaign ensemble --jobs 6
+#   uv run --group validate python experiments/validation/run_validation.py --campaign ensemble --jobs 6
 ```
 
 **Analysis.**

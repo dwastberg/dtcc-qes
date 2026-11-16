@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import shapely
 
-from aij import compare,runner,sampling
+from aij import compare, runner, sampling
 from aij.sampling_geometry import summarize
 
 

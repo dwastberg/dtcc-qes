@@ -1,6 +1,6 @@
 # Plan: bringing the accuracy work into `main`
 
-**Date:** 2026-11-15. **Base:** `main` `c9dd6d5` (0.1.0b5 plus the Case C validation). **Sources:** [ACCURACY_IMPROVEMENT_PLAN.md](ACCURACY_IMPROVEMENT_PLAN.md) (revision 4), [validation/ACCURACY_DIAGNOSTICS.md](validation/ACCURACY_DIAGNOSTICS.md), [validation/ACCURACY_RESULTS.md](validation/ACCURACY_RESULTS.md). **Status:** done and merged into `main` (section 0).
+**Date:** 2026-11-15. **Base:** `main` `c9dd6d5` (0.1.0b5 plus the Case C validation). **Sources:** [ACCURACY_IMPROVEMENT_PLAN.md](ACCURACY_IMPROVEMENT_PLAN.md) (revision 4), [experiments/validation/docs/ACCURACY_DIAGNOSTICS.md](experiments/validation/docs/ACCURACY_DIAGNOSTICS.md), [experiments/validation/docs/ACCURACY_RESULTS.md](experiments/validation/docs/ACCURACY_RESULTS.md). **Status:** done and merged into `main` (section 0).
 
 ## 0. Status (2026-11-16)
 
@@ -15,7 +15,7 @@
 | Native tests | Serial 66/66, OpenMP 69/69; sanitizers 68/69 with a failure that predates this work (`stop_rule`, also on `c9dd6d5`) |
 | Merge into `main` | Done 2026-11-16, fast-forward; `exp/accuracy-prototypes` deleted |
 
-Record of the port: [validation/ACCURACY_RESULTS.md](validation/ACCURACY_RESULTS.md), section 9.
+Record of the port: [experiments/validation/docs/ACCURACY_RESULTS.md](experiments/validation/docs/ACCURACY_RESULTS.md), section 9.
 
 **Deviations from the steps below.**
 
@@ -23,11 +23,11 @@ Record of the port: [validation/ACCURACY_RESULTS.md](validation/ACCURACY_RESULTS
 - The policy compatibility check was not run for 0.1.0b6. The stall-fix work later ran all 24 frozen workers on `7008159`, which contains this port: 3 fail, identically before and after that fix, and the build differs from the last qualified one (`fe2dcd3`). Requalification is follow-up D1 of the closeout plan.
 - The options have named validation campaigns; `run_full_validation.py` stays a defaults-only run.
 - Step 1 item 3 is done in a reduced form: a variant is stored in its own directory under its parent's key.
-- The experiment branch was deleted after the port was verified against it; `validation/accuracy_evidence/exp-accuracy-prototypes.patch` keeps it reproducible.
+- The experiment branch was deleted after the port was verified against it; `experiments/accuracy/evidence/exp-accuracy-prototypes.patch` keeps it reproducible.
 
 ---
 
-**What existed before step 1.** Prototypes on the branch `exp/accuracy-prototypes` (worktree `/private/tmp/dtcc-qes-accuracy`, uncommitted), switched by environment variables. The diff is `validation/accuracy_evidence/exp-accuracy-prototypes.patch`. Before step 1 the scripts were in `experiments/accuracy/`, which git ignores. Three documents and one evidence folder are untracked in `main`.
+**What existed before step 1.** Prototypes on the branch `exp/accuracy-prototypes` (worktree `/private/tmp/dtcc-qes-accuracy`, uncommitted), switched by environment variables. The diff is `experiments/accuracy/evidence/exp-accuracy-prototypes.patch`. Before step 1 the scripts were in `experiments/accuracy/`, which git ignores. Three documents and one evidence folder are untracked in `main`.
 
 ---
 
@@ -98,8 +98,8 @@ Four steps, each a separate commit series on one feature branch from `main`, eac
 
 ### Step 1: record and tooling (no native code)
 
-1. Commit the three documents, this plan and `validation/accuracy_evidence/`.
-2. Move the reusable scripts from `experiments/accuracy/` to `validation/accuracy/`: `score.py`, `data.py`, `tower.py`, `planes.py`, `features.py`, `common.py`, `layouts.py`, `sweep.py`, `compare_variant.py`, `test_score.py`. Leave the one-off diagnostics (`part_t.py`, `i3.py`, `i4.py`, `s_*.py`, `d_*.py`) in `experiments/`; the evidence folder holds their output.
+1. Commit the three documents, this plan and `experiments/accuracy/evidence/`.
+2. Move the reusable scripts from `experiments/accuracy/` to `experiments/accuracy/`: `score.py`, `data.py`, `tower.py`, `planes.py`, `features.py`, `common.py`, `layouts.py`, `sweep.py`, `compare_variant.py`, `test_score.py`. Leave the one-off diagnostics (`part_t.py`, `i3.py`, `i4.py`, `s_*.py`, `d_*.py`) in `experiments/`; the evidence folder holds their output.
 3. Replace the experiment-build mechanism in `common.py` (run tags and `QES_EXP_*`) by run specifications that carry the new `Parameterizations` fields, so that a variant has its own run key. This is done with steps 2 and 3, when the fields exist; until then `experiments/accuracy/exp` runs a script against the experiment build.
 4. Fix the version string.
 
@@ -129,7 +129,7 @@ Four steps, each a separate commit series on one feature branch from `main`, eac
 
 ### Step 3: shelter and tall-building zone (S + D)
 
-**Reference values for the port** (prototype, `QES_EXP_WAKE_RULE=1 QES_EXP_DOWNWASH=3`, run tag `s-d3`; with the fade, tag `all`): the table of section 1.1, and at 1 m: E before error within 30 m +0.095, E change +0.230, E after R 0.662, Case D bias −0.037 and MAE 0.133. Evidence: `validation/accuracy_evidence/d_split.md`, `d_sensitivity.md`, `combined_run.md`.
+**Reference values for the port** (prototype, `QES_EXP_WAKE_RULE=1 QES_EXP_DOWNWASH=3`, run tag `s-d3`; with the fade, tag `all`): the table of section 1.1, and at 1 m: E before error within 30 m +0.095, E change +0.230, E after R 0.662, Case D bias −0.037 and MAE 0.133. Evidence: `experiments/accuracy/evidence/d_split.md`, `d_sensitivity.md`, `combined_run.md`.
 
 1. `SpreadingWake::accumulate`: the root-sum-of-squares rule under the new setting. The roof-speed field keeps the maximum.
 2. `Downwash.cpp` becomes a proper stage:
@@ -154,7 +154,7 @@ Four steps, each a separate commit series on one feature branch from `main`, eac
 2. Run the full validation once. Two gates:
    - **Defaults unchanged:** every default run is bit-identical to the 0.1.0b5 archive.
    - **Options reproduce** the tables of section 1.1.
-3. Update `validation/AIJ_VALIDATION.md`, the changelog and the version (0.1.0b6).
+3. Update `experiments/validation/docs/AIJ_VALIDATION.md`, the changelog and the version (0.1.0b6).
 4. Native edits change the policy identity: run `check_policy_compatibility.py` and record the new identity. The build stays unqualified for `pedestrian-v1`, as 0.1.0b5 is.
 
 ---
@@ -186,12 +186,12 @@ Case C at 1 m with `wake=3` takes about 200 s per run because of the stop-rule s
 
 ## 6. Decisions needed before starting
 
-**Decided 2026-11-15:** all five as recommended: one option; named `tall_buildings`; both options in this batch; the scorer moves to `validation/accuracy/`; the experiment branch is committed once and not merged. It is deleted after the port is verified in step 3.
+**Decided 2026-11-15:** all five as recommended: one option; named `tall_buildings`; both options in this batch; the scorer moves to `experiments/accuracy/`; the experiment branch is committed once and not merged. It is deleted after the port is verified in step 3.
 
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | One option for S and D, or two? | One. S alone is worse near towers. |
 | 2 | Name: `tall_buildings=1`, or a new wake code `wake=4`? | `tall_buildings=1`. It leaves the QES wake codes alone and says what it does; a wake code would hide that it also changes the superposition rule. |
 | 3 | Ship the tall-building option in this batch, or the angle fade first and the rest after unseen-tower data? | Both in this batch, as opt-in. The scalar gain is large and stable, and the limits are documented. Holding it back does not produce the missing data. |
-| 4 | Move the scorer into `validation/accuracy/`? | Yes. |
+| 4 | Move the scorer into `experiments/accuracy/`? | Yes. |
 | 5 | Commit the experiment branch as it is, for the record? | Yes, one commit on `exp/accuracy-prototypes`, not merged. The patch in the evidence folder is the fallback. |

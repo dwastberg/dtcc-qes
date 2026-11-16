@@ -3,7 +3,7 @@
 Experimental and opt-in. The default stays `wake=2` (see the validation status
 below). The design, its evidence and every implementation step are in
 [`WAKE_UPDATE_V2.md`](../WAKE_UPDATE_V2.md); the validation is in
-[`validation/WAKE_UPDATE_V2_RESULTS.md`](../validation/WAKE_UPDATE_V2_RESULTS.md).
+[`experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`](../experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md).
 
 ## What it changes
 
@@ -66,7 +66,7 @@ field when `turbulence=Turbulence()` is requested.
 ## What changes for a user, against `wake=2`
 
 Measured on the AIJ cases at the pedestrian probes
-([results](../validation/WAKE_UPDATE_V2_RESULTS.md)):
+([results](../experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md)):
 
 - **Lower mean speeds behind and between buildings.** The mean K falls by
   0.07–0.08 for isolated buildings and the Case D blocks and by 0.15 in the

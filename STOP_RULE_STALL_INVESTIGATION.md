@@ -8,10 +8,10 @@ Re-checked against `main` `7008159` and the uncommitted working tree.
 
 | Item | Status | Where |
 |---|---|---|
-| 1. `stop_rule` sanitizer failure | **Fixed and committed** | `807e1e0` (with the wind-comfort dataset) contains the field-by-field comparison and `validation/replay_stop_rule.py` |
+| 1. `stop_rule` sanitizer failure | **Fixed and committed** | `807e1e0` (with the wind-comfort dataset) contains the field-by-field comparison and `experiments/validation/replay_stop_rule.py` |
 | 2. Stall of the velocity rule | **Fixed, validated and committed** together with this record | `PrecisionStagnation` in `src/qes_core/solver/solver.h`, wired into `check_estimate` in `solver.cpp`; results in [docs/PRECISION_STAGNATION_RESULTS.md](docs/PRECISION_STAGNATION_RESULTS.md) |
 
-**The implemented rule** stops at `precision_floor` when the change has made no new minimum for 8 checks **and** the last 8 counted checks were all within 2 × the floor. It is stricter than the proposal in section 3, which asked only that the current check be within 2 × the floor. The estimate and two-check floor stops keep precedence; fixed work and the adaptive controller are unchanged. `stop_estimate` gains `stagnation_checks`, `stagnation_floor_factor` and `floor_trigger` (`stagnation`, `consecutive_checks` or null). The raw estimate is kept, and a stagnation stop does not claim the tolerance was met. Tests: a unit test of the tracker in `check_stop_rule.cpp`, a recorded plateau in `tests/test_solver_stop_rule.py`, a replay test in `tests/test_precision_stagnation.py`, and replay support in `validation/aij/stop_rule.py`. Declaration of the change and its acceptance gates: `docs/data/precision-stagnation/declaration.md`.
+**The implemented rule** stops at `precision_floor` when the change has made no new minimum for 8 checks **and** the last 8 counted checks were all within 2 × the floor. It is stricter than the proposal in section 3, which asked only that the current check be within 2 × the floor. The estimate and two-check floor stops keep precedence; fixed work and the adaptive controller are unchanged. `stop_estimate` gains `stagnation_checks`, `stagnation_floor_factor` and `floor_trigger` (`stagnation`, `consecutive_checks` or null). The raw estimate is kept, and a stagnation stop does not claim the tolerance was met. Tests: a unit test of the tracker in `check_stop_rule.cpp`, a recorded plateau in `tests/test_solver_stop_rule.py`, a replay test in `tests/test_precision_stagnation.py`, and replay support in `experiments/validation/stop_rule.py`. Declaration of the change and its acceptance gates: `docs/data/precision-stagnation/declaration.md`.
 
 **Independent check of the replay.** On the 1,391 stored histories, the implemented rule and the proposal of section 3 give identical stops. 87 runs change, all Case C at 1 m with `wake=3`: the 84 capped ones, and 3 that had stopped on the estimate and now stop earlier. Section 3 said "no other run changes", which stays true for runs outside that group but left out those 3. New stops: median 1,975 sweeps, range 1,650–2,225. `docs/data/precision-stagnation/replay.json` reports the same.
 
@@ -75,7 +75,7 @@ The field reaches float32 precision by about 2,000 sweeps; the remaining 18,000 
 
 ## 3. Candidate changes to the rule
 
-Replayed on the 1,391 stored histories with `validation/replay_stop_rule.py`. The replay of the current rule reproduces the stop sweep of all 1,391 runs.
+Replayed on the 1,391 stored histories with `experiments/validation/replay_stop_rule.py`. The replay of the current rule reproduces the stop sweep of all 1,391 runs.
 
 | Candidate | Case C 1 m `wake=3`: stop sweep, median (max) | Still capped | Other runs that would stop earlier |
 |---|---|---|---|
@@ -92,4 +92,4 @@ Replayed on the 1,391 stored histories with `validation/replay_stop_rule.py`. Th
 - Native solver code (`check_estimate` in `src/qes_core/solver/solver.cpp`), so the native identity changes. The audited turbulence fixtures need their metadata regenerated, as in 0.1.0b6.
 - Default results change only for runs that would otherwise stall. For the stored validation runs that is only Case C with `wake=3` at 1 m. Their fields change by less than 6e‑5 U_ref, and the runs take about 10 % of the time.
 - `pedestrian-v1` uses the adaptive controller, not this rule; the policy compatibility check would confirm that.
-- The study behind the current constants is `validation/SOLVER_STOP_RULE_RESULTS.md` (E1); the new condition should be added to it and checked on its cases too, not only on the AIJ runs.
+- The study behind the current constants is `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md` (E1); the new condition should be added to it and checked on its cases too, not only on the AIJ runs.

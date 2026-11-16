@@ -218,6 +218,54 @@ def case_e_comparisons(records: dict, quantities=("K", "K_scalar")) -> list[Comp
     return out
 
 
+def case_c(records: dict, quantities=("K", "K_scalar")) -> list[Comparison]:
+    """Three centre heights and directions, joined by workbook ID and coordinates.
+
+    The measured thermistor quantity is mean scalar speed. K is mean-vector
+    magnitude; K_scalar is an RMS proxy, reported separately. Missing directions
+    and invalid probes retain NaNs so the score count exposes their coverage.
+    """
+    from .conventions import C_STATES
+
+    out = []
+    for state in C_STATES:
+        data = tables.load_results_c(state)
+        present = {label: records[("C", state, label)] for label in data.labels
+                   if ("C", state, label) in records}
+        if not present:
+            continue
+        aligned = {}
+        for label, record in present.items():
+            probes = record["probes"]
+            ids = list(probes["ids"])
+            if len(set(ids)) != len(ids) or set(ids) != set(data.ids):
+                raise ValueError("Case C run probe IDs do not match the workbook")
+            lookup = {id_: i for i, id_ in enumerate(ids)}
+            order = [lookup[int(id_)] for id_ in data.ids]
+            if not np.allclose(np.asarray(probes["xyz"])[order], data.xyz, rtol=0, atol=1e-8):
+                raise ValueError("Case C run probe coordinates do not match the workbook")
+            aligned[label] = (record, order)
+        for quantity in quantities:
+            if not any(quantity in r["probes"] for r in present.values()):
+                continue
+            columns, keys = [], []
+            for label in data.labels:
+                if label in aligned:
+                    record, order = aligned[label]
+                    values = record["probes"].get(quantity, [None] * len(data.ids))
+                    columns.append(np.asarray(values, dtype=float)[order])
+                    keys.append(record["key"])
+                else:
+                    columns.append(np.full(len(data.ids), np.nan))
+                    keys.append(None)
+            speed = np.where(np.isfinite(data.values), _bins(data.values, K_BINS,
+                             ("K <0.2", "K 0.2-0.6", "K >0.6")), None)
+            out.append(Comparison(f"C-{state}-thermistor-{quantity}", "C", state, "thermistor", quantity,
+                                  data.labels, data.directions, data.ids, np.column_stack(columns),
+                                  data.values, dict(speed=speed), keys))
+    return out
+
+
 def instrument_ceiling() -> dict:
     """How well the split-fibre probe's own values match the thermistor at Case D 0°.
 

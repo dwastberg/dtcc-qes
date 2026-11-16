@@ -389,7 +389,7 @@ the fresh native AIJ matrix have not started.
 
 **Execution record: controller/sampler extraction, 2026-11-06**
 
-The reusable implementations now live in `validation/aij/controller.py`,
+The reusable implementations now live in `experiments/validation/controller.py`,
 `evidence.py`, `workers.py` and `stage_sampling.py`. Controllers receive explicit
 ordered limits, predecessor maps and frozen identities instead of importing a
 physical campaign. Stage reservation remains atomic; failed attempts cannot be
@@ -538,7 +538,7 @@ ordinary calls keep legacy defaults without diagnostic snapshots. Scoped cleanup
 preserves geometry reuse after success and exceptions. B's completed-checkpoint
 observer remains wired to the supported controller.
 
-The clean `validation/aij/canyon.py` adapter and ordinary fixtures import no
+The clean `experiments/validation/canyon.py` adapter and ordinary fixtures import no
 research campaign packages. The bridge rejects canopy/wake-composition,
 alternative relaxation and checkpoint-stopping controls; those models were not
 ported. Public street-canyon values remain 0–1. Standard height-based one-way
@@ -720,7 +720,7 @@ failed measurements were reviewed and retained, not rewritten as passing data.
 After isolated acceptance, only the integration checkout's qualification header
 was promoted. `source-change-verification.json` proves no other existing source
 file changed. The D review also adds the portable complete-matrix driver and a
-small [integration results document](/private/tmp/dtcc-qes-integration-20261106/docs/PHYSICS_INTEGRATION_RESULTS.md).
+small [integration results document](../../../../../../private/tmp/dtcc-qes-integration-20261106/docs/PHYSICS_INTEGRATION_RESULTS.md).
 `D-release-requalification.patch` isolates these additions;
 `A-B-C-D-combined.patch` applies cleanly to untouched parent versions of all
 **80 affected paths**. No commit or merge was performed.

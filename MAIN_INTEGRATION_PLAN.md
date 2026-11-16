@@ -74,7 +74,7 @@ All work happens in a fresh worktree of `main` (`/private/tmp/dtcc-qes-main-inte
   - `pytest -W error`, and the validation tests.
   - The wheel smoke with a 4-thread team.
 
-  About 10 minutes. Record the result in `validation/SOLVER_STOP_RULE_RESULTS.md` and commit it on `main`.
+  About 10 minutes. Record the result in `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md` and commit it on `main`.
 - **A4. Tidy.**
   - Remove the untracked `SOLVER_STOP_RULE.md` copy from the main checkout, after checking that it matches the tracked file.
   - Delete the stop-rule worktree and branch (D5).
@@ -90,7 +90,7 @@ All work happens in a fresh worktree of `main` (`/private/tmp/dtcc-qes-main-inte
   - Check the wake docs (`docs/spreading-wake.md`, the README wake section, `docs/wind-comfort.md`) for statements about default sweeps.
   - Run native CTest, `pytest -W error` and the validation tests.
 - **B3. Confirm the wake's validation still holds on the merged code.** Rerun:
-  - its W4 gate campaigns (`wake3`, `ab_wake3`; `validation/run_wake_validation.py`);
+  - its W4 gate campaigns (`wake3`, `ab_wake3`; `experiments/validation/run_wake_validation.py`);
   - the stop rule's G6 (`stop_rule_g6`).
 
   Expected: unchanged. The harness pins the multiplier rule, and the stop rule leaves `wake=2` fields alone. G6 now runs on the `canyon_factor` fix, so its fixed-work side changes in the W1b cases only, and the gate compares default against fixed work on the same code. About 15 minutes.
@@ -155,7 +155,7 @@ The combined baseline differs only in that version and the declared identity pai
 
 **Deviations from the plan:**
 - The wake work ran on a new branch, `integrate/wake-update-v2`, now merged and deleted, rather than in `feat/wake-update-v2`'s worktree. That worktree holds uncommitted edits to `WAKE_UPDATE_V2.md` and `WAKE3_COMFORT_DEFAULT_PLAN.md` and an untracked `WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md` from 2026-11-12 13:35. So it and `feat/wake-update-v2` are kept, and those edits still need to be carried onto `main` by whoever owns them.
-- `WAKE_UPDATE_V2.md` on `main` was not edited for the merge, to avoid conflicting with them. The merge is recorded in `validation/WAKE_UPDATE_V2_RESULTS.md`.
+- `WAKE_UPDATE_V2.md` on `main` was not edited for the merge, to avoid conflicting with them. The merge is recorded in `experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`.
 
 **Housekeeping:**
 - Removed:

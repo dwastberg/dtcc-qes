@@ -1,9 +1,9 @@
-"""Run the AIJ validation of Cases A, B, D and E at 2 m and 1 m, summarise it and plot where it fails.
+"""Run all five AIJ cases at 2 m and 1 m, summarise agreement and plot errors.
 
     uv run --group validate python validation/run_full_validation.py [--fast]
 
-Runs the baseline campaigns of every case (``campaigns.ab_baseline`` and
-``campaigns.baseline``) at both grid spacings through ``run_validation.execute``,
+Runs 92 baseline configurations, including all nine Case C height/direction
+combinations at each spacing, through ``aij.execution.execute``,
 one run at a time with the default thread team, so that the wall times are cost
 evidence. A run stored with the current code fingerprint is reused (identical by
 construction) and counted as reused in the timing table.
@@ -13,7 +13,7 @@ and the weakest kinds of location, and writes the same text (summary.txt) and tw
 or three figures per case to validation/output/full/: error maps at the finest
 spacing, and hit rate and bias per kind of location at both spacings.
 
-``--fast`` runs 13 of the 2 m runs (``FAST_E_LABELS``) and writes to
+``--fast`` runs 22 of the 2 m runs (all A/B/C/D, ``FAST_E_LABELS`` for E) and writes to
 validation/output/fast/. Its scores track changes of the full set, but differ
 from the full set's own scores, so compare a fast run with an earlier fast run.
 """
@@ -31,10 +31,10 @@ from matplotlib.colors import TwoSlopeNorm
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
-import run_validation
 from archive_results import archive_results
-from aij import campaigns, case_ab, case_d, case_e, cityutil, compare, metrics, report, runner, tables
-from aij.conventions import AB_LABEL, D_LABELS
+from aij import campaigns, case_ab, case_c, case_d, case_e, cityutil, compare, metrics, report, runner, tables
+from aij.execution import execute
+from aij.conventions import AB_LABEL, C_ANGLES, C_STATES, D_LABELS
 from aij.report import BUILDING, DIVERGING, GRID, INK, INK_SECONDARY, MISSING, SERIES, SURFACE
 
 import matplotlib.pyplot as plt  # after aij.report, which selects the Agg backend
@@ -50,27 +50,30 @@ RESOLUTIONS = (2.0, 1.0)  # m, coarse to fine; the maps use the finest
 # above 0.03 moved them by more than 0.015 the same way. Their own scores differ from the full set's by up to 0.06.
 FAST_RESOLUTIONS = (2.0,)
 FAST_E_LABELS = ("NE", "SE", "SW", "NW")
-CASES = ("A", "B", "D", "E")
-CASE_NAMES = {"A": "A (1:1:2 tower)", "B": "B (4:4:1 slab)", "D": "D (high-rise and blocks)", "E": "E (Niigata)"}
+CASES = ("A", "B", "C", "D", "E")
+CASE_NAMES = {"A": "A (1:1:2 tower)", "B": "B (4:4:1 slab)", "C": "C (city blocks)",
+              "D": "D (high-rise and blocks)", "E": "E (Niigata)"}
 D_EXTENT = (-72.0, -55.0, 82.0, 55.0)  # the probe areas, as in report_validation.py
 E_EXTENT = (-150.0, -112.0, 142.0, 130.0)
 WALL = ("wall <2 m", "wall 2-5 m", "wall >5 m")
 SPEED = ("K <0.2", "K 0.2-0.6", "K >0.6")  # classes of the measured K
 # The comparisons pooled per kind of location, and the strata that define the locations. Every
 # measured Case D thermistor probe lies 5 m or more from a wall, so Case D is split by wind direction.
-POOLED = {"A": ("A-K",), "B": ("B-K",), "D": ("D-thermistor-K",),
+POOLED = {"A": ("A-K",), "B": ("B-K",),
+          "C": tuple(f"C-{state}-thermistor-K" for state in C_STATES), "D": ("D-thermistor-K",),
           "E": ("E-before-thermistor-K", "E-after-thermistor-K")}
 STRATA = {"A": (("region", case_ab.REGIONS),), "B": (("region", case_ab.REGIONS),),
+          "C": (("state", C_STATES), ("direction", tuple(f"{a:g} deg." for a in C_ANGLES)), ("speed", SPEED)),
           "D": (("direction", D_LABELS), ("speed", SPEED)),
           "E": (("wall", WALL), ("speed", SPEED), ("slab", ("slab-adjacent", "open")))}
 STRATUM_TITLES = dict(region="position relative to the building", wall="distance to the nearest wall",
                       speed="measured speed", slab="elevated slabs (arcades, canopies, pilotis)",
-                      direction="wind direction")
+                      direction="wind direction", state="centre building height")
 MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
 def specs(resolution: float, fast: bool = False) -> list:
-    every = campaigns.ab_baseline(resolution) + campaigns.baseline(resolution)
+    every = campaigns.ab_baseline(resolution) + campaigns.c_baseline(resolution) + campaigns.baseline(resolution)
     return [spec for spec in every if not fast or spec.case != "E" or spec.label in FAST_E_LABELS]
 
 
@@ -85,7 +88,7 @@ def run_all(plan: dict, fingerprint: str) -> tuple[set, list]:
         record = runner.load(RUNS / spec.case, spec.key)
         if record is None or record["fingerprint"] != fingerprint:
             stale.add(spec.key)
-    failed = run_validation.execute(every, RUNS, jobs=1, log=lambda line: print(line, flush=True))
+    failed = execute(every, RUNS, jobs=1, log=lambda line: print(line, flush=True))
     return stale - {spec.key for spec in failed}, failed
 
 
@@ -98,6 +101,7 @@ def load(resolution_specs: list, fingerprint: str) -> dict:
 def comparisons(records: dict) -> dict:
     """{case: [Comparison]}: A and B per quantity, D split fibre and thermistor, E per state and quantity."""
     out = {case: compare.isolated(records, case) for case in ("A", "B")}
+    out["C"] = compare.case_c(records)
     out["D"] = compare.case_d(records)
     out["E"] = compare.case_e_comparisons(records)
     return out
@@ -106,6 +110,9 @@ def comparisons(records: dict) -> dict:
 def label(comparison) -> str:
     if comparison.case in ("A", "B"):
         return compare.QUANTITY_LABELS[comparison.quantity]
+    if comparison.case == "C":
+        quantity = "mean-vector speed" if comparison.quantity == "K" else "RMS speed proxy"
+        return f"{comparison.state} {quantity}"
     where = comparison.state if comparison.case == "E" else comparison.instrument.replace("_", " ")
     return f"{where} {'√(|U|²+2k)' if comparison.quantity == 'K_scalar' else '|U|'}"
 
@@ -114,6 +121,8 @@ def _classes(comparison, stratum: str) -> np.ndarray:
     """The class of every (point, direction) value; the "direction" stratum is the direction label."""
     if stratum == "direction":
         return np.broadcast_to(np.array(comparison.labels, dtype=object), comparison.simulated.shape)
+    if stratum == "state":
+        return np.full(comparison.simulated.shape, comparison.state, dtype=object)
     return comparison.strata[stratum]
 
 
@@ -206,6 +215,7 @@ def score_table(comps: dict) -> list[str]:
                         for key, _, sign in columns)
         lines.append(f"{case:<6}{name:<25}{count:>5}{cells}")
     lines.append("(the no-building reference is the undisturbed inflow at each probe; it does not depend on the grid)")
+    lines.append("Case C thermistors measure mean scalar speed; mean-vector speed and the RMS proxy are distinct quantities.")
     return lines
 
 
@@ -231,6 +241,11 @@ def feature_lines(by_resolution: dict, comps: dict) -> list[str]:
         extras = compare.split_fibre_extras(records)
         if extras:
             angle[resolution], within[resolution] = extras["angle_error"]["median"], extras["angle_error"]["within_30"]
+    for state in C_STATES:
+        no_building = metrics.scores(np.ones_like(tables.load_results_c(state).values),
+                                    tables.load_results_c(state).values)
+        lines.append(f"C  {state}: no-building K = 1, q {no_building['hit_rate']:.2f}; "
+                     "120 probes per direction, three directions")
     lines.append(f"D  split-fibre flow direction at 0°: median error {_each(angle, lambda v: f'{v:.0f}°')}; "
                  f"within 30° {_each(within)}")
     for case in ("D", "E"):
@@ -409,6 +424,30 @@ def plot_ab_planes(case, record, arrays, resolution, path) -> Path:
     return path
 
 
+def plot_c_maps(comparisons, resolution, path) -> Path:
+    """Mean-vector speed error for every Case C height and measured direction."""
+    by_state = {c.state: c for c in comparisons if c.quantity == "K"}
+    norm = _norm(*(c.simulated - c.measured for c in by_state.values()))
+    fig, axes = _figure(3, 3, (12.0, 11.0))
+    for row, state in enumerate(C_STATES):
+        data = tables.load_results_c(state)
+        polygons = [p for _, p, _ in cityutil.footprints(case_c.build_case_c(state).city)]
+        comparison = by_state.get(state)
+        for col, direction in enumerate(data.directions):
+            ax = axes[row, col]
+            report._map_axes(ax, polygons, (-60, -60, 60, 60))
+            error = (comparison.simulated[:, col] - data.values[:, col] if comparison is not None
+                     else np.full(len(data.ids), np.nan))
+            points = _points(ax, data.xyz[:, :2], error, norm, size=22)
+            report._arrow(ax, direction, (-60, -60, 60, 60))
+            _title(ax, f"{state}, {data.labels[col]} ({np.isfinite(error).sum()}/{len(error)} pairs)")
+    fig.suptitle(f"Case C at {resolution:g} m: mean-vector speed compared with thermistor scalar speed",
+                 color=INK, fontsize=11)
+    _colourbar(fig, points, axes, "dtcc-qes |U|/U_in(2 m) - measured scalar speed ratio (red: overprediction)")
+    report._save(fig, path)
+    return path
+
+
 def plot_d_maps(thermistor, resolution, path) -> Path:
     """Case D: the thermistor speed error per direction."""
     polygons = [p for _, p, _ in cityutil.footprints(case_d.build_case_d().city)]
@@ -548,6 +587,8 @@ def plot_all(by_resolution: dict, comps: dict, locations: dict, output: Path) ->
             out.append(plot_ab_section(case, record, arrays, resolution, output / f"{case}_1_centre_plane.png"))
             out.append(plot_ab_planes(case, record, arrays, resolution, output / f"{case}_2_sections.png"))
     by_name = {c.name: c for case in ("D", "E") for c in comps[resolution][case]}
+    if comps[resolution]["C"]:
+        out.append(plot_c_maps(comps[resolution]["C"], resolution, output / "C_1_error_maps.png"))
     if "D-thermistor-K" in by_name:
         out.append(plot_d_maps(by_name["D-thermistor-K"], resolution, output / "D_1_error_maps.png"))
     if ("D", "-", "0 deg.") in records:
@@ -556,7 +597,8 @@ def plot_all(by_resolution: dict, comps: dict, locations: dict, output: Path) ->
     if before is not None and after is not None:
         out.append(plot_e_error(before, after, resolution, output / "E_1_error_maps.png"))
         out.append(plot_e_change(before, after, resolution, output / "E_2_new_buildings.png"))
-    quantities = {"A": "|U|/U_H", "B": "|U|/U_H", "D": "thermistor K, 3 directions",
+    quantities = {"A": "|U|/U_H", "B": "|U|/U_H", "C": "mean-vector speed / U_in(2 m), thermistor measurements",
+                  "D": "thermistor K, 3 directions",
                   "E": f"thermistor K, both states and {_directions(after) if after else 0} directions"}
     for case in CASES:
         if locations[case]:
@@ -571,14 +613,21 @@ def main(argv=None):
     parser.add_argument("--output-root", type=Path, default=VALIDATION / "output",
                         help="independent run cache and summaries (for concurrent baseline validation)")
     parser.add_argument("--fast", action="store_true",
-                        help=f"only the 13 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
+                        help=f"only the 22 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
                              f"figures and summary in {FAST_OUTPUT}")
+    parser.add_argument("--list", action="store_true", help="list the selected configurations without solving")
     args = parser.parse_args(argv)
     RUNS = args.output_root / "runs"
     output = args.output_root / ("fast" if args.fast else "full")
-    revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=VALIDATION, text=True).strip()
     resolutions = FAST_RESOLUTIONS if args.fast else RESOLUTIONS
     plan = {resolution: specs(resolution, args.fast) for resolution in resolutions}
+    if args.list:
+        for resolution_specs in plan.values():
+            for spec in resolution_specs:
+                print(f"{spec.key} {spec.name}")
+        print(f"{sum(map(len, plan.values()))} configurations")
+        return
+    revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=VALIDATION, text=True).strip()
     started = time.perf_counter()
     fingerprint = runner.fingerprint()
     fresh, failed = run_all(plan, fingerprint)

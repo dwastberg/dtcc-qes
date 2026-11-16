@@ -6,7 +6,7 @@
 
 **Objective:** improve transferable pedestrian mean-wind predictions, especially the effect of changing buildings, while retaining an interactive fast mode. Allow **up to 60 seconds per wind direction for Case E at 2 m when clear accuracy improvements are demonstrated**, and up to **three minutes per direction** for the complex/detail tier on a workstation. A full multi-direction study may take longer; these limits are per direction.
 
-The evidence baseline is [AIJ_VALIDATION.md](validation/AIJ_VALIDATION.md), dtcc-qes `c9e31e8`, native policy `b26d15fd`, and the dtcc-core/geometry identities recorded there. [DTCC_REQUESTS.md](validation/DTCC_REQUESTS.md) contains the related requests. This document defines a new development round; the earlier validation-only restriction on modifying solver code is not the scope of these proposed experiments.
+The evidence baseline is [AIJ_VALIDATION.md](experiments/validation/docs/AIJ_VALIDATION.md), dtcc-qes `c9e31e8`, native policy `b26d15fd`, and the dtcc-core/geometry identities recorded there. [DTCC_REQUESTS.md](experiments/validation/docs/DTCC_REQUESTS.md) contains the related requests. This document defines a new development round; the earlier validation-only restriction on modifying solver code is not the scope of these proposed experiments.
 
 This revision integrates the useful Group 1 proposals and subsequent critiques in [CLAUDE_WIND_EXPERIMENTS.md](CLAUDE_WIND_EXPERIMENTS.md). It keeps one experiment sequence, one evaluation protocol and one performance contract. Cross-references to F-numbered experiments identify provenance, not additional campaigns to run.
 

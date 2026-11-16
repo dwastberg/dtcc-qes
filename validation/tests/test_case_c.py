@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from aij import CASE_C_XLS, campaigns, case_c, cityutil, grids, inflow, runner, tables
+from aij import campaigns, CASE_C_XLS, compare, case_c, cityutil, grids, inflow, runner, tables
 from aij.conventions import C_ANGLES, C_STATES, c_direction, flow_vector
 from aij.runspec import RunSpec
 
@@ -50,10 +50,9 @@ def test_geometry(state, count, volume):
 
 
 def test_campaigns_and_inputs():
-    for name, count in (("c_smoke", 9), ("c_baseline", 9), ("c_grid", 18), ("c_fine", 9),
-                        ("c_convergence", 36), ("c_sensitivity", 81)):
-        specs = campaigns.campaign(name)
-        assert len(specs) == count and len({s.key for s in specs}) == count
+    for resolution in (4.0, 2.0, 1.0, 0.5):
+        specs = campaigns.c_baseline(resolution)
+        assert len(specs) == len({s.key for s in specs}) == 9
         assert all(RunSpec.from_dict(s.to_dict()) == s for s in specs)
     for state in C_STATES:
         args = runner.inputs(campaigns.case_c(45, state))
@@ -69,21 +68,20 @@ def test_campaigns_and_inputs():
 
 
 def test_small_solve_and_comparison():
-    from aij.report_c import comparison
     spec = campaigns.case_c(22.5, '2H', resolution=4, max_iterations=20, turbulence=False)
     record, arrays = runner.run(spec)
     assert record['provenance']['xls_sha256'] == cityutil.sha256(CASE_C_XLS)
     np.testing.assert_allclose(record["probes"]["sampled"], tables.load_points_c().xyz)
     assert record['profile']['reference_speed'] == pytest.approx(2.434)
-    row = comparison(record)
-    assert row['scores']['mean_vector_speed']['count'] == 120
+    row = compare.case_c({("C", spec.state, spec.label): record})[0]
+    assert row.scores()['count'] == 120
     assert arrays['velocity'].shape[-1] == 3
     # ID joins survive storage reordering, and coordinate mismatches are rejected.
     for key in ('ids', 'xyz', 'K'):
         record['probes'][key] = record['probes'][key][::-1]
-    np.testing.assert_allclose(comparison(record)['simulated']['mean_vector_speed'],
-                               row['simulated']['mean_vector_speed'])
+    np.testing.assert_allclose(compare.case_c({('C', spec.state, spec.label): record})[0].simulated,
+                               row.simulated)
     record['probes']['xyz'] = record['probes']['xyz'].copy()
     record['probes']['xyz'][0, 0] += 1
     with pytest.raises(ValueError, match='coordinates'):
-        comparison(record)
+        compare.case_c({("C", spec.state, spec.label): record})

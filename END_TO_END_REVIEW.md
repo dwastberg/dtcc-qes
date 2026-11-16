@@ -230,7 +230,7 @@ A 16-direction study at 2 m is about 3.8 + 16 × 0.45 ≈ 11 s. More than a thir
 **P1. Footprint cleaning is 3.8 s per city (dtcc-core).**
 - 4.7 s under the profiler for 536 buildings: 2.7 s in `construct_coverage`, 1.8 s in `condition_walls`, 0.76 s in 38 Voronoi calls.
 - One line stands out: `construction.py:124` calls `min(..., key=wkb)` 115,000 times, and a second profile on 1,600 buildings attributed 6.3 of 8 s to it. Caching the WKB key per geometry should remove most of that.
-- This is a dtcc-core change; it belongs in `validation/DTCC_REQUESTS.md`.
+- This is a dtcc-core change; it belongs in `experiments/validation/docs/DTCC_REQUESTS.md`.
 
 **P2. Turbulence is serial and does dead work (0.14 s of 0.42 s at 2 m; 1.17 s of 4.2 s at 1 m).**
 - No OpenMP pragma in any `TURB*` or `LocalMixing*` file.

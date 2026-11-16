@@ -11,7 +11,7 @@ plans and M2 registration were committed in `dcb2337`, then current `main` was
 merged into the worktree. Recommendations 5.1–5.4 and 5.6–5.10 are reflected in
 the docs and harness; 5.5 is recorded as the tower-research continuation, not
 claimed as executed. C1 is implemented and M2 fails its registered gates.
-See [execution results and outstanding work](validation/WAKE_COMFORT_RESULTS.md).
+See [execution results and outstanding work](experiments/validation/docs/WAKE_COMFORT_RESULTS.md).
 No default switch or completion of C2–C7 is claimed.
 
 ## Verdict
@@ -35,7 +35,7 @@ No default switch or completion of C2–C7 is claimed.
 | `FABEL_DESIGN_AND_ALGORITHM_REVIEW.md` S3, S4 | main checkout, untracked | Found the wake-edge step (S4) and the direction thresholds (S3) | S4 superseded by the investigation; S3 open |
 | `FABEL_WAKE_INVESTIGATION.md` | main checkout, untracked | Design and decision | Implemented; status line still says "prototype only" |
 | `WAKE_UPDATE_V2.md` | `main`; worktree has a one-line fix | Implementation plan W1a–W7 | W1–W5 done, W6 declined, W7 partly done |
-| `validation/WAKE_UPDATE_V2_RESULTS.md`, `docs/spreading-wake.md` | `main` | Evidence and user documentation | Current, apart from section 4.4 below |
+| `experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`, `docs/spreading-wake.md` | `main` | Evidence and user documentation | Current, apart from section 4.4 below |
 | `MAIN_INTEGRATION_PLAN.md` | main checkout, untracked | Merge into `main` | Done 2026-11-13; leaves the plan edits to be carried over |
 | `WAKE3_COMFORT_DEFAULT_PLAN.md` and its review | worktree, uncommitted (`main` has the pre-review version) | The default switch | Decided D6–D8, M2 registered; C1–C7 not started |
 | `CLAUDE_WIND_EXPERIMENTS.md` F07, F08, F13, F14 | all branches | Canopy, tower effect, tower attribution, instrument | F14 done; F07, F08, F13 not run as written |
@@ -148,7 +148,7 @@ No default switch or completion of C2–C7 is claimed.
 - **What `docs/wind-comfort.md` says:** the scalar speed's classes "are never better".
   - This is true only against `wake=3`'s own mean vector.
   - It is not true against today's default (`wake=2` vector).
-- **What the evidence shows.** `validation/WAKE_UPDATE_V2_RESULTS.md` ("The windiest points") and the review's exploratory comfort test show the opposite at the points that decide classes:
+- **What the evidence shows.** `experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md` ("The windiest points") and the review's exploratory comfort test show the opposite at the points that decide classes:
   - in Case E after, `wake=3` scalar is 25 % too slow at the windiest tenth, against 11 % for `wake=2`;
   - it missed 15 of 20 danger probes, against 2 for `wake=2`.
 - **The windy-tenth figure is selection-biased** (the review, section 1.1). Selecting by each model's own windiest tenth, `wake=3` scalar is 11 % too fast in Case E after. Its windy points are in the wrong places, not systematically too slow.

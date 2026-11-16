@@ -8,7 +8,7 @@
 
 | Part | Outcome | Commit |
 |---|---|---|
-| T, diagnostics | Done; [validation/ACCURACY_DIAGNOSTICS.md](validation/ACCURACY_DIAGNOSTICS.md) | `5259f62` |
+| T, diagnostics | Done; [experiments/validation/docs/ACCURACY_DIAGNOSTICS.md](experiments/validation/docs/ACCURACY_DIAGNOSTICS.md) | `5259f62` |
 | M, mixing | Mean-field path closed; continuity done as an angle fade, shipped as `Parameterizations(angle_fade=2.5)` | `c706f46` (0.1.0b6) |
 | S + D, shelter and tall-building zone | Accepted together as an opt-in scalar-speed model: `Parameterizations(wake=3, tall_buildings=1)`. It fails the mean-vector gate at the Case D split fibre and has no independent test (limits in `docs/tall-buildings.md`) | `c706f46` (0.1.0b6) |
 | The stop-rule stall found on the way | Fixed as a stagnation stop | `1bf644f` |
@@ -17,7 +17,7 @@ The sections below are the plan as carried out, with the decisions taken along t
 
 ## 0. Status after part T (2026-11-15)
 
-Done: I0, I2, I3, I4 and T1–T4. Results: [validation/ACCURACY_DIAGNOSTICS.md](validation/ACCURACY_DIAGNOSTICS.md). No model code was changed. The plan is stopped at the review gate after part T.
+Done: I0, I2, I3, I4 and T1–T4. Results: [experiments/validation/docs/ACCURACY_DIAGNOSTICS.md](experiments/validation/docs/ACCURACY_DIAGNOSTICS.md). No model code was changed. The plan is stopped at the review gate after part T.
 
 | Step | Outcome |
 |---|---|
@@ -47,7 +47,7 @@ Done: I0, I2, I3, I4 and T1–T4. Results: [validation/ACCURACY_DIAGNOSTICS.md](
 
 **Decided 2026-11-15:** all four proposed changes are accepted, point 3 as a native weight that fades with angle. A5, part S, part M and section 8 are rewritten accordingly.
 
-**After parts M and S (2026-11-15).** Results: [validation/ACCURACY_RESULTS.md](validation/ACCURACY_RESULTS.md). Both were prototyped as environment switches on the branch `exp/accuracy-prototypes` (worktree `/private/tmp/dtcc-qes-accuracy`, uncommitted; patch in `validation/accuracy_evidence/`).
+**After parts M and S (2026-11-15).** Results: [experiments/validation/docs/ACCURACY_RESULTS.md](experiments/validation/docs/ACCURACY_RESULTS.md). Both were prototyped as environment switches on the branch `exp/accuracy-prototypes` (worktree `/private/tmp/dtcc-qes-accuracy`, uncommitted; patch in `experiments/accuracy/evidence/`).
 
 | Part | Outcome | Open |
 |---|---|---|
@@ -118,7 +118,7 @@ X4 (`experiments/e2e_review/x4.py`, 2 m, pre-fix 0.1.0b4) reported:
 
 ### 1.1 What the recent fixes change
 
-Checked against commits `be78a1c` through `4c7a8da`, the current implementation, [release results](validation/PHYSICS_BUG_FIX_RESULTS.md), and [changelog](CHANGELOG.md).
+Checked against commits `be78a1c` through `4c7a8da`, the current implementation, [release results](experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md), and [changelog](CHANGELOG.md).
 
 | Completed change | Consequence for this plan |
 |---|---|
@@ -130,7 +130,7 @@ Checked against commits `be78a1c` through `4c7a8da`, the current implementation,
 | F6: shifted-log gradients in the first two ground layers (`165ad02`) | Rebaseline QES-Turb k and its scalar proxy at measurement height. Profile roughness is retained separately; roof gradients and the κd mixing length are unchanged. Do not attribute these changes to wake k. |
 | Release/archives (`4c7a8da`) | Start now from 0.1.0b5. Reuse matching immutable validation records and manifests; identify turbulence numerics v3. The build is intentionally unqualified for `pedestrian-v1`; use ordinary `Solver()` for the experiments. |
 
-The release campaign completed 74/74 runs at 2 m and 1 m. Its all-direction tower diagnostic reports measured mean ΔK = +0.261607 versus simulated −0.002496 within 30 m (352 probe-direction pairs). **That is the default mean-vector comparison**, as implemented in `validation/physics_tower_effect.py`; it is not a post-fix `wake=3` scalar X4 table. The missing default tower response persists, but the D prerequisite still needs to be measured.
+The release campaign completed 74/74 runs at 2 m and 1 m. Its all-direction tower diagnostic reports measured mean ΔK = +0.261607 versus simulated −0.002496 within 30 m (352 probe-direction pairs). **That is the default mean-vector comparison**, as implemented in `experiments/validation/physics_tower_effect.py`; it is not a post-fix `wake=3` scalar X4 table. The missing default tower response persists, but the D prerequisite still needs to be measured.
 
 The release also records a one-hit loss at a Case D split-fibre probe at 1 m: q fell from 10/33 to 9/33 for a roughly 0.0032 change in K. Therefore report individual hit transitions and continuous errors alongside q; a 0.02 q tolerance is not a measurement-uncertainty estimate.
 
@@ -200,7 +200,7 @@ For directional strata, use the after-tower centroid and the inflow direction at
 **I3. Two decisive checks, before part T and before I1.** Both use only the corrected build and I0's scorer, and take hours.
 - **Shelter check (decides D).** Run `wake=3` on Case E before and after and produce the scalar tower table under the scoring contract. If the before-state error in [0,30) m exceeds 0.10, D is paused now; T3 and T4 document why, part S follows, and D prototype work waits for a parent that passes S.
 - **Vector-smoothing check (decides M's mean-field target).** Smooth the solved vector field with fluid-restricted Gaussians of 2, 4 and 8 m and score the signed components on A/B and Case D split fibre against the unsmoothed parent, for `wake=2` and `wake=3`. This is a screen, not the M operation (M acts before the projection). If no length improves normalized vector RMSE beyond the paired interval, M has no mean-field score target and continues on the continuity target only (part M).
-- Record both in `validation/ACCURACY_DIAGNOSTICS.md`. A negative result removes the dependent work from section 8; it is a valid end of that branch.
+- Record both in `experiments/validation/docs/ACCURACY_DIAGNOSTICS.md`. A negative result removes the dependent work from section 8; it is a valid end of that branch.
 
 **I4. AIJ Case C: entry check and baselines.** The case setup (geometry, inflow, sampling, comparison) is delivered by separate work before this plan starts. This step only confirms what the plan relies on and archives the parents.
 - Confirm from that work's record: the three states 0H, 1H and 2H at 0°, 22.5° and 45°; the instrument (scalar or vector), so that the matching model quantity is scored under A3; and that the model's K uses the published reference, the inflow speed at the same height.
@@ -255,7 +255,7 @@ Diagnostic only; its verdict selects the candidate of part S.
 3. **Per direction:** for the 22 near-site probes, list the upwind buildings, their modelled deficits and the measured K. Use stage/building observers for provenance.
 4. **Verdict:** level error, missing accumulation of shelter, open-plot shelter error, a combination, or inconclusive, each with its interval. The verdict maps to S's candidates as listed there. An inconclusive verdict does not start S.
 
-**Gate after part T.** Record `validation/ACCURACY_DIAGNOSTICS.md` and stop for review. M proceeds on mean-field scores only with a supported vector-amplitude/zone-edge target, and otherwise on the continuity target. S proceeds if the shelter prerequisite fails and T4 gives a verdict. D proceeds only with its shelter prerequisite met, on the default `wake=3` or on a parent that passed S, and with a supported remaining target. Inconclusive evidence does not automatically authorize a model change.
+**Gate after part T.** Record `experiments/validation/docs/ACCURACY_DIAGNOSTICS.md` and stop for review. M proceeds on mean-field scores only with a supported vector-amplitude/zone-edge target, and otherwise on the continuity target. S proceeds if the shelter prerequisite fails and T4 gives a verdict. D proceeds only with its shelter prerequisite met, on the default `wake=3` or on a parent that passed S, and with a supported remaining target. Inconclusive evidence does not automatically authorize a model change.
 
 At this review, also set the bar for M's continuity target: measure the parent's distribution of K steps in the Fabel 1° sweep in part T, and freeze the required reduction before any M run.
 
@@ -296,7 +296,7 @@ Canopy columns (E1a, E1b) stay closed. No new zone type is added.
 - **Not gated, reported:** the after-state level within 30 m of the tower. More shelter is expected to lower it below the measurement; that shortfall is D's target and is passed to D1 with its interval.
 - **Robustness:** frozen continuity, grid and divergence checks.
 
-**If the gate fails:** one recorded revision under A5, then close S. D stays paused, and the diagnosis in `validation/ACCURACY_DIAGNOSTICS.md` is the result.
+**If the gate fails:** one recorded revision under A5, then close S. D stays paused, and the diagnosis in `experiments/validation/docs/ACCURACY_DIAGNOSTICS.md` is the result.
 
 ---
 
@@ -361,11 +361,11 @@ The mixing step is closed (section 0): it has no score target on `wake=3`, and o
 
 ## 7. Combined evaluation and release
 
-1. **Combined run:** parent, then each passing part alone and every combination of the passing parts (S, M, D; D only on a parent that meets its prerequisite), on all cases including Case C at 2 m and 1 m, using compatible parents and frozen conventions. Record `validation/ACCURACY_RESULTS.md`. Each must still pass its gate in combination. If only one proposal passes, evaluate/release only that one; apart from D's prerequisite, none depends on another.
+1. **Combined run:** parent, then each passing part alone and every combination of the passing parts (S, M, D; D only on a parent that meets its prerequisite), on all cases including Case C at 2 m and 1 m, using compatible parents and frozen conventions. Record `experiments/validation/docs/ACCURACY_RESULTS.md`. Each must still pass its gate in combination. If only one proposal passes, evaluate/release only that one; apart from D's prerequisite, none depends on another.
 2. **Optional step from T2:** if vector measurements support excessive cavity reverse-flow strength, fit one cavity-strength constant on A/B and apply the same transfer/vector safeguards. Include it in the final comparisons before release; it must not be added after the reported combined gates.
 3. **Native implementation** of what passed (S6, M5, D6), on a feature branch from corrected `main`, with prototype checks for symmetry, continuity, inactivity, protected faces and mass conservation. Repeat the gates on the native code.
 4. **Status at release:** experimental and opt-in, as `wake=3` was: new `Parameterizations` options, outside the `pedestrian-v1` qualification. Making any of it default is a separate decision, together with the `wake=3` default.
-5. **Re-qualification** once for the batch, changelog, and updates of `validation/AIJ_VALIDATION.md` and `docs/spreading-wake.md`. This remains a separate qualification activity; 0.1.0b5 deliberately deferred it, and this document does not claim that its base is qualified or bring M/D settings inside `pedestrian-v1`.
+5. **Re-qualification** once for the batch, changelog, and updates of `experiments/validation/docs/AIJ_VALIDATION.md` and `docs/spreading-wake.md`. This remains a separate qualification activity; 0.1.0b5 deliberately deferred it, and this document does not claim that its base is qualified or bring M/D settings inside `pedestrian-v1`.
 6. **More reference data.** Before any of this becomes a default, it needs unseen towers. Existing plans name H02 more AIJ cases, H03 tall-building calibration and H09 intervention transfer set. That work remains outside this plan and a condition for any default change.
 
 ---
@@ -388,7 +388,7 @@ The mixing step is closed (section 0): it has no score target on `wake=3`, and o
 | Combined run and results file | 1 day | passing proposals |
 | Native S6/M5/D6, tests, re-qualification | 4–7 days | gates passed |
 
-**Most likely path.** On the historical evidence (findings 4 and 7–9), I3 fails the shelter prerequisite and leaves M without a mean-field score target. The expected order is then: I0, I3, I4, part T; at the review, S on T4's candidate and M on the continuity path; D only if S passes. Parts are built only for a branch that I3 and part T leave open, and a plan that ends with `validation/ACCURACY_DIAGNOSTICS.md` and a closed S is a valid result.
+**Most likely path.** On the historical evidence (findings 4 and 7–9), I3 fails the shelter prerequisite and leaves M without a mean-field score target. The expected order is then: I0, I3, I4, part T; at the review, S on T4's candidate and M on the continuity path; D only if S passes. Parts are built only for a branch that I3 and part T leave open, and a plan that ends with `experiments/validation/docs/ACCURACY_DIAGNOSTICS.md` and a closed S is a valid result.
 
 Preparation can start now on 0.1.0b5. The blockers are diagnostic evidence and prototype gates, not unfinished physics fixes. Effort is provisional; measure diffusion cost and account for missing archives and qualification work rather than promising an under-hour screening campaign.
 

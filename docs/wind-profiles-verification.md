@@ -12,7 +12,7 @@ The feature incorporates `main` at
 correction, S7 adaptive controls, S9 release evidence and updated locked
 `dtcc-core` dependency. The historical checks below describe the earlier
 feature baseline; their original reports remain unchanged. Current integration
-outputs are retained in [main-integration evidence](data/wind-profiles/main-integration/).
+outputs are retained in [main-integration evidence](data/wind-profiles/main-integration).
 
 The merged candidate passes 1,143 Python tests with 50 skipped in each backend,
 46 serial and 49 OpenMP native checks, and the profile/runner/pedestrian-policy
@@ -74,7 +74,7 @@ no prescribed top-face velocity has been added. `LogProfile.cpp` is unchanged.
 
 The original feature review's full serial Python suite passed **1,083 tests, 50 skipped**; focused
 OpenMP checks passed **512 tests, 10 skipped**. Outputs are archived with the
-[verification data](data/wind-profiles/).
+[verification data](data/wind-profiles).
 Those native suites passed **43 serial and 46 OpenMP** checks. AddressSanitizer and
 UndefinedBehaviorSanitizer pass the profile, runner-lifecycle and staggered-flux
 checks. LeakSanitizer is unsupported by the available macOS runtime, so those

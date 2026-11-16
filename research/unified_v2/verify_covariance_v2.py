@@ -13,8 +13,9 @@ import resource
 import numpy as np
 
 ROOT=Path(os.environ['DTCC_QES_RESEARCH_ROOT'])
-sys.path.insert(0,str(ROOT/'validation'))
-from covariance_ablations import anisotropy, matrices, spectral_bound, interpolate
+sys.path[:0] = [str(ROOT), str(ROOT/'validation')]
+from tools.experiment_tools.covariance import anisotropy, matrices, spectral_bound
+from tools.experiment_tools.tensor_sampling import interpolate
 from dtcc_qes import _qes
 from dtcc_qes._statistics import _stress_validity
 
@@ -48,7 +49,8 @@ def main():
         inputs={str(p.relative_to(ROOT)):sha(p) for p in paths},
         sources={str(p):sha(p) for p in (Path(__file__),native,
             ROOT/'src/qes_core/dtcc/api/covariance_model.h',ROOT/'src/qes_core/dtcc/api/stress_validity.h',
-            ROOT/'validation/covariance_ablations.py')})
+            ROOT/'tools/experiment_tools/covariance.py',
+            ROOT/'tools/experiment_tools/tensor_sampling.py',ROOT/'tools/experiment_tools/stencil.py')})
     (args.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     run(command);rows=[]
     for path in paths:

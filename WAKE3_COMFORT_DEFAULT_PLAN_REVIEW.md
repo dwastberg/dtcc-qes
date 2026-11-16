@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-12
 - **Reviewed against:** `209ce15` (branch `feat/wake-update-v2`).
-- **Data:** the stored W4 runs in `validation/output/runs` (build `2387533`, 2 m, turbulence on). **No new runs were made.** Every number below comes from exploratory scripts over those records, outside the repo. They are indicative only; C1 should rebuild them properly in `validation/run_wake_validation.py`.
+- **Data:** the stored W4 runs in `validation/output/runs` (build `2387533`, 2 m, turbulence on). **No new runs were made.** Every number below comes from exploratory scripts over those records, outside the repo. They are indicative only; C1 should rebuild them properly in `experiments/validation/run_wake_validation.py`.
 - **Abbreviations:** w2v = `wake=2` vector speed (today's default); w3s = `wake=3` scalar speed with the default 5.5 u*² inflow k (`K_scalar_wake_rule`); m = measured.
 - **Decisions taken (2026-11-12):**
   - D6: M1 is not implemented, and is kept as a future option (plan, section 11).
