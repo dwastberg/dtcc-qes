@@ -9,7 +9,7 @@ import numpy as np
 from ._validation import versioned_mapping
 from ._statistics import _STRESS_RELATIVE_TOLERANCE, _velocity_magnitude
 
-NUMERICS_VERSION = "dtcc-qes-turbulence-v3"
+NUMERICS_VERSION = "dtcc-qes-turbulence-v4"
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,7 @@ def _turbulence_metadata(spec, native, domain_top, velocity, has_buildings):
     fixes = ["orthogonal_stress_rotation", "nearest_fluid_column_direction_fallback",
              "declared_height_vector_reference", "float64_reference_mean",
              "spectral_radius_stress_bound", "recorded_limiter_activity",
+             "consistent_energy_covariance_cap",
              "shifted_log_ground_derivatives"]
     if spec.qes_method == 1:
         fixes += ["bounded_exposed_voxel_face_distances", "minimum_distance_preservation",
@@ -80,7 +81,7 @@ def _turbulence_metadata(spec, native, domain_top, velocity, has_buildings):
         cap=dict(value=bound,computed_cells=native["computed_cells"],capped_cells=native["capped_cells"],
             spectral_limited_cells=native["spectral_limited_cells"],
             energy_capped_cells=native["energy_capped_cells"],
-            policy="Stress tensor scaled to spectral radius B, or TKE cap fired; zero bound in calm flow is uncapped"),
+            policy="Energy cap scales k and eddy viscosity together; stress tensor then scaled to spectral radius B; zero bound in calm flow is uncapped"),
         validity=dict(policy="raw_and_mask",relative_tolerance=_STRESS_RELATIVE_TOLERANCE,
             tolerance_definition="lambda_min >= -32 * float32_epsilon * max(abs(eigenvalues)); finite zero is valid",
             invalid_stress_cells=native["invalid_stress_cells"],

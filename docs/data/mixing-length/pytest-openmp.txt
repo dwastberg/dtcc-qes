@@ -1,0 +1,64 @@
+............................................................FF.......... [  3%]
+........................................................................ [  6%]
+........................................................................ [  9%]
+........................................................................ [ 12%]
+........................................................................ [ 16%]
+........................................................................ [ 19%]
+........................................................................ [ 22%]
+........................................................................ [ 25%]
+........................................................................ [ 29%]
+........................................................................ [ 32%]
+........................................................................ [ 35%]
+........................................................................ [ 38%]
+........................................................................ [ 41%]
+........................................................................ [ 45%]
+........................................................................ [ 48%]
+........................................................................ [ 51%]
+........................................................................ [ 54%]
+........................................................................ [ 58%]
+........................................................................ [ 61%]
+........................................................................ [ 64%]
+........................................................................ [ 67%]
+........................................................................ [ 70%]
+........................................................................ [ 74%]
+........................................................................ [ 77%]
+........................................................................ [ 80%]
+........................................................................ [ 83%]
+........................................................................ [ 87%]
+........................................................................ [ 90%]
+........................................................................ [ 93%]
+........................................................................ [ 96%]
+.......................................................................  [100%]
+=================================== FAILURES ===================================
+______________ test_supervised_worker_preserves_events_and_stderr ______________
+tests/experiment_tools/test_workers.py:13: in test_supervised_worker_preserves_events_and_stderr
+    result = run_worker([sys.executable, '-S', '-c', script], tmp_path / 'worker.log',
+tools/experiment_tools/workers.py:135: in run_worker
+    memory=subprocess.run(["ps","-o","rss=","-p",str(process.pid)],capture_output=True,text=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../../.local/share/uv/python/cpython-3.13.11-macos-aarch64-none/lib/python3.13/subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../../.local/share/uv/python/cpython-3.13.11-macos-aarch64-none/lib/python3.13/subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+../../../.local/share/uv/python/cpython-3.13.11-macos-aarch64-none/lib/python3.13/subprocess.py:1991: in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+E   PermissionError: [Errno 1] Operation not permitted: 'ps'
+___________________ test_begin_event_cannot_extend_deadline ____________________
+tests/experiment_tools/test_workers.py:24: in test_begin_event_cannot_extend_deadline
+    result = run_worker([sys.executable, '-S', '-c', script], tmp_path / 'slow.log',
+tools/experiment_tools/workers.py:135: in run_worker
+    memory=subprocess.run(["ps","-o","rss=","-p",str(process.pid)],capture_output=True,text=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../../.local/share/uv/python/cpython-3.13.11-macos-aarch64-none/lib/python3.13/subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../../.local/share/uv/python/cpython-3.13.11-macos-aarch64-none/lib/python3.13/subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+../../../.local/share/uv/python/cpython-3.13.11-macos-aarch64-none/lib/python3.13/subprocess.py:1991: in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+E   PermissionError: [Errno 1] Operation not permitted: 'ps'
+=========================== short test summary info ============================
+FAILED tests/experiment_tools/test_workers.py::test_supervised_worker_preserves_events_and_stderr
+FAILED tests/experiment_tools/test_workers.py::test_begin_event_cannot_extend_deadline
+2 failed, 2229 passed in 110.69s (0:01:50)

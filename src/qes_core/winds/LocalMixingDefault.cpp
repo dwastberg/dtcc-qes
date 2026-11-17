@@ -41,15 +41,20 @@
 
 void LocalMixingDefault::defineMixingLength(const TurbulenceConfig &, WINDSGeneralData *WGD)
 {
+  defineMixingLength(WGD, WGD->icellflag);
+}
+
+void LocalMixingDefault::defineMixingLength(WINDSGeneralData *WGD, const std::vector<int> &flags)
+{
   WGD->ensureMixingLengthStorage();
   auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
 
-  // seeding Local Mixing Length with the verical distance to the terrain (up to 2*max_z)
+  // Terrain-relative height on every physical cell, including the top layer.
   for (int i = 0; i < nx - 1; i++) {
     for (int j = 0; j < ny - 1; j++) {
-      for (int k = 1; k < nz - 2; k++) {
+      for (int k = 1; k < nz - 1; k++) {
         int icell_cent = WGD->domain.cell(i, j, k);
-        if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
+        if (flags[icell_cent] != 0 && flags[icell_cent] != 2) {
           WGD->mixingLengths[icell_cent] = WGD->domain.z[k] - WGD->terrain[WGD->domain.cell2d(i, j)];
         }
         if (WGD->mixingLengths[icell_cent] < 0.0) {

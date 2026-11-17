@@ -40,7 +40,12 @@ def test_trace_preserves_all_fields_and_captures_native_tensor_and_face_values(s
     properties=trace['properties'];g=properties[:,:9].reshape(-1,3,3)
     s=.5*(g+g.transpose(0,2,1))
     nu=properties[:,9]**2*np.sqrt(2*np.sum(s*s,axis=(1,2)))
-    np.testing.assert_allclose(properties[:,10],nu,rtol=2e-6)
+    alpha=np.divide(properties[:,11],properties[:,12],out=np.ones(len(properties)),where=properties[:,12]>0)
+    np.testing.assert_allclose(properties[:,10],nu*alpha,rtol=2e-6)
+    raw=(2/3)*properties[:,12,None,None]*np.eye(3)-2*nu[:,None,None]*s
+    packed=raw[:,[0,0,0,1,1,2],[0,1,2,1,2,2]]
+    np.testing.assert_allclose(trace['uncapped_constitutive_reconstruction'],packed,rtol=3e-6,atol=1e-7)
+    np.testing.assert_allclose(trace['tensors'][0],packed*alpha[:,None],rtol=3e-6,atol=1e-7)
     assert np.all(properties[:,11]<=properties[:,12]+1e-6)
     # A later solve neither retains an observer nor borrows returned trace storage.
     before=trace['tensors'].copy();c.direction=225

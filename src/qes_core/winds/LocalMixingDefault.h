@@ -70,4 +70,5 @@ public:
    * [FM] This method define the mixing length as the height above the ground
    */
   void defineMixingLength(const TurbulenceConfig &, WINDSGeneralData *);
+  static void defineMixingLength(WINDSGeneralData *, const std::vector<int> &flags);
 };

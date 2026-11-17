@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "artifacts": {
+    "build/mixing-length/dist/dtcc_qes-0.1.0b7.tar.gz": "bd00e1827274b923397e5f21b2e5aad157626b9488dee024e18958ea379d3680",
+    "build/mixing-length/dist/dtcc_qes-0.1.0b7-cp313-cp313-macosx_15_0_arm64.whl": "c1b04b344b2de697dc73a43537e876df69fcafa5888c81f74dd38db7a6030716"
+  },
+  "current_sources_match_sdist": true,
+  "public_python_matches_wheel": true,
+  "new_api_sources": {
+    "src/dtcc_qes/result.py": "7a63d66742a3f852897aea6b447945b2315f70bf598e9ff8265ef4b8cb61c3a2",
+    "src/dtcc_qes/wind.py": "fb0f003d911292bf9f4983914f94e45c0587abff5cb6d776883f5d16f76e38af",
+    "src/qes_core/dtcc/api/mixing_length.h": "bad68437746b4dad86082fc5fafb587c1115b57dd3202cec60941eee5a42c268",
+    "tests/test_mixing_length.py": "05a5efe477c4a14d26b1538d86bbba4b9e88b281613d61e0992c5ada92c9d71c",
+    "tools/qualify_mixing_length.py": "687ff86c88a66e0cd184c274391216a78eab59631f51df9b6a4818eed03a5e74"
+  },
+  "installed_module": "/Users/dagwastberg/repos/dtcc/dtcc-qes/.venv/lib/python3.13/site-packages/dtcc_qes/_qes.cpython-313-darwin.so",
+  "installed_module_sha256": "7b0d7e631be7e6298b7bc48785d6d47905cefbb25d66d479b8387ea5f39250d3",
+  "native_identity": "5cc8fa733ff9e91c625831340d01953de6423cb84d8d19192761473f66cba15c",
+  "adaptive_build_qualified": false
+}

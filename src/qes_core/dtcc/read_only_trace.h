@@ -128,14 +128,16 @@ public:
       const float xx=turb.Gxx[c],yy=turb.Gyy[c],zz=turb.Gzz[c];
       const float xy=.5f*(turb.Gxy[c]+turb.Gyx[c]),xz=.5f*(turb.Gxz[c]+turb.Gzx[c]),yz=.5f*(turb.Gyz[c]+turb.Gzy[c]);
       const float lm=turb.Lm[c],nu=turb.nuT[c];
+      // The production observer captured viscosity before energy limiting.
+      const float uncapped_nu=out_.properties[row*14+10];
       const float uncapped=out_.properties[row*14+12];
       const std::array<float,14> values={turb.Gxx[c],turb.Gxy[c],turb.Gxz[c],turb.Gyx[c],turb.Gyy[c],turb.Gyz[c],
         turb.Gzx[c],turb.Gzy[c],turb.Gzz[c],lm,nu,turb.tke[c],uncapped,bound};
       std::copy(values.begin(),values.end(),out_.properties.begin()+row*14);
       // Explicitly labelled reconstruction, not an extra executed physical stage.
-      const std::array<float,6> raw={float((2.0/3.0)*uncapped-2.0*(nu*xx)),float(-2.0*(nu*xy)),
-        float(-2.0*(nu*xz)),float((2.0/3.0)*uncapped-2.0*(nu*yy)),float(-2.0*(nu*yz)),
-        float((2.0/3.0)*uncapped-2.0*(nu*zz))};
+      const std::array<float,6> raw={float((2.0/3.0)*uncapped-2.0*(uncapped_nu*xx)),float(-2.0*(uncapped_nu*xy)),
+        float(-2.0*(uncapped_nu*xz)),float((2.0/3.0)*uncapped-2.0*(uncapped_nu*yy)),float(-2.0*(uncapped_nu*yz)),
+        float((2.0/3.0)*uncapped-2.0*(uncapped_nu*zz))};
       std::copy(raw.begin(),raw.end(),out_.uncapped_constitutive.begin()+row*6);
     }
   }

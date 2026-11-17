@@ -454,8 +454,13 @@ void TURBGeneralData::getTurbulentViscosity()
     if (production_observer) production_observer(cellID,NU_T,TKE);
 
     energyCapped[cellID] = TKE > tkeBound;
-    if (energyCapped[cellID])
+    if (energyCapped[cellID]) {
+      // Limit the complete constitutive covariance by the same positive
+      // factor. Capping k alone changes its shape and can make it indefinite.
+      // The uncapped mixing-length relation no longer holds after limiting.
+      NU_T *= tkeBound / TKE;
       TKE = tkeBound;
+    }
 
     nuT[cellID] = NU_T;
     CoEps[cellID] = 5.7 * pow(sqrt(TKE) * cPope, 3.0) / (LM);

@@ -1,0 +1,402 @@
+{
+  "schema": "covariance-cap-integration-review-v1",
+  "status": "complete-stopped-for-review",
+  "branch": "fix/consistent-covariance-cap",
+  "base_revision": "f8ff15e2699e9c51dd624ed6cf39318f53b6c55c",
+  "model_identity": "dtcc-qes-turbulence-v4",
+  "native_identity": "5135012e4bbecd3439b0c174b52cae0124c21f7a10f075c4ec922b77c5c3b6c6",
+  "changes": [
+    "Scale eddy viscosity with TKE when the energy cap fires",
+    "Retain raw production viscosity for diagnostic uncapped tensor reconstruction",
+    "Version turbulence numerics v4 and reject old dataset turbulence identities",
+    "Regenerate and independently compare 16 production fixture pairs; historical standalone fixtures unchanged"
+  ],
+  "verification": {
+    "native_tests": {
+      "release_openmp": 69,
+      "release_serial": 66,
+      "asan_ubsan_serial": 66
+    },
+    "python_per_backend": {
+      "initial_passed": 2214,
+      "initial_failed": 2,
+      "failures": "Only sandbox permission failures from worker-memory ps calls",
+      "permission_rerun_passed": 2,
+      "resolved_total_passed": 2216,
+      "warnings": "errors"
+    },
+    "new_production_tests": 52,
+    "installed_focused_tests": 202,
+    "installed_wheel_cap_tests": 52,
+    "validation_and_frozen_acceptance_tests": 167,
+    "paired_city_runs": 18,
+    "default_velocity_city_convergence": "6/6",
+    "city_invalid_covariances": 0,
+    "restored_required_observation_instances": 38,
+    "maximum_existing_required_K_T_change": 0.1201724195555699,
+    "parity_cases": 509,
+    "parity_backends": "serial and OpenMP with 1/2/4/8 threads",
+    "parity_scope": "Exact mean wind, stopping diagnostics, geometry, TKE, dissipation, lengths, computed support and uncapped-cell stress; intentional capped stress changes retained",
+    "source_distribution_and_wheel_audits": true,
+    "native_symbol_audits": true,
+    "small_public_cost_regression_pass": true,
+    "sanitizer_configuration": "Debug -O1 -g; ASan/UBSan, assertions enabled; LeakSanitizer disabled on macOS. Initial unoptimized run interrupted for this complete rerun.",
+    "task_files_match_source_distribution": 46,
+    "wheel_python_model_matches_review_source": true
+  },
+  "preservation": {
+    "passed": true,
+    "preserved_files": 606,
+    "original_baseline_records": 184,
+    "manifest_sha256": "e9f098cb3347fd2107d87523f0f7e255c704a6431ac6b19d6fb257dbfc1e009c",
+    "only_v1_manifest": true,
+    "production_policy_header_unchanged": true,
+    "adaptive_qualified": false,
+    "native_identities": {
+      "serial": "5135012e4bbecd3439b0c174b52cae0124c21f7a10f075c4ec922b77c5c3b6c6",
+      "openmp": "5135012e4bbecd3439b0c174b52cae0124c21f7a10f075c4ec922b77c5c3b6c6",
+      "editable": "5135012e4bbecd3439b0c174b52cae0124c21f7a10f075c4ec922b77c5c3b6c6"
+    },
+    "installed_module": "/Users/dagwastberg/repos/dtcc/dtcc-qes/.venv/lib/python3.13/site-packages/dtcc_qes/_qes.cpython-313-darwin.so",
+    "installed_module_sha256": "1f7263f24edfe66796172e91b9728c2479a3e270944aa76a9c6ce4cf0bee6044",
+    "numerics_version": "dtcc-qes-turbulence-v4"
+  },
+  "limitations": [
+    "No measured physical-accuracy claim; existing K_T predictions can change",
+    "Original pressure boundaries and their known conservation limitations remain",
+    "pedestrian-v1 remains unqualified; production qualification header unchanged",
+    "Legacy multiplier iteration caps remain unconverged where the preceding build was unconverged",
+    "Costs are small regression checks, not city performance benchmarks"
+  ],
+  "evidence": {
+    "protocol.json": {
+      "path": "docs/data/covariance-cap/protocol.json",
+      "sha256": "bec3466f1f986071a3a8822c40bdba475c1c9d22c1e2e4d534be48f2f3b9369b"
+    },
+    "fixture-audit.json": {
+      "path": "docs/data/covariance-cap/fixture-audit.json",
+      "sha256": "e4941a13859222feca3639dda79b637cec8838b883d607936168c8fad761bd56"
+    },
+    "cities-review.json": {
+      "path": "docs/data/covariance-cap/cities-review.json",
+      "sha256": "2644d98f2898af05e07d731281acec026065a706e6f042e8cf42a2a3a1865c41"
+    },
+    "parity-all-teams.json": {
+      "path": "docs/data/covariance-cap/parity-all-teams.json",
+      "sha256": "90738c88d33ac2f5b6ef4e59683d69d38977b93f30eaead2916a42a001ecaa45"
+    },
+    "cost-review.json": {
+      "path": "docs/data/covariance-cap/cost-review.json",
+      "sha256": "039336750f556d23316c9c00f7fdf7ca3f54647c265353569a79a6affd63ba4a"
+    },
+    "preservation-review.json": {
+      "path": "docs/data/covariance-cap/preservation-review.json",
+      "sha256": "dadba95fafc12cb4315f0d5e01c93d977f79624d88ae70a18bc51fe0589ab1d7"
+    },
+    "symbols-sanitizers-o1.log": {
+      "path": "docs/data/covariance-cap/logs/symbols-sanitizers-o1.log",
+      "sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe"
+    },
+    "ctest-openmp.log": {
+      "path": "docs/data/covariance-cap/logs/ctest-openmp.log",
+      "sha256": "dda47ab9e982ed1186fad9df66fc566df94ce18753535e9b11ad3c2a1719f9df"
+    },
+    "configure-serial.log": {
+      "path": "docs/data/covariance-cap/logs/configure-serial.log",
+      "sha256": "6ef363845fd773e819e9c33e9c366093470639e481e744da60f3ce20fb2ccffd"
+    },
+    "wheel-covariance-tests.log": {
+      "path": "docs/data/covariance-cap/logs/wheel-covariance-tests.log",
+      "sha256": "89b3e4a5c2a6c0972323b4e278775580a049425d5cf1fcc559ea215ce73ae315"
+    },
+    "fixtures-serial.log": {
+      "path": "docs/data/covariance-cap/logs/fixtures-serial.log",
+      "sha256": "05e548a8db1319a5254afdddb90135b120821a10dd47541b8316a5466d0b28bd"
+    },
+    "pytest-openmp.log": {
+      "path": "docs/data/covariance-cap/logs/pytest-openmp.log",
+      "sha256": "94e119c020a7a9fb6ee0de1f7e22574a12d768c8702e383dd294bc82a3dde5f9"
+    },
+    "symbols-serial.log": {
+      "path": "docs/data/covariance-cap/logs/symbols-serial.log",
+      "sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe"
+    },
+    "worker-tests-serial.log": {
+      "path": "docs/data/covariance-cap/logs/worker-tests-serial.log",
+      "sha256": "80c0b39418b91e445fe987411688c18b51bdae9052e6a3d6b9243a7c8a3d267d"
+    },
+    "wheel-smoke.log": {
+      "path": "docs/data/covariance-cap/logs/wheel-smoke.log",
+      "sha256": "062d0366bb29832883a4d1fc41b841378b637999b98af11e549e8a1dc30970cf"
+    },
+    "validation-acceptance.log": {
+      "path": "docs/data/covariance-cap/logs/validation-acceptance.log",
+      "sha256": "3f0fc21379a30d2fc0f75f711aa1ff6a051cf5aa0df7dba4226fb4d72ea9f852"
+    },
+    "artifact-audit.log": {
+      "path": "docs/data/covariance-cap/logs/artifact-audit.log",
+      "sha256": "3f69e54488ee4a4dbcf7dde325037663cb20a4ab53c0ad7649f75b9842deee80"
+    },
+    "ctest-sanitizers-o1.log": {
+      "path": "docs/data/covariance-cap/logs/ctest-sanitizers-o1.log",
+      "sha256": "8bac47f86d360bf50bbb1d32c1884a6be4c4089995c35be13742e47f6821da51"
+    },
+    "installed-focused.log": {
+      "path": "docs/data/covariance-cap/logs/installed-focused.log",
+      "sha256": "d157b758d1ebc1e7905b4a64928656a0778a83e35706d12971c59d5854de5847"
+    },
+    "configure-openmp.log": {
+      "path": "docs/data/covariance-cap/logs/configure-openmp.log",
+      "sha256": "0c5fa0d117310601f86ab299fa3d3a75b055ec1b3deeb1193a4cbca34e53b9c7"
+    },
+    "ctest-serial.log": {
+      "path": "docs/data/covariance-cap/logs/ctest-serial.log",
+      "sha256": "b9d6ff0162e5f369925f615f6b0f39bcb2b202a1a023412b0398758d235322d2"
+    },
+    "configure-sanitizers-o1.log": {
+      "path": "docs/data/covariance-cap/logs/configure-sanitizers-o1.log",
+      "sha256": "2e3bf9c29c2de6cc3e815b894ed1df18bf2eb4c0958b11cbfa1e607ccf666e92"
+    },
+    "cap-tests.log": {
+      "path": "docs/data/covariance-cap/logs/cap-tests.log",
+      "sha256": "e6183024299da2f12db51073ca6e29b3bcb6f637708fc8548b52c862a57465c9"
+    },
+    "symbols-openmp.log": {
+      "path": "docs/data/covariance-cap/logs/symbols-openmp.log",
+      "sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe"
+    },
+    "worker-tests-openmp.log": {
+      "path": "docs/data/covariance-cap/logs/worker-tests-openmp.log",
+      "sha256": "80c0b39418b91e445fe987411688c18b51bdae9052e6a3d6b9243a7c8a3d267d"
+    },
+    "fixtures-openmp.log": {
+      "path": "docs/data/covariance-cap/logs/fixtures-openmp.log",
+      "sha256": "603ba51f861a6d84b62edf85352abb9852a0d0c7f5a5ca44a2429e299cb46126"
+    },
+    "pytest-serial.log": {
+      "path": "docs/data/covariance-cap/logs/pytest-serial.log",
+      "sha256": "12b841841716e112f2d329d3fb76cc7e2004380a75042c30005b14603b6c420b"
+    },
+    "cities-baseline/summary.json": {
+      "path": "docs/data/covariance-cap/cities-baseline/summary.json",
+      "sha256": "916c533e4c96c06f6fc5c093c98080057ba5e22352039df99d6bf89639970be4"
+    },
+    "cities-candidate/summary.json": {
+      "path": "docs/data/covariance-cap/cities-candidate/summary.json",
+      "sha256": "c3ea1dcfa7770479a45199a7213de6934765377ec76f4b988bb1b1da08fb34e4"
+    },
+    "preservation.json": {
+      "path": "docs/data/covariance-cap/preservation.json",
+      "sha256": "02d8e95886fe35a24a12e3b220b4f4b0a45ef1dd805bc07d10e516d95be51702"
+    },
+    "baseline.json": {
+      "path": "docs/data/covariance-cap/baseline.json",
+      "sha256": "12f4789c35a8f704a9e15b6463e61d171cc7fa7d9fc150b1714286ae19d99942"
+    }
+  },
+  "task_files": [
+    {
+      "path": ".gitignore",
+      "sha256": "f03256d03534cf7e83b68c56e6528f54544cfa7cf1c8f0433d13e0394fa9c91c"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "0447ea6646aed0c91d3446002ff933c4712e59f41d265c9da91661c322bce0ff"
+    },
+    {
+      "path": "QES_TURBULENCE.md",
+      "sha256": "5a31072da542cc04f65a2f18c0aadf02293969465bfa1f681297c298cf2c5921"
+    },
+    {
+      "path": "docs/solver-control.md",
+      "sha256": "07381855ca1b7d140eb458bf2a8ff702a38ae02198989b94cfd273b0938a98f2"
+    },
+    {
+      "path": "src/dtcc_qes/turbulence.py",
+      "sha256": "4ff994302b9c30c95edf9239c1fa65efba287cf75794196b54956cfd8614ba63"
+    },
+    {
+      "path": "src/qes_core/dtcc/read_only_trace.h",
+      "sha256": "28478d49b268e355327c14d58f8fe5204e2977f8ea16ef8c3dff4b424980a2d3"
+    },
+    {
+      "path": "src/qes_core/winds/TURBGeneralData.cpp",
+      "sha256": "623a768fe6a0747df3be8d20705f62bd47033ee31ec8fc04d2bd61bc9a3f46a7"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_nonuniform.json",
+      "sha256": "8db703900db2b8dd086400eb1667b8b1d9132cec76610464805b3466eafd0288"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_nonuniform.npz",
+      "sha256": "ee6ed322aca7d024ad6fb4b6e9daafe6dc8902d377d00da3e206508783b78b8a"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_nonuniform_wall.json",
+      "sha256": "58d911616544a91d4d39d9881c0882275ab0d6d4b2f8ffe67c070097d5dea0d0"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_nonuniform_wall.npz",
+      "sha256": "8f066abe22a066928869e83109eefc4749fe9303a4f77a4dbf9f852a53ee8ae2"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_oblique.json",
+      "sha256": "5d69f608ed59bda3db355737f4c90c4e8161b06a1bff92774e49dc90b80b886e"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_oblique.npz",
+      "sha256": "755bc3ff2c772e376aa499349f97f91a9c910ce46b8dcd5b58eb2ef7e6de97e2"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_thin_wall.json",
+      "sha256": "32582f538ef4e2600cbf3f17bdadcf244769171b4b9629cbfdd20743a10ea92d"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_thin_wall.npz",
+      "sha256": "b3df0c785cb4fa6612fb5b3814368868050b3faedda442ebe18b3f06e3af99d5"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_wall.json",
+      "sha256": "28f4fc4a76c3111115ceab4f5b45a6a42f15548e763a9dc4000831409b8cea64"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/building_wall.npz",
+      "sha256": "81e25d7053a1909cf76474c7c50b2b095c9138521f1c7fcdae1d83c80297682d"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/flat.json",
+      "sha256": "495123ad68a3ce5855e84c37bb2c4a91efb3e846c6ec33de54ca625e639894b4"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/flat.npz",
+      "sha256": "abcc57883c604891e91a18db95c4f4231322521247aeda4bd2099f05e45e315a"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/flat_oblique.json",
+      "sha256": "edc71d886ea0532a2e3c0def3f50d810278491d4a781fb467f613ef8282c0cd5"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/flat_oblique.npz",
+      "sha256": "7693750ffa13490be9d30d8eb49d6ae5a12f1d2ad49f2f31299a58793d94dccf"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/one_building.json",
+      "sha256": "8f7bb009b85283ab9bc3a64775419582f23501446dfc735ffc7680effdeacc32"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/openmp/one_building.npz",
+      "sha256": "141d3a49804058117966e997f126a8473a1dc7ca3b625693347139a5157448fe"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_nonuniform.json",
+      "sha256": "55cfb949af410de1995726ac35c5caf7051434795ddf09af7724dd375e982f23"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_nonuniform.npz",
+      "sha256": "ee6ed322aca7d024ad6fb4b6e9daafe6dc8902d377d00da3e206508783b78b8a"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_nonuniform_wall.json",
+      "sha256": "85181ed4369e32cdefdba7f50707685df85776ad1f30642d1bfef73482288f5a"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_nonuniform_wall.npz",
+      "sha256": "8f066abe22a066928869e83109eefc4749fe9303a4f77a4dbf9f852a53ee8ae2"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_oblique.json",
+      "sha256": "9640b4af02d4c82ca11bad7b4d01a43131501af87ac60807657c5b1140bae692"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_oblique.npz",
+      "sha256": "755bc3ff2c772e376aa499349f97f91a9c910ce46b8dcd5b58eb2ef7e6de97e2"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_thin_wall.json",
+      "sha256": "3be57514e2b757c769c1c30933154033a46381b6c368be328ea9e02a41fde0b2"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_thin_wall.npz",
+      "sha256": "b3df0c785cb4fa6612fb5b3814368868050b3faedda442ebe18b3f06e3af99d5"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_wall.json",
+      "sha256": "fe6f0eed64d51f653778c559d59f529157d3b786576c1fa6141b967edcc85f8f"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/building_wall.npz",
+      "sha256": "81e25d7053a1909cf76474c7c50b2b095c9138521f1c7fcdae1d83c80297682d"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/flat.json",
+      "sha256": "1217ca359e4c9c546f5f5bff6e146a0b2d63775077834e517edf1737e1b3670a"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/flat.npz",
+      "sha256": "abcc57883c604891e91a18db95c4f4231322521247aeda4bd2099f05e45e315a"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/flat_oblique.json",
+      "sha256": "55888bc432b8c26198cdfcc01696edd1e0977f6c2ef637db3ee203592c32f1c6"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/flat_oblique.npz",
+      "sha256": "7693750ffa13490be9d30d8eb49d6ae5a12f1d2ad49f2f31299a58793d94dccf"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/one_building.json",
+      "sha256": "4a21c43cbf7f551342343e0aa86bfc9e612cb3c62e1ce1f312df47b4e384b6b0"
+    },
+    {
+      "path": "tests/fixtures/reference/turbulence/audited-physics/serial/one_building.npz",
+      "sha256": "141d3a49804058117966e997f126a8473a1dc7ca3b625693347139a5157448fe"
+    },
+    {
+      "path": "tests/native/check_spectral_cap.cpp",
+      "sha256": "ee02eabf0d8217cd62df053d7bac33b6b2eb4f4ef8fe1dea615e006a6cd40e61"
+    },
+    {
+      "path": "tests/test_construction_capture.py",
+      "sha256": "909b919d215a1ddf678bcf4cd80cd44533b404869815c0af0dc397ee6650e08e"
+    },
+    {
+      "path": "tests/test_covariance_cap.py",
+      "sha256": "702ce943f149c9420008488b78b6dd159a05d53c84f68180f5b6acb17c447f21"
+    },
+    {
+      "path": "tests/test_dataset_turbulence.py",
+      "sha256": "185dd5ca565ce081965b6d75ede41331a3644b522aaa1bee00c349d063bd161e"
+    },
+    {
+      "path": "tests/test_example.py",
+      "sha256": "d56318b2bc3a9e0b369840e4950be1cb53bc729221defe76a431058aa4bedd1d"
+    },
+    {
+      "path": "tests/test_turbulence.py",
+      "sha256": "96f70f4f8a9406cca428de18b08118ecd448a2589e53505f83b2298e67afe4c5"
+    },
+    {
+      "path": "tools/check_covariance_cap_parity.py",
+      "sha256": "3de1d2776c6366436b74a8d09174d26c5fc80b9d75fa7308aff3e5b2b2e4d0d1"
+    },
+    {
+      "path": "tools/qualify_covariance_cap.py",
+      "sha256": "b1b38a61f57edee95c0a30eb211b7b88c1e05676f7453fa0323d27e9ab0734ad"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "build/covariance-cap/dist/dtcc_qes-0.1.0b7.tar.gz",
+      "sha256": "dbd2add0c322a840e76aec19a4db71f762b6d867aebce2f96e0078c14b1ca5c3"
+    },
+    {
+      "path": "build/covariance-cap/dist/dtcc_qes-0.1.0b7-cp313-cp313-macosx_15_0_arm64.whl",
+      "sha256": "1703fec88700e456b37a131915e2cb53a58fef754b380d96085633cf53c12226"
+    }
+  ],
+  "installed_module_rebuilt": true,
+  "commit_performed": false,
+  "merge_performed": false,
+  "published": false,
+  "new_calibration_created": false
+}

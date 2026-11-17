@@ -48,4 +48,5 @@ class LocalMixingSerial : public LocalMixing
 {
 public:
   void defineMixingLength(const TurbulenceConfig &, WINDSGeneralData *) override;
+  static void defineMixingLength(WINDSGeneralData *, const std::vector<int> &flags);
 };

@@ -55,12 +55,41 @@ def _qualification(metadata, diagnostics):
 
 
 @dataclass(frozen=True)
+class MixingLengthField:
+    """Owned geometry mixing length, independent of a wind/turbulence solve.
+
+    ``values`` is float32 in metres on physical (z,y,x) cell centres, finite
+    and nonnegative wherever the bool ``fluid`` mask is true, NaN in solids.
+    All boundary strips and the highest physical layer are included; ghosts
+    are excluded. Axes and z_faces are local metres; add ``origin`` to recover
+    the source frame. Arrays and metadata may be edited without changing the
+    prepared model or other exports, and remain usable after model.close().
+
+    ``wall_distance`` includes the model's 3H–3.6H height transition: values
+    are the scaled closure length, not an unscaled nearest-wall distance.
+    """
+    values: np.ndarray
+    fluid: np.ndarray
+    x: np.ndarray
+    y: np.ndarray
+    z: np.ndarray
+    z_faces: np.ndarray
+    origin: tuple[float, float, float]
+    crs: str | None
+    resolution: float
+    method: str
+    metadata: dict
+
+
+@dataclass(frozen=True)
 class TurbulenceFields:
     """Owned raw float32 turbulence and independent bool masks on (z,y,x).
 
     Stress order is xx,xy,xz,yy,yz,zz in m²/s²; tke is QES's separately
     scaled kinetic energy, co_eps is C0*epsilon (m²/s³), and mixing_length is
-    in metres. Uncomputed float entries are NaN. stress_valid is a snapshot;
+    in metres. Uncomputed float entries are NaN; use
+    ``PreparedWindModel.mixing_length()`` for full-domain geometry lengths.
+    stress_valid is a snapshot;
     derived properties reclassify edited tensors. Scalars describe the solve.
     """
     stress: np.ndarray

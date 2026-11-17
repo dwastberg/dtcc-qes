@@ -77,6 +77,43 @@ static void condition_state(GridConfig grid, ModelSettings model, const Building
 
 #include "canyon_runner_checks.h"
 
+static void geometry_mixing_length(GridConfig grid, ModelSettings model)
+{
+  MixingLengthData retained;
+  Messages messages;
+  {
+    WindRunner runner;
+    rejects<std::runtime_error>([&] { runner.mixing_length(0, messages); });
+    runner.prepare(grid, model, test_fixture::empty_buildings(), messages);
+    rejects<std::invalid_argument>([&] { runner.mixing_length(2, messages); });
+    for (int method : {0, 1, 0}) {
+      retained = runner.mixing_length(method, messages);
+      require(!retained.reused, "Changed method reused stale distances");
+      const auto again = runner.mixing_length(method, messages);
+      require(again.reused && again.computation_seconds == 0 && again.values == retained.values,
+              "Geometry cache missed or changed values");
+      require(retained.values.size() == std::size_t(grid.nx)*grid.ny*grid.nz,
+              "Geometry export omitted physical cells or included ghosts");
+      require(retained.z_faces.size() == std::size_t(grid.nz)+1 && retained.z_faces.front() == 0,
+              "Geometry export has invalid vertical faces");
+      for (int k = 0; k < grid.nz; ++k)
+        for (int j = 0; j < grid.ny; ++j)
+          for (int i = 0; i < grid.nx; ++i) {
+            const auto c = (std::size_t(k)*grid.ny+j)*grid.nx+i;
+            require(retained.fluid[c] && retained.values[c] == 0.4f*retained.z[k],
+                    "Empty-domain geometry length disagrees with height oracle");
+          }
+    }
+    auto invalid = grid;
+    invalid.nx = 0;
+    rejects<std::invalid_argument>([&] { runner.prepare(invalid, model, building(), messages); });
+    require(runner.mixing_length(0, messages).reused, "Failed preparation discarded geometry cache");
+    runner.prepare(grid, model, building(), messages);
+    require(!runner.mixing_length(0, messages).reused, "New preparation retained old geometry cache");
+  }
+  require(retained.values.back() > 0, "Geometry output did not survive runner destruction");
+}
+
 int main()
 {
   canyon_runner_checks();
@@ -92,6 +129,7 @@ int main()
   SolverOptions options;
   options.tolerance = fixture::tolerance; options.max_iterations = fixture::max_iterations;
   const auto geometry = building();
+  geometry_mixing_length(grid, model);
   condition_state(grid, model, geometry);
   WindData retained;
   for (int repeat = 0; repeat < 12; ++repeat) {

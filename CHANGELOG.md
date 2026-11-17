@@ -4,6 +4,33 @@ Versions before 0.1.0b2 were not released. Their features (unified `run()` API, 
 
 Every version below changes default results. Each one states what changes, how it was checked, and how to keep the previous behaviour where that is possible. The native identity is the qualified source and arithmetic identity of the build. Adaptive `pedestrian-v1` acceptance needs the build to report it as supported.
 
+## Unreleased
+
+- Add `PreparedWindModel.mixing_length()` and `MixingLengthField`: a separate,
+  lazy geometry export covering all physical fluid cells, including lateral
+  strips and the highest layer. Both height and wall-distance methods work
+  without a wind/turbulence solve, cache the most recent method, and return
+  independent owned coordinates, lengths, support and provenance. Shared
+  interior closure values and existing turbulence masks remain unchanged.
+
+- **Consistent turbulence energy cap:** when raw TKE exceeds `20 u*²`, scale
+  eddy viscosity by the same factor as TKE before constructing the stress
+  tensor. This prevents the energy limiter from introducing negative covariance
+  eigenvalues. Raw invalid tensors remain visible and masked; the limiter is not
+  a general covariance repair. Mean wind, solver stopping, internal capped TKE,
+  dissipation, mixing length and computed support are unchanged. Stress and
+  derived turbulence statistics can change in energy-capped cells.
+- Turbulence identity is `dtcc-qes-turbulence-v4`; dataset requests carrying an
+  older turbulence identity are rejected. The trace preserves uncapped viscosity
+  for its diagnostic reconstruction. Production fixtures are independently
+  audited against the previous arrays, retained in the parent Git revision.
+  Boundary conditions and adaptive qualification are unchanged.
+- Integration verification is recorded in `docs/data/covariance-cap/` and
+  `docs/data/mixing-length/`; the combined merge review and release checks are
+  recorded in `docs/data/covariance-mixing-release/`.
+  Frozen momentum v1, observation masks and original baseline records are
+  preserved. No replacement calibration or physical-accuracy claim is made.
+
 ## 0.1.0b7 (2026-11-16)
 
 Native identity `df09ee9d8b82471171868fe441bc082c3a17094ce6e03f84295909e51bba329b`

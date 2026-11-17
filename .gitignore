@@ -261,3 +261,14 @@ __marimo__/
 !/docs/PRECISION_STAGNATION_RESULTS.md
 !/docs/data/precision-stagnation/
 !/docs/data/precision-stagnation/**
+
+# Covariance-cap integration evidence; original research calibration stays frozen.
+!/docs/data/covariance-cap/
+!/docs/data/covariance-cap/**
+
+# Geometry mixing-length export qualification (separate from frozen research).
+!/docs/data/mixing-length/
+!/docs/data/mixing-length/**
+
+!/docs/data/covariance-mixing-release/
+!/docs/data/covariance-mixing-release/**

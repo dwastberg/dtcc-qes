@@ -399,6 +399,22 @@ NB_MODULE(_qes, m)
        nb::kw_only(), nb::arg("dz_layers").noconvert().none() = nb::none(),
        nb::arg("turbulence").none() = nb::none(),
        nb::arg("ring_offsets").noconvert().none() = nb::none())
+    .def("mixing_length", [](WindRunner &runner, int method) {
+      const auto data = native_call([&](Messages &messages) { return runner.mixing_length(method, messages); });
+      nb::dict out;
+      const auto shape = nb::make_tuple(data.nz, data.ny, data.nx);
+      out["values"] = owned_array(data.values, shape, "float32");
+      out["fluid"] = owned_array(data.fluid, shape, "uint8");
+      out["x"] = owned_array(data.x, nb::make_tuple(data.nx), "float32");
+      out["y"] = owned_array(data.y, nb::make_tuple(data.ny), "float32");
+      out["z"] = owned_array(data.z, nb::make_tuple(data.nz), "float32");
+      out["z_faces"] = owned_array(data.z_faces, nb::make_tuple(data.nz+1), "float32");
+      out["reused"] = data.reused;
+      out["computation_seconds"] = data.computation_seconds;
+      out["von_karman"] = mixing_length_von_karman;
+      out["model_identity"] = mixing_length_identity;
+      return out;
+    }, "method"_a)
     .def("_solve_trace", [](WindRunner &runner,const WindCondition &condition,const SolverOptions &options,
                             nb::dict control,std::vector<std::array<int,3>> cells,
                             std::vector<std::array<int,3>> tensor_cells,std::size_t maximum_frames,

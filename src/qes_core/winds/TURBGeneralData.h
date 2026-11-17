@@ -32,6 +32,8 @@
 
 #pragma once
 
+#include "dtcc/api/mixing_length.h"
+
 #include <math.h>
 #include <array>
 #include <memory>
@@ -226,7 +228,7 @@ private:
   std::vector<std::unique_ptr<TURBWall>> wallVec;
 
   // some constants for turbulent model
-  const float vonKar = 0.4;
+  const float vonKar = dtcc_qes::mixing_length_von_karman;
   float backgroundMixing = 0.0;
 
   // float dx, dy, dz;

@@ -1,0 +1,136 @@
+{
+  "passed": true,
+  "rows": [
+    {
+      "case": "openmp/building_nonuniform.npz",
+      "before_sha256": "f04fba74e03978630a660365907f468f94ef4a218c151e143cb8005f35d7a780",
+      "after_sha256": "ee6ed322aca7d024ad6fb4b6e9daafe6dc8902d377d00da3e206508783b78b8a",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 535,
+      "maximum_stress_change": 11.059122879058123
+    },
+    {
+      "case": "openmp/building_nonuniform_wall.npz",
+      "before_sha256": "bcb5f32b1932679bf6ccf0be029a76a0ba926da3aa129e836cdba2abbbad42ca",
+      "after_sha256": "8f066abe22a066928869e83109eefc4749fe9303a4f77a4dbf9f852a53ee8ae2",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 219,
+      "maximum_stress_change": 10.816674381494522
+    },
+    {
+      "case": "openmp/building_oblique.npz",
+      "before_sha256": "f0c63b3cccaca1dd7bb1f5f126ab6318d4dc89f20dabdcc2f735d7c86fd3e7d4",
+      "after_sha256": "755bc3ff2c772e376aa499349f97f91a9c910ce46b8dcd5b58eb2ef7e6de97e2",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 179,
+      "maximum_stress_change": 15.313241958618164
+    },
+    {
+      "case": "openmp/building_thin_wall.npz",
+      "before_sha256": "fe7a39421c0ba34ce1f2335b717a87da613e89c492542eadc059f4f0d0425825",
+      "after_sha256": "b3df0c785cb4fa6612fb5b3814368868050b3faedda442ebe18b3f06e3af99d5",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 284,
+      "maximum_stress_change": 10.840390788391232
+    },
+    {
+      "case": "openmp/building_wall.npz",
+      "before_sha256": "26bd2b47e22700208cb42d2cd15441cb2f64c10b297417b63f1258a4a0d32d13",
+      "after_sha256": "81e25d7053a1909cf76474c7c50b2b095c9138521f1c7fcdae1d83c80297682d",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 67,
+      "maximum_stress_change": 9.958456993103027
+    },
+    {
+      "case": "openmp/flat.npz",
+      "before_sha256": "abcc57883c604891e91a18db95c4f4231322521247aeda4bd2099f05e45e315a",
+      "after_sha256": "abcc57883c604891e91a18db95c4f4231322521247aeda4bd2099f05e45e315a",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 0,
+      "maximum_stress_change": 0.0
+    },
+    {
+      "case": "openmp/flat_oblique.npz",
+      "before_sha256": "7693750ffa13490be9d30d8eb49d6ae5a12f1d2ad49f2f31299a58793d94dccf",
+      "after_sha256": "7693750ffa13490be9d30d8eb49d6ae5a12f1d2ad49f2f31299a58793d94dccf",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 0,
+      "maximum_stress_change": 0.0
+    },
+    {
+      "case": "openmp/one_building.npz",
+      "before_sha256": "7f70967151f904b613ce7aa71b6fa1851fe57f8e988352ff932e4d5054f9e67d",
+      "after_sha256": "141d3a49804058117966e997f126a8473a1dc7ca3b625693347139a5157448fe",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 185,
+      "maximum_stress_change": 10.592666536569595
+    },
+    {
+      "case": "serial/building_nonuniform.npz",
+      "before_sha256": "f04fba74e03978630a660365907f468f94ef4a218c151e143cb8005f35d7a780",
+      "after_sha256": "ee6ed322aca7d024ad6fb4b6e9daafe6dc8902d377d00da3e206508783b78b8a",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 535,
+      "maximum_stress_change": 11.059122879058123
+    },
+    {
+      "case": "serial/building_nonuniform_wall.npz",
+      "before_sha256": "bcb5f32b1932679bf6ccf0be029a76a0ba926da3aa129e836cdba2abbbad42ca",
+      "after_sha256": "8f066abe22a066928869e83109eefc4749fe9303a4f77a4dbf9f852a53ee8ae2",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 219,
+      "maximum_stress_change": 10.816674381494522
+    },
+    {
+      "case": "serial/building_oblique.npz",
+      "before_sha256": "f0c63b3cccaca1dd7bb1f5f126ab6318d4dc89f20dabdcc2f735d7c86fd3e7d4",
+      "after_sha256": "755bc3ff2c772e376aa499349f97f91a9c910ce46b8dcd5b58eb2ef7e6de97e2",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 179,
+      "maximum_stress_change": 15.313241958618164
+    },
+    {
+      "case": "serial/building_thin_wall.npz",
+      "before_sha256": "fe7a39421c0ba34ce1f2335b717a87da613e89c492542eadc059f4f0d0425825",
+      "after_sha256": "b3df0c785cb4fa6612fb5b3814368868050b3faedda442ebe18b3f06e3af99d5",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 284,
+      "maximum_stress_change": 10.840390788391232
+    },
+    {
+      "case": "serial/building_wall.npz",
+      "before_sha256": "26bd2b47e22700208cb42d2cd15441cb2f64c10b297417b63f1258a4a0d32d13",
+      "after_sha256": "81e25d7053a1909cf76474c7c50b2b095c9138521f1c7fcdae1d83c80297682d",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 67,
+      "maximum_stress_change": 9.958456993103027
+    },
+    {
+      "case": "serial/flat.npz",
+      "before_sha256": "abcc57883c604891e91a18db95c4f4231322521247aeda4bd2099f05e45e315a",
+      "after_sha256": "abcc57883c604891e91a18db95c4f4231322521247aeda4bd2099f05e45e315a",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 0,
+      "maximum_stress_change": 0.0
+    },
+    {
+      "case": "serial/flat_oblique.npz",
+      "before_sha256": "7693750ffa13490be9d30d8eb49d6ae5a12f1d2ad49f2f31299a58793d94dccf",
+      "after_sha256": "7693750ffa13490be9d30d8eb49d6ae5a12f1d2ad49f2f31299a58793d94dccf",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 0,
+      "maximum_stress_change": 0.0
+    },
+    {
+      "case": "serial/one_building.npz",
+      "before_sha256": "7f70967151f904b613ce7aa71b6fa1851fe57f8e988352ff932e4d5054f9e67d",
+      "after_sha256": "141d3a49804058117966e997f126a8473a1dc7ca3b625693347139a5157448fe",
+      "unchanged_wind_geometry_tke_coeps_length_support": true,
+      "changed_stress_cells": 185,
+      "maximum_stress_change": 10.592666536569595
+    }
+  ],
+  "baseline_revision": "f8ff15e",
+  "original_fixture_copy": "build/covariance-cap/baseline-fixtures",
+  "historical_source": "Original audited-physics fixture files at the recorded git parent; immutable standalone upstream/audited fixtures were not changed."
+}

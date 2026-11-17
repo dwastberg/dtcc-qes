@@ -85,6 +85,40 @@ For long direction series, retain sampled planes rather than every 3D result.
 See the [comfort example](examples/wind_comfort.py) and
 [timing and lifecycle details](docs/wind-comfort.md#preparing-a-city-once).
 
+## Geometry mixing length without a wind solve
+
+```python
+with wind.prepare(city, profile, bounds=bounds) as model:
+    length = model.mixing_length(method="wall_distance")
+    # length.values[z, y, x] is in metres; length.fluid is its support mask.
+    results = [model.run(profile.with_direction(d)) for d in (0, 90, 180, 270)]
+```
+
+`MixingLengthField` includes local `x`, `y`, `z`, `z_faces`, `origin`, `crs`,
+and `resolution`. Its float32 values cover every physical fluid cell, including
+the lateral strips and highest layer; solids are NaN and ghosts are excluded.
+The field is independent of wind direction, speed, solver precision and stopping
+settings. It works with turbulence disabled and in shallow wind-only domains.
+Arrays and metadata are owned, editable, and survive closing the model.
+
+`height` returns 0.4 times terrain-relative height. The default `wall_distance`
+uses exposed stair-step faces, limited by terrain-relative height, with the
+existing transition back to height between 3H and 3.6H (H is the tallest
+voxelized solid above the lowest terrain). It is a **scaled closure length**,
+not raw distance to the original building polygons. Domain edges are open.
+
+The calculation is lazy; ordinary wind-only preparation allocates no mixing
+length storage. Matching turbulence preparation supplies the same cached
+geometry distances. The model retains one method's cache; switching methods
+replaces it. Repeated exports copy arrays, so keep the returned field for a
+direction series. `length.metadata` records model/native identity, cache reuse,
+and computation/total call seconds separately from `model.preparation_timings`.
+
+This export supplies complete geometry input for other closures without a
+dummy wind or turbulence solve. It does not extend QES-Turb's computed stress
+support or change the mean-wind equations: `result.turbulence.mixing_length`
+continues to describe only the cells where turbulence was computed.
+
 ## Domains and vertical grids
 
 A six-coordinate bounds tuple may end with `None`: the shared planner then

@@ -41,6 +41,11 @@
 
 void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGeneralData *WGD)
 {
+  defineMixingLength(WGD, WGD->icellflag);
+}
+
+void LocalMixingSerial::defineMixingLength(WINDSGeneralData *WGD, const std::vector<int> &flags)
+{
   WGD->ensureMixingLengthStorage();
   const auto &d = WGD->domain;
   const int cx = static_cast<int>(d.x.size());
@@ -48,15 +53,15 @@ void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGenera
   const int cz = static_cast<int>(d.z.size());
   const auto cell = [=](int i, int j, int k) { return i + cx * (j + cy * k); };
   const auto solid = [&](int i, int j, int k) {
-    const int flag = WGD->icellflag[cell(i,j,k)];
+    const int flag = flags[cell(i,j,k)];
     return flag == 0 || flag == 2;
   };
   const double ground = *std::min_element(WGD->terrain.begin(), WGD->terrain.end());
 
-  // Seed the same physical cells as the height method, including horizontal
-  // boundary cells. Ghost and uncomputed top cells are left untouched.
+  // Seed all physical cells, including lateral strips and the highest layer.
+  // The ground ghost remains outside the geometry export.
   double highest = ground;
-  for (int k = 1; k < cz - 1; ++k)
+  for (int k = 1; k < cz; ++k)
     for (int j = 0; j < cy; ++j)
       for (int i = 0; i < cx; ++i) {
         if (!solid(i,j,k))
@@ -80,7 +85,7 @@ void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGenera
     // Above transition_end, the seed is the final answer. Below it, a distance
     // greater than radius cannot improve any computed cell's height seed.
     double radius = 0;
-    for (int k = 1; k < cz - 1 && d.z[k] < transition_end; ++k)
+    for (int k = 1; k < cz && d.z[k] < transition_end; ++k)
       radius = std::max(radius, static_cast<double>(d.z[k]) - ground);
 
     // QES uses uniform horizontal cells, with centre coordinates in x/y and
@@ -100,10 +105,9 @@ void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGenera
     const auto gap = [](double coordinate, double lower, double upper) {
       return std::max({lower - coordinate, 0.0, coordinate - upper});
     };
-    // All ranges are half open and restricted to turbulence's computed cells:
-    // 1..cx-2, 1..cy-2, 1..cz-2. Source-neighbour bounds below are independent.
-    const auto range = [](const std::vector<float> &axis, double lower, double upper) {
-      const auto first = axis.begin() + 1, last = axis.end() - 1;
+    // Physical cells include the lateral shell and top, but no ground ghost.
+    const auto range = [](const std::vector<float> &axis, double lower, double upper, int first_index) {
+      const auto first = axis.begin() + first_index, last = axis.end();
       return std::array<int,2>{
         static_cast<int>(std::lower_bound(first,last,lower) - axis.begin()),
         static_cast<int>(std::upper_bound(first,last,upper) - axis.begin())};
@@ -114,7 +118,7 @@ void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGenera
       // face across the domain.
       if (lower[2] == upper[2] && upper[2] <= ground) return;
       const auto kr = range(d.z, lower[2] - radius,
-                            std::min(upper[2] + radius, transition_end));
+                            std::min(upper[2] + radius, transition_end), 1);
       for (int k = kr[0]; k < kr[1]; ++k) {
         if (d.z[k] >= transition_end) continue;
         const double gz = gap(d.z[k], lower[2], upper[2]);
@@ -123,13 +127,13 @@ void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGenera
         const double reach2 = std::pow(static_cast<double>(d.z[k]) - ground, 2) - gz * gz;
         if (reach2 <= 0) continue;
         const double reach = std::sqrt(reach2);
-        const auto jr = range(d.y, lower[1] - reach, upper[1] + reach);
+        const auto jr = range(d.y, lower[1] - reach, upper[1] + reach, 0);
         for (int j = jr[0]; j < jr[1]; ++j) {
           const double gy = gap(d.y[j], lower[1], upper[1]);
           const double xreach2 = reach2 - gy * gy;
           if (xreach2 <= 0) continue;
           const double xreach = std::sqrt(xreach2);
-          const auto ir = range(d.x, lower[0] - xreach, upper[0] + xreach);
+          const auto ir = range(d.x, lower[0] - xreach, upper[0] + xreach, 0);
           for (int i = ir[0]; i < ir[1]; ++i) {
             if (solid(i,j,k)) continue;
             const double gx = gap(d.x[i], lower[0], upper[0]);
@@ -169,11 +173,11 @@ void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGenera
     // using its physical z coordinate. This is a model transition, not an
     // exact nearest-wall distance in the transition band or far field.
     if (transition_width > 0)
-      for (int k = 1; k < cz - 1; ++k) {
+      for (int k = 1; k < cz; ++k) {
         if (d.z[k] <= transition_start || d.z[k] >= transition_end) continue;
         const double weight = (d.z[k] - transition_start) / transition_width;
-        for (int j = 1; j < cy - 1; ++j)
-          for (int i = 1; i < cx - 1; ++i) {
+        for (int j = 0; j < cy; ++j)
+          for (int i = 0; i < cx; ++i) {
             if (solid(i,j,k)) continue;
             const double seed = std::max(0.0,
               static_cast<double>(d.z[k]) - WGD->terrain[i + cx * j]);

@@ -11,6 +11,8 @@
 #include "winds/WINDSGeneralData.h"
 #include "winds/SpreadingWake.h"
 #include "read_only_trace.h"
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <chrono>
 #ifdef _OPENMP
@@ -156,6 +158,7 @@ struct WindRunner::Impl {
   double tolerance = 0;
   float relaxation = 1.78f;
   double preparation_seconds = 0;
+  int mixing_length_method = -1;
 
   Impl(const GridConfig &g, const ModelSettings &m, const BuildingArrays &b,
        const TurbulenceSettings &t)
@@ -167,6 +170,7 @@ struct WindRunner::Impl {
     if (inputs.turbulence_enabled) {
       check_turbulence_margin(inputs, *data, grid);
       turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get());
+      mixing_length_method = inputs.turbulence.methodLocalMixing;
     }
     refresh_memory();
   }
@@ -212,6 +216,63 @@ void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
   impl_.swap(prepared);
   prepared.reset();
   progress_scope.finish();
+}
+
+MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
+{
+  const std::lock_guard<std::mutex> operation(operation_mutex_);
+  ProgressScope progress_scope(*this,"mixing_length");
+  const std::lock_guard<std::mutex> lock(native_mutex());
+  const BufferedLogSink sink(messages);
+  if (!impl_) throw std::runtime_error("Prepare the runner before exporting mixing length");
+  if (method != 0 && method != 1)
+    throw qes::InputError("Mixing-length method must be 0 (height) or 1 (wall_distance)");
+  auto &state = *impl_;
+  auto &data = *state.data;
+  const auto &d = data.domain;
+  MixingLengthData out;
+  out.reused = state.mixing_length_method == method;
+  if (!out.reused) {
+    progress_phase("mixing_length_computation");
+    const auto started = std::chrono::steady_clock::now();
+    // Use the prepared solid mask, never per-condition wake/cavity flags.
+    // QES-Turb retains its own Lm copy, so switching this geometry cache cannot
+    // change an already prepared turbulence model.
+    state.mixing_length_method = -1;
+    try {
+      if (method == 0) LocalMixingDefault::defineMixingLength(&data, data.icellflag_initial);
+      else LocalMixingSerial::defineMixingLength(&data, data.icellflag_initial);
+    } catch (...) {
+      state.refresh_memory();
+      throw;
+    }
+    state.mixing_length_method = method;
+    state.refresh_memory();
+    out.computation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
+  }
+  progress_phase("mixing_length_export");
+  out.nx = state.grid.nx; out.ny = state.grid.ny; out.nz = state.grid.nz;
+  out.x = d.x; out.y = d.y;
+  out.z.assign(d.z.begin()+1, d.z.end());
+  out.z_faces.assign(d.z_face.begin()+1, d.z_face.end());
+  const auto count = std::size_t(out.nx) * out.ny * out.nz;
+  out.values.assign(count, std::numeric_limits<float>::quiet_NaN());
+  out.fluid.resize(count, 0);
+  for (int k = 1; k <= out.nz; ++k)
+    for (int j = 0; j < out.ny; ++j)
+      for (int i = 0; i < out.nx; ++i) {
+        const auto source = d.cell(i,j,k);
+        const int flag = data.icellflag_initial[source];
+        if (flag == 0 || flag == 2) continue;
+        const auto target = (std::size_t(k-1) * out.ny + j) * out.nx + i;
+        const float value = float(mixing_length_von_karman * data.mixingLengths[source]);
+        if (!std::isfinite(value) || value < 0)
+          throw std::runtime_error("Invalid geometry mixing length in a physical fluid cell");
+        out.values[target] = value;
+        out.fluid[target] = 1;
+      }
+  progress_scope.finish();
+  return out;
 }
 
 WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &options, Messages &messages,

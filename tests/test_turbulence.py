@@ -146,14 +146,17 @@ def test_to_dtcc_native_turbulence_roundtrip_and_provenance(method):
         assert _qes.qes_revision in description
     computed = source.turbulence.computed
     invalid = computed & ~source.turbulence.stress_valid
-    assert invalid.any()
+    # This fixture's formerly invalid cells are repaired by the covariance
+    # cap. Synthetic tests above retain explicit invalid-tensor roundtrips.
+    assert not invalid.any()
+    assert source.metadata["turbulence"]["cap"]["energy_capped_cells"] > 0
     nz,ny,nx = computed.shape
-    for z,y,x in np.argwhere(invalid):
-        index = (y*nx+x)*nz+z
-        np.testing.assert_array_equal(exported["stress"].values[index],source.turbulence.stress[z,y,x])
-        assert exported["stress_valid"].values[index] == 0
-        assert np.isnan(exported["streamwise_std"].values[index])
-        assert np.isnan(exported["turbulence_intensity"].values[index])
+    z,y,x = np.nonzero(computed)
+    index = (y*nx+x)*nz+z
+    np.testing.assert_array_equal(exported["stress"].values[index],source.turbulence.stress[z,y,x])
+    assert np.all(exported["stress_valid"].values[index] == 1)
+    np.testing.assert_array_equal(exported["streamwise_std"].values[index],source.streamwise_std[z,y,x])
+    np.testing.assert_array_equal(exported["turbulence_intensity"].values[index],source.turbulence_intensity[z,y,x])
 
 
 @pytest.mark.parametrize("method", ["height","wall_distance"])

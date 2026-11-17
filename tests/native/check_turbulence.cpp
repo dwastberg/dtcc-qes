@@ -514,9 +514,9 @@ struct WallCase {
     const auto &d = data->domain;
     std::size_t checked = 0, excessive = 0;
     double largest_ratio = 0;
-    for (int k = 1; k < d.nz() - 2; ++k)
-      for (int j = 1; j < d.ny() - 2; ++j)
-        for (int i = 1; i < d.nx() - 2; ++i) {
+    for (int k = 1; k < d.nz() - 1; ++k)
+      for (int j = 0; j < d.ny() - 1; ++j)
+        for (int i = 0; i < d.nx() - 1; ++i) {
           const auto cell = d.cell(i,j,k);
           if (data->icellflag[cell] == 0 || data->icellflag[cell] == 2) continue;
           const double height = d.z[k] - data->terrain[i + j * (d.nx() - 1)];
@@ -603,9 +603,9 @@ void wall_box_oracle(WallCase &fixture, LocalMixingSerial &method)
   fixture.invariant();
   const auto &d = fixture.data->domain;
   std::size_t checked = 0, transition = 0, far = 0;
-  for (int k = 1; k < d.nz() - 2; ++k)
-    for (int j = 1; j < d.ny() - 2; ++j)
-      for (int i = 1; i < d.nx() - 2; ++i) {
+  for (int k = 1; k < d.nz() - 1; ++k)
+    for (int j = 0; j < d.ny() - 1; ++j)
+      for (int i = 0; i < d.nx() - 1; ++i) {
         const auto cell = d.cell(i,j,k);
         if (fixture.data->icellflag[cell] == 0 || fixture.data->icellflag[cell] == 2) {
           require(fixture.data->mixingLengths[cell] == (before.empty() ? 0.0 : before[cell]), "Wall update wrote into a solid cell");

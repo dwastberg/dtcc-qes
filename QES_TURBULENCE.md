@@ -315,7 +315,12 @@ called after every wind solve. It is a pure post-processor: it reads the solved
 2. Velocity-gradient tensor G by central differences. Stretched grids use a
    nonuniform-z formula; cells next to walls use one-sided differences
    (`buildingWallFlag = terrainWallFlag = 2`).
-3. `νT = Lm² √(2 SijSij)`, `k = (νT / (0.55 Lm))²`, with k capped at `20 u*²`.
+3. Compute raw `νT = Lm² √(2 SijSij)` and `k = (νT / (0.55 Lm))²`.
+   In numerics v4, when k exceeds `B = 20 u*²`, scale both k and νT by
+   `alpha = B/k_raw`. Thus the constitutive covariance is scaled uniformly,
+   instead of becoming indefinite because only its isotropic energy was capped.
+   The uncapped k–νT relation does not hold after this limiter. It cannot repair
+   a tensor that was already indefinite; validity masks remain independent.
    `CoEps = 5.7 (0.55 √k)³ / Lm`, i.e. C0·ε with C0 = 5.7.
 4. `τij = ⅔ k δij − 2 νT Sij`, intended to be rotated into each column's wind direction at
    15 m above ground. The normal components become `|1.5 σ² 0.55² τii|` with

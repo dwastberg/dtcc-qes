@@ -8,6 +8,7 @@
 #include <mutex>
 #include "runner_progress.h"
 #include "resource_usage.h"
+#include "mixing_length.h"
 
 namespace dtcc_qes {
 class WindRunner {
@@ -25,6 +26,10 @@ public:
                  const std::function<double()> &native_test_clock = {},
                  const CanyonOptions *experiment = nullptr,
                  const ReadOnlyTraceOptions *trace = nullptr);
+
+  // Geometry only: all physical fluid cells, owned output, no wind solve.
+  // Retain one geometry-distance cache; changing method replaces that cache.
+  MixingLengthData mixing_length(int method, Messages &);
 
   RunnerProgress progress() const;
   void output_transfer(std::uint64_t operation_id, bool finished, bool failed = false);

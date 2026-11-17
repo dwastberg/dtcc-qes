@@ -16,7 +16,7 @@ from dtcc_core.model import Bounds
 
 from . import __version__, _qes
 from ._city import extract_city, near_contacts, number, prepare_domain
-from .result import (SamplingSupport, ConvergenceError, SolveDiagnostics, TurbulenceFields, WakeFields,
+from .result import (SamplingSupport, ConvergenceError, SolveDiagnostics, TurbulenceFields, WakeFields, MixingLengthField,
                      WindPointSample, WindResult, WindSample)
 from .turbulence import Turbulence, _resolve_turbulence, _turbulence_metadata
 from .vertical_grid import GridPreview, VerticalGrid
@@ -30,7 +30,7 @@ from .profiles import (LogProfile, MeasuredProfile, PowerLawProfile, UniformProf
                        friction_velocity, INFLOW_TKE_PER_USTAR2, VON_KARMAN)
 
 __all__ = ["run", "prepare", "PreparedWindModel", "preview_grid", "WindResult", "WindSample", "WindPointSample", "SamplingSupport", "GridPreview",
-           "SolveDiagnostics", "ConvergenceError", "VerticalGrid", "Turbulence", "TurbulenceFields", "WakeFields",
+           "SolveDiagnostics", "ConvergenceError", "VerticalGrid", "Turbulence", "TurbulenceFields", "WakeFields", "MixingLengthField",
            "Solver", "MonitorSpec", "Receptor", "MassRegion", "BudgetExhaustedError",
            "NumericalFailureError", "UnacceptedResultError",
            "LogProfile", "MeasuredProfile", "PowerLawProfile", "UniformProfile", "profile_from_dict", "evaluate", "Footprints",
@@ -243,6 +243,8 @@ class PreparedWindModel:
     cannot affect later runs. Concurrent or reentrant run/close calls on one
     model raise RuntimeError; use separate models for independent callers.
     Native execution still uses the existing process-wide lock and budget.
+    ``mixing_length()`` exports geometry without solving a wind condition;
+    it follows the same ownership and non-reentrant operation rules.
     """
 
     def __init__(self, geometry, prepared, runner, profile, solver, vertical_grid,
@@ -295,6 +297,46 @@ class PreparedWindModel:
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
+    def mixing_length(self, method: Literal["height", "wall_distance"] = "wall_distance") -> MixingLengthField:
+        """Export full-domain geometry mixing length without solving wind.
+
+        Works with turbulence disabled, including domains too shallow for
+        QES-Turb's reference-height requirements. ``height`` is 0.4 times
+        terrain-relative height. ``wall_distance`` uses exposed voxel faces,
+        then blends back to height between 3H and 3.6H, where H is the highest
+        voxelized solid above the lowest terrain. Domain edges are not walls.
+
+        Geometry distances are computed lazily and cached for the most recent
+        method. Matching turbulence preparation already supplies this cache.
+        Switching methods replaces it without changing the turbulence model.
+        Each call returns independent owned arrays; retain and reuse a field
+        across wind directions to avoid repeated export copies. Metadata
+        reports cache reuse and call/computation time separately from prepare.
+        """
+        started = time.perf_counter()
+        with self._operation():
+            self._require_open()
+            if not isinstance(method, str) or method not in ("height", "wall_distance"):
+                raise ValueError("method must be 'height' or 'wall_distance'")
+            native = self._runner.mixing_length(0 if method == "height" else 1)
+            metadata = dict(
+                model_identity=native["model_identity"],
+                native_build_identity=_qes.solver_policy_revision,
+                method=method, units="m", von_karman=native["von_karman"],
+                support="all physical fluid cell centres; solids NaN; no ghosts",
+                geometry="prepared stair-step solid mask; domain edges are open",
+                coordinates="local metres; add origin to recover the input global frame",
+                geometry_reused=native["reused"],
+                timings=dict(computation_seconds=native["computation_seconds"]),
+            )
+            result = MixingLengthField(
+                values=native["values"], fluid=native["fluid"].astype(bool),
+                x=native["x"], y=native["y"], z=native["z"], z_faces=native["z_faces"],
+                origin=self._prepared.origin, crs=self._geometry.crs,
+                resolution=self._prepared.resolution, method=method, metadata=metadata)
+            metadata["timings"]["total_seconds"] = time.perf_counter() - started
+            return result
 
     def run(self, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformProfile | None = None, *,
             speed: float | None = None, direction: float | None = None,

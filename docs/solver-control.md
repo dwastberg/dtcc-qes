@@ -119,6 +119,10 @@ physical `(i, j, k)` cells through the ordered mean-flow stages and native stres
 construction. It requires bounded control, enabled turbulence and legacy
 physics. Tensor stages are `pre_anisotropy`, `post_anisotropy` and `post_bound`;
 `uncapped_constitutive` is explicitly a reconstruction, not an executed stage.
+Since turbulence numerics v4, the trace's `nu_t` is the energy-limited viscosity.
+The uncapped reconstruction retains the production observer's original viscosity;
+it must not be reconstructed using the limited value. Independent gradient-based
+checks verify both the raw reconstruction and uniform covariance scaling.
 The result owns its storage, and observers detach on success and failure.
 
 Captures allow at most 512 face cells, 4,096 tensor cells, 1,024 frames and
