@@ -1,0 +1,125 @@
+{
+  "schema": "covariance-mixing-combined-release-v1",
+  "status": "review_and_release_passed",
+  "reviewed_commit": "30ee2339ab89685016d4d31f9735654a142e5d7a",
+  "reviewed_tree": "2218763334e6b0f8124079cd76b554a1bf2da6a1",
+  "merge_target": "local main",
+  "merge_decision": "approved under user instruction after all gates passed",
+  "blocking_findings": [],
+  "review_findings": [
+    "The cap uniformly scales constitutive covariance through k and viscosity; uncapped cells and mean wind retain prior arithmetic.",
+    "The trace uses raw production viscosity for the uncapped reconstruction; exported nu_t reflects the limiter.",
+    "Geometry uses the prepared solid mask and one lazy distance cache; turbulence keeps its own prepared Lm copy.",
+    "All physical fluid cells are exported, including lateral strips/top; solid NaNs and turbulence computed masks remain distinct.",
+    "Public/native ownership, concurrent-call rejection and preparation/cache failure recovery are covered.",
+    "Added 12 interaction tests covering cache method switches, edited exports, bounded monitoring, both precisions and all production stopping modes.",
+    "Corrected the changelog location for prior fixture arrays: the parent Git revision retains them.",
+    "Historical raw logs retain their original bytes, including console trailing whitespace; source/documentation whitespace checks pass with those logs excluded."
+  ],
+  "validation": {
+    "clean_checkout": true,
+    "python_openmp": 2243,
+    "python_serial": 2243,
+    "native_openmp": 69,
+    "native_serial": 66,
+    "asan_ubsan_serial": 66,
+    "installed_wheel_tests": 129,
+    "exact_parity_cases_including_capped_stress": 509,
+    "artifact_audit": true,
+    "wheel_runtime": true,
+    "source_distribution_matches_checkout": true,
+    "wheel_python_matches_checkout": true,
+    "native_symbol_audits": [
+      "openmp",
+      "serial",
+      "sanitizers"
+    ],
+    "ruff": true,
+    "sanitizer": "Debug -O1 -g; assertions enabled; detect_leaks=0 on macOS",
+    "previous_cost_evidence": "docs/data/mixing-length/comparison.json; unchanged native source/arithmetic identity"
+  },
+  "identities": {
+    "native": "5cc8fa733ff9e91c625831340d01953de6423cb84d8d19192761473f66cba15c",
+    "turbulence": "dtcc-qes-turbulence-v4",
+    "geometry": "dtcc-qes-mixing-length-v1",
+    "adaptive_build_qualified": false,
+    "pre_cap_adaptive_build_qualified": false,
+    "production_qualification_header_unchanged": true
+  },
+  "preservation": {
+    "passed": true,
+    "manifest_sha256": "e9f098cb3347fd2107d87523f0f7e255c704a6431ac6b19d6fb257dbfc1e009c",
+    "observation_datasets_sha256": "2d152dd7ebd1c875e408956aa86ec523a25c534016695c680ad45a5ea58e16cd",
+    "baseline_records": 184,
+    "prior_files": 798,
+    "unrelated_workspace_files": 316,
+    "snapshot_sha256": "37a9d2f1866311a0a1ab88a7d384beaeab16595a43abe16953a470ad3dfcc344"
+  },
+  "artifacts": {
+    "/private/tmp/dtcc-qes-combined-review/build/release/dist/dtcc_qes-0.1.0b7.tar.gz": "87d9435fea95928a8c63c0c05a309b9d62a89ab63de64065844c6890ab0419fa",
+    "/private/tmp/dtcc-qes-combined-review/build/release/dist/dtcc_qes-0.1.0b7-cp313-cp313-macosx_15_0_arm64.whl": "9d4c4cf7617a689543b72ebd3e19c0bbae871dde5eeb3405e4070789f8404ea0"
+  },
+  "logs": {
+    "ctest-openmp": {
+      "path": "docs/data/covariance-mixing-release/ctest-openmp.txt",
+      "sha256": "46cb71e332ae9a29ab22d80016b77fc4f636395086f1333b408554c446a32045",
+      "raw_sha256": "46cb71e332ae9a29ab22d80016b77fc4f636395086f1333b408554c446a32045"
+    },
+    "ctest-serial": {
+      "path": "docs/data/covariance-mixing-release/ctest-serial.txt",
+      "sha256": "4ef08faa64d44d008ed1360b130c2cdf658060898b3bcd43ef796605bef49f8c",
+      "raw_sha256": "4ef08faa64d44d008ed1360b130c2cdf658060898b3bcd43ef796605bef49f8c"
+    },
+    "ctest-sanitizers": {
+      "path": "docs/data/covariance-mixing-release/ctest-sanitizers.txt",
+      "sha256": "92c6600cbaf88c2d1466ad1fe94a56f1e15b389e93b79d2a25cc05bf41dc4988",
+      "raw_sha256": "92c6600cbaf88c2d1466ad1fe94a56f1e15b389e93b79d2a25cc05bf41dc4988"
+    },
+    "pytest-openmp": {
+      "path": "docs/data/covariance-mixing-release/pytest-openmp.txt",
+      "sha256": "e9698689d326e3e23de36f85fa0e30dee8afe9edb9843b6c183dfc71fff45915",
+      "raw_sha256": "e9698689d326e3e23de36f85fa0e30dee8afe9edb9843b6c183dfc71fff45915"
+    },
+    "pytest-serial": {
+      "path": "docs/data/covariance-mixing-release/pytest-serial.txt",
+      "sha256": "e9c4361901794e50045e6a322cfc67d497c38913bca897b5592d518a93cf22ef",
+      "raw_sha256": "e9c4361901794e50045e6a322cfc67d497c38913bca897b5592d518a93cf22ef"
+    },
+    "pytest-wheel": {
+      "path": "docs/data/covariance-mixing-release/pytest-wheel.txt",
+      "sha256": "5b2e1fa121523927b89534d2f5c97334f36623416c62207c21108ce1b799d6a6",
+      "raw_sha256": "5b2e1fa121523927b89534d2f5c97334f36623416c62207c21108ce1b799d6a6"
+    },
+    "wheel-runtime": {
+      "path": "docs/data/covariance-mixing-release/wheel-runtime.txt",
+      "sha256": "b936095b25a9e415b45d3ca5c94e6f8f2dae4fac3d760d53f565d0c574ce2530",
+      "raw_sha256": "8f43f08df7f0b71232e34884450e551d71e90beab1bb39ab8868849189004bdd"
+    },
+    "artifacts": {
+      "path": "docs/data/covariance-mixing-release/artifacts.txt",
+      "sha256": "eb806204dac83f13090ab33a83f7a4dd33045b933f8e37073f7e0e648485371e",
+      "raw_sha256": "eb806204dac83f13090ab33a83f7a4dd33045b933f8e37073f7e0e648485371e"
+    },
+    "symbols-openmp": {
+      "path": "docs/data/covariance-mixing-release/symbols-openmp.txt",
+      "sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe",
+      "raw_sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe"
+    },
+    "symbols-serial": {
+      "path": "docs/data/covariance-mixing-release/symbols-serial.txt",
+      "sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe",
+      "raw_sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe"
+    },
+    "symbols-sanitizers": {
+      "path": "docs/data/covariance-mixing-release/symbols-sanitizers.txt",
+      "sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe",
+      "raw_sha256": "1b1a7a932b2c031c60393f7578f745fcfcf745dcd90e75782c04514b2be288fe"
+    }
+  },
+  "scope": "Only the two production features, their tests, fixtures, tools, documentation and evidence; unrelated research/validation work remains in the original workspace.",
+  "limitations": [
+    "No new physical-accuracy claim or calibration.",
+    "Adaptive pedestrian-v1 remains unqualified, as before these changes.",
+    "This verifies an Unreleased development candidate; no version tag or package publication."
+  ]
+}

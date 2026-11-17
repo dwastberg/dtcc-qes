@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "cases": 509,
+  "exact_including_stress": true,
+  "baseline": "docs/data/covariance-cap/parity-openmp-4.json",
+  "baseline_sha256": "b586052c7aee12e01b3282208fe2fdd60097f35bf6055ac3954f97587b09a032",
+  "candidate": "build/release/parity-combined.json",
+  "candidate_sha256": "1fa00b9415121896199f4bd4164bdd066042e678b93aacc389875b0fe39e6a18",
+  "baseline_identity": "5135012e4bbecd3439b0c174b52cae0124c21f7a10f075c4ec922b77c5c3b6c6",
+  "candidate_identity": "5cc8fa733ff9e91c625831340d01953de6423cb84d8d19192761473f66cba15c"
+}
