@@ -1,0 +1,128 @@
+AIJ full validation, 2026-11-17 10:15: dtcc-qes 5f84efc, solver policy df09ee9d, code fingerprint b7580bcbc32b
+
+Timing (one run at a time; wall: the whole wind.run call, solver: the native solve)
+case   grid  runs  new  M cells  iterations      wall  per run     max   solver  peak RSS  threads
+A       2 m     1    0      0.9        2000        3s     2.9s    2.9s       3s  0.48 GiB  default
+B       2 m     1    0      1.0        2000        3s     2.9s    2.9s       3s  0.52 GiB  default
+C       2 m     9    0      1.7        2000       21s     2.3s    7.3s      18s  0.72 GiB  default
+D       2 m     3    0      2.6        2000        8s     2.6s    2.6s       6s  0.96 GiB  default
+E       2 m    32    0      1.8        2000      223s     7.0s   11.7s      50s  0.89 GiB  default
+A       1 m     1    0      7.1        6000       15s    14.5s   14.5s      13s  1.98 GiB  default
+B       1 m     1    0      7.5        6000       15s    15.1s   15.1s      14s  2.03 GiB  default
+C       1 m     9    0     13.3        6000      225s    25.0s   26.8s     204s  3.50 GiB  default
+D       1 m     3    0     18.8        6000      124s    41.3s   53.3s     109s  4.81 GiB  default
+E       1 m    32    0     13.2        6000     1059s    33.1s   41.7s     813s  3.72 GiB  default
+all            92    0                          1695s
+
+Agreement with the measurements (q: |s - m| <= 0.25 |m| or <= 0.05, VDI 3783-9 reference 0.66; slope: of measured on simulated, below 1 when the simulated spread is too large; bias and FB: FB > 0 when dtcc-qes is too slow on average)
+                                                q               R             slope            bias            FAC2             FB       
+case  comparison                        n      2 m    1 m      2 m    1 m      2 m    1 m      2 m    1 m      2 m    1 m      2 m    1 m
+Development cases (model choices may be made on these): D, E
+D     split fibre |U|                  33     0.27   0.27     0.55   0.55     0.36   0.36    +0.08  +0.08     0.61   0.61    -0.23  -0.23
+D     thermistor |U|                  198     0.24   0.25     0.43   0.42     0.38   0.38    -0.16  -0.16     0.56   0.58    +0.44  +0.43
+D     thermistor H(|U|)               198     0.46   0.47     0.42   0.42     0.49   0.49    -0.04  -0.04     0.91   0.90    +0.10  +0.10
+D     thermistor √(|U|²+2k)           196     0.25   0.28     0.41   0.42     0.39   0.39    -0.12  -0.11     0.66   0.64    +0.30  +0.29
+D     thermistor ref: no building     198     0.34   0.34        -      -        -      -    +0.12  +0.12     0.84   0.84    -0.24  -0.24
+D     thermistor ref: best constant*  198     0.47   0.47        -      -        -      -    -0.08  -0.08     0.90   0.90    +0.20  +0.20
+D     thermistor ref: probe mean*     198     0.79   0.79     0.86   0.86     1.00   1.00    -0.00  -0.00     0.99   0.99    +0.00  +0.00
+E     before |U|                     1280     0.16   0.16     0.51   0.50     0.28   0.27    +0.18  +0.19     0.67   0.66    -0.42  -0.44
+E     before √(|U|²+2k)              1275     0.08   0.08     0.36   0.29     0.27   0.21    +0.31  +0.32     0.54   0.52    -0.63  -0.64
+E     after |U|                      1280     0.29   0.28     0.46   0.45     0.36   0.34    +0.06  +0.07     0.71   0.71    -0.13  -0.15
+E     after √(|U|²+2k)               1272     0.26   0.25     0.34   0.32     0.34   0.30    +0.19  +0.21     0.70   0.68    -0.37  -0.39
+E     before ref: no building        1280     0.02   0.02        -      -        -      -    +0.42  +0.42     0.38   0.38    -0.77  -0.77
+E     before ref: best constant*     1280     0.48   0.48        -      -        -      -    -0.01  -0.01     0.93   0.93    +0.04  +0.04
+E     before ref: probe mean*        1280     0.57   0.57     0.55   0.55     1.00   1.00    +0.00  +0.00     0.97   0.97    +0.00  +0.00
+E     after ref: no building         1280     0.16   0.16        -      -        -      -    +0.32  +0.32     0.56   0.56    -0.54  -0.54
+E     after ref: best constant*      1280     0.44   0.44        -      -        -      -    -0.04  -0.04     0.89   0.89    +0.10  +0.10
+E     after ref: probe mean*         1280     0.55   0.55     0.68   0.68     1.00   1.00    -0.00  -0.00     0.96   0.96    +0.00  +0.00
+Held out (not to be used to choose a model or a constant): A, B, C
+A     |U|/U_H                         186     0.68   0.66     0.89   0.86     0.91   0.90    +0.06  +0.07     0.89   0.88    -0.08  -0.10
+A     U/U_H                           186     0.63   0.61     0.91   0.89     0.85   0.83    +0.05  +0.06     0.86   0.84    -0.07  -0.08
+A     W/U_H                           186     0.84   0.84     0.81   0.81     1.08   1.07    +0.00  +0.00     0.46   0.46    -1.06  -1.14
+A     k/U_H²                          157     0.10   0.07     0.24   0.19     0.04   0.03    +0.09  +0.11     0.28   0.24    -0.95  -1.06
+A     no building |U|/U_H             186     0.55   0.55     0.50   0.50     1.07   1.07    +0.18  +0.18     0.74   0.74    -0.23  -0.23
+B     |U|/U_H                         224     0.50   0.51     0.74   0.73     0.65   0.63    +0.12  +0.13     0.77   0.74    -0.22  -0.23
+B     U/U_H                           224     0.45   0.45     0.83   0.83     0.76   0.75    +0.19  +0.20     0.76   0.75    -0.41  -0.42
+B     W/U_H                           224     0.62   0.63     0.73   0.72     1.12   1.08    -0.03  -0.03     0.19   0.18    +1.17  +1.17
+B     k/U_H²                          204     0.03   0.02     0.08   0.14     0.01   0.02    +0.05  +0.06     0.11   0.11    -0.67  -0.72
+B     no building |U|/U_H             224     0.39   0.39     0.51   0.51     0.80   0.80    +0.26  +0.26     0.57   0.57    -0.41  -0.41
+C     0H mean-vector speed            360     0.33   0.33     0.52   0.51     0.35   0.34    +0.01  +0.02     0.81   0.80    -0.02  -0.02
+C     0H RMS speed proxy              359     0.29   0.29     0.46   0.39     0.33   0.26    +0.13  +0.15     0.89   0.84    -0.18  -0.19
+C     1H mean-vector speed            360     0.29   0.31     0.39   0.37     0.26   0.25    -0.03  -0.03     0.75   0.75    +0.04  +0.04
+C     1H RMS speed proxy              353     0.31   0.30     0.24   0.19     0.17   0.13    +0.13  +0.13     0.82   0.80    -0.17  -0.17
+C     2H mean-vector speed            360     0.25   0.26     0.19   0.19     0.12   0.12    -0.14  -0.14     0.63   0.62    +0.19  +0.18
+C     2H RMS speed proxy              359     0.33   0.30     0.15   0.11     0.10   0.07    +0.03  +0.05     0.77   0.73    -0.03  -0.05
+C     0H ref: no building             360     0.26   0.26        -      -        -      -    +0.30  +0.30     0.82   0.82    -0.35  -0.35
+C     0H ref: best constant*          360     0.59   0.59        -      -        -      -    -0.10  -0.10     0.94   0.94    +0.16  +0.16
+C     0H ref: probe mean*             360     0.86   0.86     0.83   0.83     1.00   1.00    +0.00  +0.00     1.00   1.00    +0.00  +0.00
+C     1H ref: no building             360     0.31   0.31        -      -        -      -    +0.28  +0.28     0.82   0.82    -0.32  -0.32
+C     1H ref: best constant*          360     0.54   0.54        -      -        -      -    -0.03  -0.03     0.97   0.97    +0.04  +0.04
+C     1H ref: probe mean*             360     0.81   0.81     0.76   0.76     1.00   1.00    +0.00  +0.00     1.00   1.00    +0.00  +0.00
+C     2H ref: no building             360     0.48   0.48        -      -        -      -    +0.16  +0.16     0.94   0.94    -0.17  -0.17
+C     2H ref: best constant*          360     0.57   0.57        -      -        -      -    -0.05  -0.05     1.00   1.00    +0.06  +0.06
+C     2H ref: probe mean*             360     0.73   0.73     0.61   0.61     1.00   1.00    -0.00  -0.00     0.99   0.99    +0.00  +0.00
+(no-building references: the undisturbed inflow at each probe; they do not depend on the grid. * oracle, fitted to these measurements: a model should beat "no building" and approach the oracles)
+(H(|U|) = √(|U|² + 0.067): the thermistor operator fitted where both Case D probes measured (0°, 33 points; the thermistor correlates 0.95 with the split fibre's √(|U|²+2k), 0.87 with |U|); assumed at 22.5° and 45°)
+Case C thermistors measure mean scalar speed; mean-vector speed and the RMS proxy are distinct quantities.
+
+Flow features
+A  wake reattachment X_F/b at z = 2 m: measured 1.32 (published 1.42), dtcc-qes 1.85 (2 m), 1.91 (1 m)
+   streamwise-flow sign agreement 0.98 (2 m), 0.97 (1 m); measured reverse flow reproduced 1.00 (2 m), 1.00 (1 m)
+B  wake reattachment X_F/b at z = 2 m: measured 7.85 (published 7.60), dtcc-qes 8.38 (2 m), 8.32 (1 m)
+   streamwise-flow sign agreement 0.97 (2 m), 0.97 (1 m); measured reverse flow reproduced 0.87 (2 m), 0.87 (1 m)
+C  0H: no-building K = 1, q 0.26; 120 probes per direction, three directions
+C  1H: no-building K = 1, q 0.31; 120 probes per direction, three directions
+C  2H: no-building K = 1, q 0.48; 120 probes per direction, three directions
+D  split-fibre flow direction at 0°: median error 37° (2 m), 31° (1 m); within 30° 0.45 (2 m), 0.48 (1 m)
+D  thermistor bias by direction (0 deg., 22.5 deg., 45 deg.) at 2 m: |U| -0.03 -0.21 -0.25; H(|U|) +0.08 -0.08 -0.13; √(|U|²+2k) -0.00 -0.15 -0.20
+D  thermistor bias by direction (0 deg., 22.5 deg., 45 deg.) at 1 m: |U| -0.03 -0.21 -0.25; H(|U|) +0.08 -0.08 -0.12; √(|U|²+2k) -0.00 -0.16 -0.19
+D  thermistor: share of K within 0.03 of the undisturbed inflow (0.57): measured 0.07, dtcc-qes 0.08 (2 m), 0.09 (1 m)
+E  before: share of K within 0.03 of the undisturbed inflow (0.75): measured 0.00, dtcc-qes 0.13 (2 m), 0.14 (1 m)
+E  after: share of K within 0.03 of the undisturbed inflow (0.75): measured 0.03, dtcc-qes 0.09 (2 m), 0.11 (1 m)
+E  new buildings, ΔK = K_after - K_before over 16 directions: mean measured +0.097, dtcc-qes -0.019 (2 m), -0.018 (1 m)
+   ΔK correlation R 0.40 (2 m), 0.39 (1 m); sign agreement where |ΔK| > 0.04 0.72 (2 m), 0.73 (1 m); top-10 windiest overlap 0.59 (2 m), 0.57 (1 m)
+
+Error by upwind fetch at 1 m (distance along the wind at 2 m to the first building, rays end at 200 m; mean K per class)
+                                <10 m  10-20 m  20-40 m  40-80 m    >80 m   correlation with log fetch
+D thermistor |U|                   48       46       56       18       30   (n)
+  measured                       0.37     0.41     0.49     0.65     0.46   R(log fetch, measured) +0.28
+  dtcc-qes                       0.14     0.19     0.28     0.48     0.59   R(log fetch, dtcc-qes) +0.78
+  error                         -0.23    -0.22    -0.21    -0.16    +0.13   R(log fetch, error) +0.51
+E before                          375      253      258      240      154   (n)
+  measured                       0.26     0.32     0.34     0.39     0.42   R(log fetch, measured) +0.48
+  dtcc-qes                       0.26     0.51     0.64     0.67     0.72   R(log fetch, dtcc-qes) +0.77
+  error                         -0.00    +0.19    +0.29    +0.28    +0.31   R(log fetch, error) +0.59
+E after                           393      307      300      157      123   (n)
+  measured                       0.34     0.42     0.48     0.53     0.50   R(log fetch, measured) +0.35
+  dtcc-qes                       0.26     0.47     0.63     0.72     0.76   R(log fetch, dtcc-qes) +0.73
+  error                         -0.08    +0.05    +0.15    +0.19    +0.26   R(log fetch, error) +0.48
+C all heights (held out)          110      218      293      125      334   (n)
+  measured                       0.52     0.66     0.91     0.74     0.76   R(log fetch, measured) +0.17
+  dtcc-qes                       0.30     0.35     0.69     0.82     1.04   R(log fetch, dtcc-qes) +0.72
+  error                         -0.22    -0.31    -0.22    +0.07    +0.27   R(log fetch, error) +0.61
+
+Weakest kinds of location at 1 m (lowest hit rate, classes with >= 10 values)
+A  (|U|/U_H) wake: q 0.58, bias +0.07 (n 104); upwind: q 0.65, bias +0.03 (n 26); roof: q 0.81, bias +0.15 (n 16)
+B  (|U|/U_H) wake: q 0.44, bias +0.15 (n 156); upwind: q 0.46, bias +0.02 (n 26); roof: q 0.72, bias +0.29 (n 18)
+C  (thermistor |U|) fetch 10-20 m: q 0.18, bias -0.31 (n 218); wind 0 deg.: q 0.20, bias +0.19 (n 360); fetch <10 m: q 0.21, bias -0.22 (n 110)
+D  (thermistor |U|) fetch 20-40 m: q 0.16, bias -0.21 (n 56); wind 22.5 deg.: q 0.18, bias -0.21 (n 66); wind 45 deg.: q 0.20, bias -0.25 (n 66)
+E  (thermistor |U|) fetch >80 m: q 0.12, bias +0.29 (n 277); fetch 40-80 m: q 0.16, bias +0.24 (n 397); K 0.2-0.6: q 0.17, bias +0.14 (n 2004)
+
+Figures in /Users/dagwastberg/repos/dtcc/dtcc-qes/validation/output/full:
+  A_1_centre_plane.png
+  A_2_sections.png
+  A_3_locations.png
+  B_1_centre_plane.png
+  B_2_sections.png
+  B_3_locations.png
+  C_1_error_maps.png
+  C_3_locations.png
+  D_1_error_maps.png
+  D_2_split_fibre.png
+  D_3_locations.png
+  E_1_error_maps.png
+  E_2_new_buildings.png
+  E_3_locations.png
+  fetch_error.png
+
+0 runs solved now in 0 s, 0 failed; 6 s in total

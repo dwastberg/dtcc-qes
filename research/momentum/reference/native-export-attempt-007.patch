@@ -1,0 +1,987 @@
+# Reference only: the native experiment exports used by the E5a momentum pilot
+# (WindRunner._geometry_experiment: flags, z_faces, mixing length; _solve_experiment export_projection:
+# final face velocities). Extracted 2026-11-17 from experiments/integration/attempt-007/research-tracked.patch
+# (a research integration of 2026-11-06, never merged). It does not apply to main as is; see README.md.
+diff --git a/src/cpp/bindings.cpp b/src/cpp/bindings.cpp
+index a911f37..ea430ed 100644
+--- a/src/cpp/bindings.cpp
++++ b/src/cpp/bindings.cpp
+@@ -21,8 +21,34 @@ using namespace dtcc_qes;
+ namespace {
+ using Vertices = nb::ndarray<nb::numpy, const double, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
+ using Floats = nb::ndarray<nb::numpy, const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
++using Floats32 = nb::ndarray<nb::numpy, const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+ using Integers = nb::ndarray<nb::numpy, const std::int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+ 
++nb::dict resource_record() {
++  const auto usage=resource_usage();
++  nb::dict out;
++  const char *names[]={"wind_grid","poisson_operator","solver_workspace"};
++  for (std::size_t i=0;i<usage.categories.size();++i) {
++    const auto &c=usage.categories[i]; nb::dict value;
++    value["objects"]=c.objects; value["bytes"]=c.bytes;
++    value["peak_objects"]=c.peak_objects; value["peak_bytes"]=c.peak_bytes;
++    out[names[i]]=value;
++  }
++  out["scope"]="process live ownership; selected wind-grid vector capacities, Poisson storage and solver buffers; excludes geometry, coordinate arrays, separate turbulence storage, returned arrays and construction temporaries";
++  return out;
++}
++nb::dict progress_record(const WindRunner &runner) {
++  const auto p=runner.progress(); nb::dict out;
++  out["operation_id"]=p.operation_id; out["revision"]=p.revision;
++  out["operation"]=p.operation; out["phase"]=p.phase;
++  out["last_completed_stage"]=p.last_completed_stage;
++  out["completed_sweeps"]=p.completed_sweeps; out["last_checkpoint"]=p.last_checkpoint;
++  out["elapsed_seconds"]=p.started_at?p.observed_at-p.started_at:0.;
++  out["phase_seconds"]=p.phase_started_at?p.observed_at-p.phase_started_at:0.;
++  out["finished"]=p.finished; out["resources"]=resource_record();
++  return out;
++}
++
+ template<typename Array>
+ auto copy_input(const Array &array)
+ {
+@@ -95,6 +121,90 @@ nb::dict python_result(const WindData &data)
+   diagnostics["top_band_cell_count"] = div.top_band_cells;
+   result["diagnostics"] = diagnostics;
+   result["building_count"] = data.building_count;
++  if (data.experiment) {
++    const auto &e = *data.experiment;
++    nb::dict out;
++    out["canyon_model"]=canyon_model_name(e.canyon_model);
++    out["canyon_schema"]=canyon_schema;
++    out["canyon_roof_protection_revision"]=canyon_roof_protection_revision;
++    out["canyon_voxel_roof_changes"]=e.canyon_voxel_roof_changes;
++    out["canyon_spec_sha256"]=e.canyon_model==CanyonModel::JoinedV1 ? canyon_join_spec_sha256 : "";
++    out["canyon_qualification"]="unqualified research; explicit legacy solver control";
++    nb::dict fallback;
++    for(std::size_t i=0;i<e.canyon_fallback_reasons.size();++i)
++      fallback[nb::str(e.canyon_fallback_reasons[i].c_str())]=e.canyon_fallback_counts[i];
++    out["canyon_fallback_reasons"]=fallback;
++    out["canyon_initial_w"]=owned_array(e.canyon_initial_w,nb::make_tuple(e.canyon_initial_w.size()),"float32");
++    out["canyon_roof_trace_columns"]=std::vector<std::string>{"kind","component","native_face","building_index","local_x","local_y","z","physical_roof","voxel_roof","before","after","grid_x","grid_y"};
++    out["canyon_roof_trace"]=owned_array(e.canyon_roof_trace,nb::make_tuple(e.canyon_roof_trace.size()/13,13),"float64");
++    out["canyon_core_u"]=e.canyon_core_u;
++    out["canyon_core_v"]=e.canyon_core_v;
++    out["canyon_core_w"]=e.canyon_core_w;
++    out["canyon_roof_skipped"]=e.canyon_roof_skipped;
++    out["canyon_changed_faces"]=e.canyon_changed_faces;
++    out["canyon_roof_changes"]=e.canyon_roof_changes;
++    out["canyon_audit_zones"]=e.canyon_audit_zones;
++    out["canyon_W_changes"]=e.canyon_W_changes;
++    out["canyon_qualified"]=e.canyon_qualified;
++    out["canyon_fallback"]=e.canyon_fallback;
++    out["canyon_writes"]=e.canyon_writes;
++    out["stages"] = e.stages;
++    out["actual_threads"] = e.actual_threads;
++    out["mass"] = e.mass;
++    out["canopy_seconds"]=e.canopy_seconds;
++    out["canopy_modified_faces"]=e.canopy_modified_faces;
++    out["wake_envelope_count"]=e.wake_envelope_count;
++    out["building_order"]=e.building_order;
++    out["wake_composition"]=e.wake_composition;
++    out["wake_composition_counts"]=e.wake_composition_counts;
++    out["wake_composition_seconds"]=e.wake_composition_seconds;
++    out["mixing_length_seconds"]=e.mixing_length_seconds;
++    if(e.wake_attribution) {
++      nb::dict wake;
++      wake["schema"]="qes-wake-write-attribution-v1";
++      wake["families"]=std::vector<std::string>{"near_cavity","far_wake"};
++      wake["operations"]=std::vector<std::string>{"immediate","deferred_commit"};
++      wake["index_columns"]=std::vector<std::string>{"family","operation","building","polygon_face","component","native_face"};
++      wake["value_columns"]=std::vector<std::string>{"proposal_input","before","after","downstream_distance","cavity_length","canyon_factor","incident_u","incident_v"};
++      const auto count=e.wake_event_indices.size()/6;
++      wake["indices"]=owned_array(e.wake_event_indices,nb::make_tuple(count,6),"int64");
++      wake["values"]=owned_array(e.wake_event_values,nb::make_tuple(count,8),"float32");
++      wake["initial_faces"]=owned_array(e.wake_initial_faces,nb::make_tuple(e.sample_count,3,2),"float32");
++      wake["final_faces"]=owned_array(e.wake_final_faces,nb::make_tuple(e.sample_count,3,2),"float32");
++      out["wake_attribution"]=wake;
++    }
++    if(!e.mixing_length.empty())
++      out["mixing_length"]=owned_array(e.mixing_length,nb::make_tuple(data.nz,data.ny,data.nx),"float32");
++    nb::list checkpoints;
++    for (const auto &c : e.checkpoints) {
++      nb::dict point;
++      point["iteration"]=c.iteration;point["sweeps_seconds"]=c.sweeps_seconds;
++      point["observation_seconds"]=c.observation_seconds;point["maximum_change"]=c.maximum_change;
++      point["diagnostics"]=c.diagnostics;
++      const auto layers=e.checkpoint_layers[1]-e.checkpoint_layers[0];
++      point["velocity"]=owned_array(c.velocity,nb::make_tuple(layers,data.ny,data.nx,3),"float32");
++      point["flags"]=owned_array(c.flags,nb::make_tuple(layers,data.ny,data.nx),"int32");
++      checkpoints.append(point);
++    }
++    out["checkpoint_layers"]=e.checkpoint_layers;
++    out["checkpoints"]=checkpoints;
++    out["checkpoint_accuracy_stop"]=e.checkpoint_accuracy_stop;
++    out["stage_velocity"] = owned_array(e.stage_velocity,nb::make_tuple(e.stages.size(),e.sample_count,3),"float32");
++    out["stage_flags"] = owned_array(e.stage_flags,nb::make_tuple(e.stages.size(),e.sample_count),"int32");
++    if (e.nx) {
++      const auto cells = nb::make_tuple(e.nz-1,e.ny-1,e.nx-1);
++      out["native_shape"] = nb::make_tuple(e.nz,e.ny,e.nx);
++      out["dx"] = e.dx;out["dy"] = e.dy;
++      out["dz"] = owned_array(e.dz,nb::make_tuple(e.dz.size()),"float32");
++      out["coefficients"] = owned_array(e.coefficients,nb::make_tuple(6,e.nz-1,e.ny-1,e.nx-1),"float32");
++      out["initial_faces"] = owned_array(e.initial_faces,nb::make_tuple(3,e.nz,e.ny,e.nx),"float32");
++      out["final_faces"] = owned_array(e.final_faces,nb::make_tuple(3,e.nz,e.ny,e.nx),"float32");
++      out["flags"] = owned_array(e.flags,cells,"int32");
++      out["rhs"] = owned_array(e.rhs,cells,"float64");
++      out["multipliers"] = owned_array(e.multipliers,cells,"float64");
++    }
++    result["experiment"] = out;
++  }
+   result["turbulence"] = nb::none();
+   if (data.turbulence) {
+     const auto &t = *data.turbulence;
+@@ -132,6 +242,15 @@ nb::dict python_result(const WindData &data)
+   nb::module_::import_("dtcc_qes._logging").attr("_log_solve")(result);
+   return result;
+ }
++
++nb::dict transfer_result(WindRunner &runner, const WindData &data) {
++  runner.output_transfer(data.operation_id,false);
++  try {
++    auto value=python_result(data);
++    runner.output_transfer(data.operation_id,true);
++    return value;
++  } catch (...) { runner.output_transfer(data.operation_id,false,true); throw; }
++}
+ }
+ 
+ NB_MODULE(_qes, m)
+@@ -155,6 +274,8 @@ NB_MODULE(_qes, m)
+   m.attr("legacy_method_id") = legacy_method_id;
+   m.attr("pedestrian_method_id") = pedestrian_method_id;
+   m.def("_core_grid_shape", &dtcc_qes::core_grid_shape);
++  m.def("_resource_usage", &resource_record);
++  m.def("_reset_resource_peaks", &reset_resource_peaks);
+ 
+   nb::class_<GridConfig>(m, "GridConfig")
+     .def(nb::init<>())
+@@ -222,6 +343,14 @@ NB_MODULE(_qes, m)
+      nb::arg("ring_offsets").noconvert().none()=nb::none(),"threads"_a=nb::none());
+   nb::class_<WindRunner>(m, "WindRunner")
+     .def(nb::init<>())
++    .def_prop_ro("_progress", &progress_record)
++    .def("_prepare_solid_fixture", [](WindRunner &runner, const GridConfig &grid, const ModelSettings &model,
++                                      std::vector<std::array<int,3>> solids, Floats dz_layers) {
++      GridConfig g=grid;
++      if(dz_layers.is_valid())g.dz_layers=copy_input(dz_layers);
++      ModelSettings m=model;
++      native_call([&](Messages &messages) {runner.prepare_solid_fixture(g,m,solids,messages);return 0;});
++    },"grid"_a,"model"_a,"solids"_a,nb::kw_only(),nb::arg("dz_layers").noconvert().none()=nb::none())
+     .def("prepare", [](WindRunner &runner, const GridConfig &grid, const ModelSettings &model,
+                        Vertices vertices, Integers offsets, Floats heights, Floats base_heights, Integers ids,
+                        Floats dz_layers, const TurbulenceSettings *turbulence, Integers ring_offsets) {
+@@ -243,6 +372,70 @@ NB_MODULE(_qes, m)
+        nb::kw_only(), nb::arg("dz_layers").noconvert().none() = nb::none(),
+        nb::arg("turbulence").none() = nb::none(),
+        nb::arg("ring_offsets").noconvert().none() = nb::none())
++    .def("_geometry_experiment", [](WindRunner &runner) {
++      const auto g=native_call([&](Messages &messages) {return runner.geometry_experiment(messages);});
++      nb::dict out;
++      out["x"]=owned_array(g.x,nb::make_tuple(g.nx),"float32");
++      out["y"]=owned_array(g.y,nb::make_tuple(g.ny),"float32");
++      out["z"]=owned_array(g.z,nb::make_tuple(g.nz),"float32");
++      out["z_faces"]=owned_array(g.z_faces,nb::make_tuple(g.nz+1),"float32");
++      out["flags"]=owned_array(g.flags,nb::make_tuple(g.nz,g.ny,g.nx),"int32");
++      out["mixing_length"]=owned_array(g.mixing_length,nb::make_tuple(g.nz,g.ny,g.nx),"float32");
++      out["seconds"]=g.seconds;
++      out["definition"]="0.4 * LocalMixingSerial raw grid-face distance; physical 3H to 3.6H terrain-height transition; last physical layer continues terrain-height seed; solids zero";
++      return out;
++    })
++    .def("_solve_experiment", [](WindRunner &runner, const WindCondition &condition, const SolverOptions &options,
++                                float omega, bool export_projection, bool diagnose_flux, std::size_t limit,
++                                std::vector<std::array<int,3>> cells,std::vector<int> checkpoints,
++                                std::array<int,2> checkpoint_layers,Floats32 target_velocity,
++                                std::vector<double> target_mass,double boundary_flux_area,double boundary_flux_tolerance,
++                                Floats32 canopy_factors,Floats32 canopy_occupied,std::array<int,3> canopy_shape,
++                                std::array<double,2> canopy_origin,double canopy_pitch,double canopy_taper,
++                                int building_order,bool export_mixing_length,bool wake_attribution,std::size_t wake_event_limit,
++                                int wake_composition,const std::string& canyon_model,bool canyon_capture,
++                                bool canyon_baseline_turbulence,bool canyon_trace_roof) {
++      ExperimentOptions research;
++      research.canyon_model=canyon_model_parse(canyon_model);
++      research.canyon_capture=canyon_capture;
++      research.canyon_trace_roof=canyon_trace_roof;
++      research.canyon_baseline_turbulence=canyon_baseline_turbulence;
++      research.omega=omega;research.export_projection=export_projection;research.export_limit_bytes=limit;
++      research.diagnose_flux=diagnose_flux;
++      research.cells=std::move(cells);
++      research.checkpoints=std::move(checkpoints);research.checkpoint_layers=checkpoint_layers;
++      if(target_velocity.is_valid())research.target_velocity=copy_input(target_velocity);
++      research.target_mass=std::move(target_mass);
++      research.boundary_flux_area=boundary_flux_area;research.boundary_flux_tolerance=boundary_flux_tolerance;
++      if(canopy_factors.is_valid()) research.canopy_factors=copy_input(canopy_factors);
++      if(canopy_occupied.is_valid()) research.canopy_occupied=copy_input(canopy_occupied);
++      research.canopy_shape=canopy_shape; research.canopy_origin=canopy_origin;
++      research.canopy_pitch=canopy_pitch; research.canopy_taper=canopy_taper;
++      research.building_order=building_order; research.export_mixing_length=export_mixing_length;
++      research.wake_attribution=wake_attribution; research.wake_event_limit=wake_event_limit;
++      research.wake_composition=wake_composition;
++      const WindCondition wind=condition;
++      const SolverOptions solver=options;
++      return transfer_result(runner,native_call([&](Messages &messages) {
++        return runner.solve(wind,solver,messages,nullptr,{},&research);
++      }));
++    }, "condition"_a,"options"_a=SolverOptions{},nb::kw_only(),"omega"_a=1.78f,
++       "export_projection"_a=false,"diagnose_flux"_a=false,"export_limit_bytes"_a=512ull*1024*1024,
++       "cells"_a=std::vector<std::array<int,3>>{},"checkpoints"_a=std::vector<int>{},
++       "checkpoint_layers"_a=std::array<int,2>{0,1},nb::arg("target_velocity").noconvert().none()=nb::none(),
++       "target_mass"_a=std::vector<double>{},"boundary_flux_area"_a=0.,"boundary_flux_tolerance"_a=1e-4,
++       nb::arg("canopy_factors").noconvert().none()=nb::none(),nb::arg("canopy_occupied").noconvert().none()=nb::none(),
++       "canopy_shape"_a=std::array<int,3>{0,0,0},"canopy_origin"_a=std::array<double,2>{0,0},
++       "canopy_pitch"_a=20.,"canopy_taper"_a=10.,"building_order"_a=0,"export_mixing_length"_a=false,
++       "wake_attribution"_a=false,"wake_event_limit"_a=100000,"wake_composition"_a=0,
++       "canyon_model"_a="legacy","canyon_capture"_a=false,"canyon_baseline_turbulence"_a=false,
++       "canyon_trace_roof"_a=false)
++#ifdef DTCC_QES_CANYON_TEST_HOOKS
++    .def("_test_canyon_failure", [](WindRunner& runner,const WindCondition& condition,const SolverOptions& options) {
++      ExperimentOptions e;e.canyon_model=CanyonModel::JoinedV1;e.test_canyon_failure=true;
++      native_call([&](Messages& messages) { return runner.solve(condition,options,messages,nullptr,{},&e); });
++    },"condition"_a,"options"_a)
++#endif
+     .def("solve", [](WindRunner &runner, const WindCondition &condition, const SolverOptions &options,
+                      nb::object control,nb::object test_steps) {
+       const WindCondition wind = condition;
+@@ -259,7 +452,7 @@ NB_MODULE(_qes, m)
+         clock=[steps,index] {return (*steps)[std::min((*index)++,steps->size()-1)];};
+       }
+       try {
+-        return python_result(native_call([&](Messages &messages) { return runner.solve(wind, solver, messages,settings ? &*settings : nullptr,clock); }));
++        return transfer_result(runner,native_call([&](Messages &messages) { return runner.solve(wind, solver, messages,settings ? &*settings : nullptr,clock); }));
+       } catch (const BudgetExhausted &failure) {
+         auto cls=nb::module_::import_("dtcc_qes.solver_control").attr("BudgetExhaustedError");
+         auto error=cls(control_binding::encode(failure.record));
+diff --git a/src/dtcc_qes/wind.py b/src/dtcc_qes/wind.py
+index fa871f6..0a2b088 100644
+--- a/src/dtcc_qes/wind.py
++++ b/src/dtcc_qes/wind.py
+@@ -157,7 +157,7 @@ def run(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformP
+ 
+ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
+                     turbulence_spec=None, height_policy="measured",
+-                    _known_exclusions=()):
++                    _known_exclusions=(), _runner=None, _experiment=None):
+     """Solve a validated prepared domain and assemble the common result metadata."""
+     adaptive = solver.mode == "adaptive"
+     if profile is None:
+@@ -177,7 +177,7 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
+         if not _known_exclusions:
+             _warn_solver_outcome(str(UnacceptedResultError(None,None,exclusions=eligibility["exclusions"])),turbulence_spec)
+         _known_exclusions = eligibility["exclusions"]
+-    runner = _qes.WindRunner()
++    runner = _qes.WindRunner() if _runner is None else _runner
+     try:
+         turbulence_options = {}
+         if turbulence_spec is not None:
+@@ -185,10 +185,16 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
+             native_turbulence.enabled = True
+             native_turbulence.mixing_length_method = turbulence_spec.qes_method
+             turbulence_options["turbulence"] = native_turbulence
+-        runner.prepare(prepared.grid, prepared.model, **prepared.arrays, dz_layers=prepared.dz_layers,
+-                       **turbulence_options)
++        if _runner is None:
++            runner.prepare(prepared.grid, prepared.model, **prepared.arrays, dz_layers=prepared.dz_layers,
++                           **turbulence_options)
+         control_options = {} if solver.mode == "legacy" else {"control":solver._native(prepared.origin, geometry.crs)}
+-        native = runner.solve(native_condition, native_solver, **control_options)
++        if _experiment is None:
++            native = runner.solve(native_condition, native_solver, **control_options)
++        else:
++            if solver.mode != "legacy":
++                raise ValueError("Research settings require an unqualified legacy solver")
++            native = runner._solve_experiment(native_condition, native_solver, **_experiment)
+     finally:
+         # Arrays already own their storage. A retained Python exception's
+         # traceback must not retain the much larger prepared native domain.
+@@ -248,6 +254,9 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
+     if prepared.near_contacts:
+         metadata["near_contacts"] = list(prepared.near_contacts)
+     metadata["profile"] = profile_record
++    if _experiment is not None:
++        metadata["experiment"] = native["experiment"]
++        metadata["physical_model_identity"] = "research-e0-v1"
+     turbulence_fields = None
+     metadata["solver"] = dict(spec=solver.to_dict(), record=record,
+         environment=dict(precision=solver.precision, backend=_qes.cpu_backend,
+diff --git a/src/qes_core/dtcc/api/wind_runner.h b/src/qes_core/dtcc/api/wind_runner.h
+index cbfaf9a..17a863c 100644
+--- a/src/qes_core/dtcc/api/wind_runner.h
++++ b/src/qes_core/dtcc/api/wind_runner.h
+@@ -4,6 +4,10 @@
+ #include "wind_config.h"
+ #include <memory>
+ #include <functional>
++#include <atomic>
++#include <mutex>
++#include "runner_progress.h"
++#include "resource_usage.h"
+ 
+ namespace dtcc_qes {
+ class WindRunner {
+@@ -17,10 +21,30 @@ public:
+   void prepare(const GridConfig &, const ModelSettings &, const BuildingArrays &, Messages &);
+   void prepare(const GridConfig &, const ModelSettings &, const BuildingArrays &,
+                const TurbulenceSettings &, Messages &);
++  // Research-only voxel fixture, allowing a sealed fluid component without
++  // relaxing the flat-ground production building contract.
++  void prepare_solid_fixture(const GridConfig &, const ModelSettings &,
++                             const std::vector<std::array<int,3>> &, Messages &);
+   WindData solve(const WindCondition &, const SolverOptions &, Messages &, const SolverControl * = nullptr,
+-                 const std::function<double()> &native_test_clock = {});
++                 const std::function<double()> &native_test_clock = {},
++                 const ExperimentOptions *experiment = nullptr);
++  // Private geometry-only research export: no profile, zones or wind solve.
++  ExperimentGeometry geometry_experiment(Messages &);
++  // Uses its own short-lived lock, never the serialized native solver lock.
++  RunnerProgress progress() const;
++  // Binding transfer follows native solve completion and is tracked separately.
++  void output_transfer(std::uint64_t operation_id, bool finished, bool failed = false);
+ 
+ private:
++  class ProgressScope;
++  mutable std::mutex progress_mutex_;
++  std::mutex operation_mutex_;
++  RunnerProgress progress_;
++  std::atomic<int> completed_sweeps_{0};
++  void start_progress(const char *operation);
++  void progress_phase(const char *phase, bool finished = false);
++  void checkpoint_progress(int iteration);
++  void stage_progress(const char *stage);
+   struct Impl;
+   std::unique_ptr<Impl> impl_;
+ };
+diff --git a/src/qes_core/dtcc/wind_runner.cpp b/src/qes_core/dtcc/wind_runner.cpp
+index 1b62a90..14b698d 100644
+--- a/src/qes_core/dtcc/wind_runner.cpp
++++ b/src/qes_core/dtcc/wind_runner.cpp
+@@ -1,4 +1,5 @@
+ #include "wind_runner.h"
++#include "api/canyon_contract.h"
+ #include "model_inputs.h"
+ #include "divergence.h"
+ #include "solver/solver.h"
+@@ -8,6 +9,7 @@
+ #include "turbulence.h"
+ #include "winds/TURBGeneralData.h"
+ #include "winds/WINDSGeneralData.h"
++#include "winds/LocalMixingSerial.h"
+ #include <stdexcept>
+ #include <chrono>
+ #ifdef _OPENMP
+@@ -15,7 +17,61 @@
+ #endif
+ 
+ namespace dtcc_qes {
++namespace {
++double progress_now() {
++  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++}
++class WindRunner::ProgressScope {
++public:
++  explicit ProgressScope(WindRunner &runner, const char *operation) : runner_(runner) {
++    runner_.start_progress(operation);
++  }
++  ~ProgressScope() { if (!success_) runner_.progress_phase("failed",true); }
++  void finish() { runner_.progress_phase("completed",true); success_=true; }
++private:
++  WindRunner &runner_;
++  bool success_=false;
++};
++void WindRunner::start_progress(const char *operation) {
++  const std::lock_guard<std::mutex> lock(progress_mutex_);
++  ++progress_.operation_id; ++progress_.revision;
++  progress_.operation=operation; progress_.phase="mutex_wait";
++  progress_.last_completed_stage=""; progress_.last_checkpoint=0;
++  completed_sweeps_.store(0,std::memory_order_relaxed);
++  progress_.started_at=progress_.phase_started_at=progress_now();
++  progress_.finished=false;
++}
++void WindRunner::progress_phase(const char *phase, bool finished) {
++  const std::lock_guard<std::mutex> lock(progress_mutex_);
++  progress_.phase=phase; progress_.finished=finished;
++  progress_.phase_started_at=progress_now(); ++progress_.revision;
++}
++void WindRunner::checkpoint_progress(int iteration) {
++  const std::lock_guard<std::mutex> lock(progress_mutex_);
++  progress_.last_checkpoint=iteration; ++progress_.revision;
++}
++void WindRunner::stage_progress(const char *stage) {
++  const std::lock_guard<std::mutex> lock(progress_mutex_);
++  progress_.last_completed_stage=stage; ++progress_.revision;
++}
++RunnerProgress WindRunner::progress() const {
++  const std::lock_guard<std::mutex> lock(progress_mutex_);
++  auto value=progress_;
++  value.completed_sweeps=completed_sweeps_.load(std::memory_order_relaxed);
++  value.observed_at=progress_now();
++  return value;
++}
++void WindRunner::output_transfer(std::uint64_t operation_id, bool finished, bool failed) {
++  const std::lock_guard<std::mutex> lock(progress_mutex_);
++  if (operation_id!=progress_.operation_id) return;
++  progress_.phase=failed?"failed":finished?"completed":"output_transfer";
++  progress_.finished=finished || failed;
++  progress_.phase_started_at=progress_now(); ++progress_.revision;
++}
+ struct WindRunner::Impl {
++  // Declared first so it is removed only after the owned arrays are destroyed.
++  ResourceAccount resources{ResourceKind::WindGrid};
+   GridConfig grid;
+   ModelInputs inputs;
+   ModelSettings model;
+@@ -33,26 +89,103 @@ struct WindRunner::Impl {
+   Phase phase = Phase::Prepared;
+ 
+   Impl(const GridConfig &g, const ModelSettings &m, const BuildingArrays &b,
+-       const TurbulenceSettings &t)
++       const TurbulenceSettings &t, const std::vector<std::array<int,3>> &solids = {})
+     : grid(g), inputs(g, m, b, t),model(m),
+       data(std::make_unique<WINDSGeneralData>(make_domain(inputs), inputs.buildings,
+         inputs.parameterizations, inputs.inflow.site_z0))
+   {
++    if (!solids.empty()) {
++      for (auto *a : {&data->e,&data->f,&data->g,&data->h,&data->m,&data->n}) std::fill(a->begin(),a->end(),1.0f);
++      for (const auto &c : solids) {
++        if(c[0]<0 || c[0]>=g.nx || c[1]<0 || c[1]>=g.ny || c[2]<0 || c[2]>=g.nz)
++          throw qes::InputError("Solid fixture cell outside physical grid");
++        data->icellflag[data->domain.cell(c[0],c[1],c[2]+1)]=0;
++      }
++      data->wall->defineWalls(data.get());
++      data->wall->solverCoefficients(data.get());
++      data->icellflag_initial=data->icellflag;
++    }
+     poisson = std::make_unique<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
+     if (inputs.turbulence_enabled) {
+       check_turbulence_margin(inputs, *data, grid);
+       turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get());
+     }
++    refresh_memory();
++  }
++  void refresh_memory() {
++    const auto &d=*data;
++    std::size_t bytes=0;
++    for (const auto *a : {&d.z0_domain_u,&d.z0_domain_v,&d.e,&d.f,&d.g,&d.h,&d.m,&d.n,
++                         &d.building_volume_frac,&d.ni,&d.nj,&d.nk,&d.wall_distance,&d.terrain,
++                         &d.base_height,&d.effective_height,&d.u0,&d.v0,&d.w0,&d.u,&d.v,&d.w})
++      bytes+=a->capacity()*sizeof(float);
++    for (const auto *a : {&d.ibuilding_flag,&d.building_id,&d.icellflag,&d.icellflag_initial,&d.center_id,&d.terrain_face_id})
++      bytes+=a->capacity()*sizeof(int);
++    bytes+=d.mixingLengths.capacity()*sizeof(double);
++    resources.set_bytes(bytes);
+   }
+ };
+ 
+ WindRunner::WindRunner() = default;
++void WindRunner::prepare_solid_fixture(const GridConfig &grid, const ModelSettings &model,
++                                      const std::vector<std::array<int,3>> &solids, Messages &messages)
++{
++  const std::lock_guard<std::mutex> operation(operation_mutex_);
++  ProgressScope progress_scope(*this,"prepare_fixture");
++  const std::lock_guard<std::mutex> lock(native_mutex());
++  const BufferedLogSink sink(messages);
++  const auto started=std::chrono::steady_clock::now();
++  BuildingArrays empty;
++  empty.offsets={0};
++  progress_phase("preparation");
++  auto prepared=std::make_unique<Impl>(grid,model,empty,TurbulenceSettings{},solids);
++  prepared->preparation_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
++  impl_.swap(prepared);
++  prepared.reset();
++  progress_scope.finish();
++}
+ WindRunner::~WindRunner()
+ {
+   const std::lock_guard<std::mutex> lock(native_mutex());
+   impl_.reset();
+ }
+ 
++ExperimentGeometry WindRunner::geometry_experiment(Messages &messages)
++{
++  const std::lock_guard<std::mutex> operation(operation_mutex_);
++  ProgressScope progress_scope(*this,"geometry_export");
++  const std::lock_guard<std::mutex> lock(native_mutex());
++  const BufferedLogSink sink(messages);
++  if(!impl_) throw qes::InputError("Prepare geometry before research export");
++  const auto started=std::chrono::steady_clock::now();
++  auto &state=*impl_;auto &data=*state.data;const auto &d=data.domain;
++  struct RestoreFlags {
++    WINDSGeneralData &data;std::vector<int> saved;
++    ~RestoreFlags() {data.icellflag=std::move(saved);}
++  } restore{data,data.icellflag};
++  data.icellflag=data.icellflag_initial;
++  LocalMixingSerial local;
++  local.defineMixingLength(state.inputs.turbulence,&data);
++  ExperimentGeometry result;
++  result.nx=state.grid.nx;result.ny=state.grid.ny;result.nz=state.grid.nz;
++  result.x=d.x;result.y=d.y;
++  result.z.assign(d.z.begin()+1,d.z.end());
++  result.z_faces.assign(d.z_face.begin()+1,d.z_face.end());
++  const auto plane=std::size_t(result.nx)*result.ny;
++  result.flags.resize(plane*result.nz);result.mixing_length.resize(plane*result.nz);
++  for(int k=0;k<result.nz;++k) for(std::size_t ij=0;ij<plane;++ij) {
++    const auto source=(k+1)*plane+ij,target=k*plane+ij;
++    const int flag=data.icellflag_initial[source];result.flags[target]=flag;
++    const double raw=(flag==0 || flag==2)?0.:(k==result.nz-1 ?
++      std::max(0.f,d.z[k+1]-data.terrain[ij]) : data.mixingLengths[source]);
++    result.mixing_length[target]=float(.4*raw);
++  }
++  state.refresh_memory();
++  result.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
++  progress_scope.finish();
++  return result;
++}
++
+ void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
+                          const BuildingArrays &buildings, Messages &messages)
+ {
+@@ -63,16 +196,22 @@ void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
+                          const BuildingArrays &buildings, const TurbulenceSettings &turbulence,
+                          Messages &messages)
+ {
++  const std::lock_guard<std::mutex> operation(operation_mutex_);
++  ProgressScope progress_scope(*this,"prepare");
+   const std::lock_guard<std::mutex> lock(native_mutex());
+   const BufferedLogSink sink(messages);
+   const auto started = std::chrono::steady_clock::now();
++  progress_phase("preparation");
+   auto prepared = std::make_unique<Impl>(grid, model, buildings, turbulence);
+   prepared->preparation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
+   impl_.swap(prepared);
++  prepared.reset();
++  progress_scope.finish();
+ }
+ 
+ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &options, Messages &messages,
+-                          const SolverControl *control,const std::function<double()> &native_test_clock)
++                          const SolverControl *control,const std::function<double()> &native_test_clock,
++                          const ExperimentOptions *experiment)
+ {
+   const auto steady_now = [] {return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
+   const double native_started=steady_now();
+@@ -81,10 +220,95 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
+     throw qes::InputError("Adaptive pedestrian acceptance is unavailable for calm wind");
+   std::optional<SolverController> controller;
+   if (control) controller.emplace(*control,native_test_clock);
++  const std::lock_guard<std::mutex> operation(operation_mutex_);
++  ProgressScope progress_scope(*this,"solve");
+   const std::lock_guard<std::mutex> lock(native_mutex());
+   const BufferedLogSink sink(messages);
++  progress_phase("validation");
+   if (!impl_) throw std::runtime_error("Prepare the runner before solving");
+   auto &state = *impl_;
++  if (experiment && control) throw qes::InputError("Research settings cannot inherit a solver qualification");
++  if (experiment && (!std::isfinite(experiment->omega) || experiment->omega <= 0 || experiment->omega >= 2))
++    throw qes::InputError("Research omega must be finite and between zero and two");
++  if(experiment) validate_canyon_contract(*experiment,state.model,state.inputs.turbulence_enabled,
++                                         state.inputs.turbulence.methodLocalMixing);
++  WindData result;
++  if (experiment && (experiment->building_order<0 || experiment->building_order>2))
++    throw qes::InputError("Unknown research building traversal");
++  if (experiment && (experiment->wake_composition<0 || experiment->wake_composition>1))
++    throw qes::InputError("Unknown research wake composition");
++  if(experiment && experiment->wake_composition &&
++     (experiment->wake_attribution || !experiment->canopy_factors.empty()))
++    throw qes::InputError("Wake composition cannot combine with legacy write attribution or canopy injection");
++  result.operation_id=progress().operation_id;
++  auto &data = *state.data;
++  if (experiment) {
++    const auto &e=*experiment;
++    if (!e.canopy_factors.empty()) {
++      const auto n=std::size_t(std::max(0,e.canopy_shape[1]))*std::size_t(std::max(0,e.canopy_shape[2]));
++      if(e.canopy_shape[0]!=data.domain.nz()-2 || e.canopy_shape[1]<2 || e.canopy_shape[2]<2 ||
++         n>3'000'000 || e.canopy_occupied.size()!=n || e.canopy_factors.size()!=n*e.canopy_shape[0] ||
++         !std::isfinite(e.canopy_pitch) || e.canopy_pitch<=0 || !std::isfinite(e.canopy_taper) || e.canopy_taper<=0 || e.canopy_taper>e.canopy_pitch ||
++         !std::isfinite(e.canopy_origin[0]) || !std::isfinite(e.canopy_origin[1]) ||
++         !std::all_of(e.canopy_factors.begin(),e.canopy_factors.end(),[](float v){return std::isfinite(v)&&v>=0.f;}) ||
++         !std::all_of(e.canopy_occupied.begin(),e.canopy_occupied.end(),[](float v){return v==0.f||v==1.f;}))
++        throw qes::InputError("Invalid research canopy lattice");
++    } else if(!e.canopy_occupied.empty()) throw qes::InputError("Missing research canopy factors");
++    if (!std::isfinite(experiment->boundary_flux_area) || experiment->boundary_flux_area<0 ||
++        !std::isfinite(experiment->boundary_flux_tolerance) || experiment->boundary_flux_tolerance<=0)
++      throw qes::InputError("Invalid research boundary-flux normalization");
++    const auto slab_values=std::size_t(experiment->checkpoint_layers[1]-experiment->checkpoint_layers[0])*
++      state.grid.nx*state.grid.ny*3;
++    if (!experiment->target_velocity.empty() &&
++        (experiment->checkpoints.empty() || experiment->target_velocity.size()!=slab_values || experiment->target_mass.size()!=6 ||
++         !(condition.speed>0) ||
++         !std::all_of(experiment->target_velocity.begin(),experiment->target_velocity.end(),[](float v){return std::isfinite(v);}) ||
++         !std::all_of(experiment->target_mass.begin(),experiment->target_mass.end(),[](double v){return std::isfinite(v);})))
++      throw qes::InputError("Research checkpoint target shape or mass diagnostic mismatch");
++    if (!experiment->checkpoints.empty() &&
++        (experiment->checkpoints.front()<1 || experiment->checkpoints.back()>options.max_iterations ||
++         !std::is_sorted(experiment->checkpoints.begin(),experiment->checkpoints.end()) ||
++         std::adjacent_find(experiment->checkpoints.begin(),experiment->checkpoints.end())!=experiment->checkpoints.end() ||
++         experiment->checkpoint_layers[0]<0 || experiment->checkpoint_layers[1]<=experiment->checkpoint_layers[0] ||
++         experiment->checkpoint_layers[1]>state.grid.nz))
++      throw qes::InputError("Invalid research checkpoints or physical observation layers");
++    if (experiment->checkpoints.size()*(slab_values/3)*(3*sizeof(float)+sizeof(std::int32_t))*2 > experiment->export_limit_bytes)
++      throw qes::InputError("Research checkpoint observations exceed the configured memory limit");
++    for (const auto &c : experiment->cells)
++      if (c[0]<0 || c[0]>=state.grid.nx || c[1]<0 || c[1]>=state.grid.ny || c[2]<0 || c[2]>=state.grid.nz)
++        throw qes::InputError("Research sample cell is outside the physical domain");
++    const auto bytes = std::size_t(data.domain.numCellCentered()) * (6*sizeof(float)+sizeof(std::int32_t)+2*sizeof(double))
++      + std::size_t(data.domain.numFaceCentered()) * 6*sizeof(float);
++    // Binding transfer temporarily owns a second copy. Reject before allocating.
++    if (experiment->export_projection && bytes > experiment->export_limit_bytes/2)
++      throw qes::InputError("Projection export exceeds the configured memory limit (including transfer copy)");
++    result.experiment.emplace();
++    result.experiment->checkpoint_layers=experiment->checkpoint_layers;
++    result.experiment->sample_count = experiment->cells.size();
++#ifdef _OPENMP
++#pragma omp parallel
++    {
++#pragma omp single
++      result.experiment->actual_threads = omp_get_num_threads();
++    }
++#endif
++  }
++  const auto capture = [&](const char *stage, bool projected = false) {
++    if (!experiment || experiment->cells.empty()) return;
++    auto &out = *result.experiment;
++    out.stages.emplace_back(stage);
++    const auto &d = data.domain;
++    const auto &u = projected ? data.u : data.u0;
++    const auto &v = projected ? data.v : data.v0;
++    const auto &w = projected ? data.w : data.w0;
++    for (const auto &cell : experiment->cells) {
++      const int i=cell[0], j=cell[1], k=cell[2]+1;
++      out.stage_velocity.push_back(0.5f*(u[d.face(i,j,k)]+u[d.face(i+1,j,k)]));
++      out.stage_velocity.push_back(0.5f*(v[d.face(i,j,k)]+v[d.face(i,j+1,k)]));
++      out.stage_velocity.push_back(0.5f*(w[d.face(i,j,k)]+w[d.face(i,j,k+1)]));
++      out.stage_flags.push_back(data.icellflag[d.cell(i,j,k)]);
++    }
++  };
+   auto &timings=controller?controller->record.timings:legacy_timings;
+   const auto now=[&] {return controller?controller->now():steady_now();};
+   if(!controller) {
+@@ -101,12 +325,65 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
+   const double tolerance = solver_tolerance(options);
+   struct SolveScope {
+     Impl &state;
++    std::vector<int> original_building_order;
+     bool success = false;
+     ~SolveScope() {
++      state.data->research_canyon_model=CanyonModel::Legacy;
++      state.data->research_aligned_canyon=false;
++      state.data->canyon_trace_roof=false;state.data->canyon_roof_trace.clear();
++      state.data->canyon_voxel_roof_changes=0;
++      state.data->canyon_incident_u.clear();state.data->canyon_incident_v.clear();
++      state.data->canyon_fallback_reasons.clear();
++      state.data->canyon_core_u=state.data->canyon_core_v=state.data->canyon_core_w=state.data->canyon_roof_skipped=0;
++      state.data->canyon_changed_faces=state.data->canyon_roof_changes=state.data->canyon_audit_zones=state.data->canyon_W_changes=0;
++      state.data->canyon_qualified=state.data->canyon_fallback=state.data->canyon_writes=0;
++      state.data->research_canopy=nullptr;
++      state.data->research_wake=nullptr;
++      state.data->research_composition=nullptr;
++      state.data->research_composition_options=nullptr;
++      state.data->research_composition_output=nullptr;
++      state.data->research_external_u.clear(); state.data->research_external_v.clear();
++      if (!original_building_order.empty()) state.data->building_id=std::move(original_building_order);
+       state.phase = Impl::Phase::Prepared;
+       if (!success) { state.solver.reset(); state.precision_solver.reset(); }
++      state.refresh_memory();
+     }
+-  } scope{state};
++  } scope{state,{}};
++  data.research_canyon_model=experiment ? experiment->canyon_model : CanyonModel::Legacy;
++  data.research_aligned_canyon=data.research_canyon_model!=CanyonModel::Legacy;
++  data.canyon_trace_roof=experiment && experiment->canyon_trace_roof;
++  data.canyon_voxel_roof_changes=0;
++  data.canyon_core_u=data.canyon_core_v=data.canyon_core_w=data.canyon_roof_skipped=0;
++  data.canyon_changed_faces=data.canyon_roof_changes=data.canyon_audit_zones=data.canyon_W_changes=0;
++  data.canyon_qualified=data.canyon_fallback=data.canyon_writes=0;
++#ifdef DTCC_QES_CANYON_TEST_HOOKS
++  if(experiment && experiment->test_canyon_failure)
++    throw std::runtime_error("canyon validation: deliberate failure after state attachment");
++#endif
++  std::optional<WakeAttribution> wake_observer;
++  if(experiment && experiment->wake_composition) {
++    data.research_composition_options=experiment;
++    data.research_composition_output=&*result.experiment;
++  }
++  if(experiment && experiment->wake_attribution) {
++    wake_observer.emplace(data.domain,*experiment,*result.experiment);
++    data.research_wake=&*wake_observer;
++  }
++  if(experiment && experiment->building_order) {
++    scope.original_building_order=data.building_id;
++    if(experiment->building_order==1) std::reverse(data.building_id.begin(),data.building_id.end());
++    else {
++      for(auto first=data.building_id.begin();first!=data.building_id.end();) {
++        auto last=first+1;
++        while(last!=data.building_id.end() &&
++          data.allBuildingsV[*last]->height_eff==data.allBuildingsV[*first]->height_eff) ++last;
++        if(last-first>1) std::rotate(first,first+1,last);
++        first=last;
++      }
++    }
++  }
++  if(experiment) result.experiment->building_order=data.building_id;
++  progress_phase("initialization");
+   double phase_started = now();
+   if (controller) {
+ #ifdef _OPENMP
+@@ -122,54 +399,217 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
+   if(controller && control->mode=="adaptive")
+     controller->configure_adaptive(pedestrian_exclusions(state.grid,state.model,state.inputs,options,
+       controller->record.effective_monitor,controller->record.actual_threads));
+-  auto &data = *state.data;
+   data.resetICellFlag();
+   data.applyWindProfile(state.inputs.inflow);
+-  data.applyParametrizations();
++  if(data.research_canyon_model==CanyonModel::JoinedV1) {
++    const auto& d=data.domain;
++    data.canyon_incident_u.resize(d.nz());data.canyon_incident_v.resize(d.nz());
++    for(int k=0;k<d.nz();++k) {
++      data.canyon_incident_u[k]=data.u0[d.face(0,0,k)];
++      data.canyon_incident_v[k]=data.v0[d.face(0,0,k)];
++    }
++  }
++  data.research_wake_envelopes=0;
++  capture("inflow");
++  if(experiment && !experiment->canopy_factors.empty()) {
++    progress_phase("canopy_background");
++    const double start=now();
++    const auto &d=data.domain;
++    data.research_canopy=experiment;
++    data.research_wake_envelopes=0;
++    data.research_external_u.resize(d.nz()); data.research_external_v.resize(d.nz());
++    const auto plane=std::size_t(experiment->canopy_shape[1])*experiment->canopy_shape[2];
++    for(int k=1;k<d.nz()-1;++k) {
++      data.research_external_u[k]=data.u0[d.face(0,0,k)];
++      data.research_external_v[k]=data.v0[d.face(0,0,k)];
++      const auto begin=experiment->canopy_factors.begin()+(k-1)*plane;
++      if(std::all_of(begin,begin+plane,[](float v){return v==1.f;})) continue;
++      for(int j=0;j<d.ny();++j) for(int i=0;i<d.nx();++i) {
++        const double fu=canopy_factor(*experiment,i*d.dx(),(j+.5)*d.dy(),k-1);
++        const double fv=canopy_factor(*experiment,(i+.5)*d.dx(),j*d.dy(),k-1);
++        data.u0[d.face(i,j,k)]*=fu; data.v0[d.face(i,j,k)]*=fv;
++        result.experiment->canopy_modified_faces+=(fu!=1.)+(fv!=1.);
++      }
++    }
++    // All-unity injections are strict null controls, including wake composition.
++    if(!result.experiment->canopy_modified_faces) data.research_canopy=nullptr;
++    result.experiment->canopy_seconds=now()-start;
++    capture("canopy_background"); stage_progress("canopy_background");
++  }
++  progress_phase("parameterization");
++  data.applyParametrizations([&](const char *name) { capture(name); stage_progress(name); });
++  if(experiment) {
++    auto& out=*result.experiment;
++    out.wake_envelope_count=data.research_wake_envelopes;
++    out.canyon_model=data.research_canyon_model;
++    out.canyon_roof_trace=std::move(data.canyon_roof_trace);
++    out.canyon_voxel_roof_changes=data.canyon_voxel_roof_changes;
++    if(experiment->canyon_capture) out.canyon_initial_w=data.w0;
++    out.canyon_core_u=data.canyon_core_u;
++    out.canyon_core_v=data.canyon_core_v;
++    out.canyon_core_w=data.canyon_core_w;
++    out.canyon_roof_skipped=data.canyon_roof_skipped;
++    out.canyon_changed_faces=data.canyon_changed_faces;
++    out.canyon_roof_changes=data.canyon_roof_changes;
++    out.canyon_audit_zones=data.canyon_audit_zones;
++    out.canyon_W_changes=data.canyon_W_changes;
++    out.canyon_qualified=data.canyon_qualified;
++    out.canyon_fallback=data.canyon_fallback;
++    out.canyon_writes=data.canyon_writes;
++    for(const auto& reason:data.canyon_fallback_reasons) {
++      out.canyon_fallback_reasons.push_back(reason.first);
++      out.canyon_fallback_counts.push_back(reason.second);
++    }
++  }
++  state.refresh_memory();
+   state.phase = Impl::Phase::Initialized;
+   timings.initialization_seconds = now()-phase_started;
+   if (controller) {
+     controller->check("after_initialization");
+   }
+-  WindData result;
+   solver::SolveDiagnostics diagnostics;
+   try {
+     const auto run = [&](auto &workspace) {
++      progress_phase("rhs");
+       phase_started = now();
+       if (controller) controller->check("before_rhs");
+       workspace.begin(solver::ConditionInputs(data),options.max_iterations,
+-        controller && controller->adaptive_enabled()?solver::StopRule::FixedSweeps:solver::StopRule::LegacyTolerance);
++        controller && controller->adaptive_enabled()?solver::StopRule::FixedSweeps:solver::StopRule::LegacyTolerance,
++        &completed_sweeps_);
+       state.phase = Impl::Phase::Solving;
+       timings.rhs_seconds = now()-phase_started;
++      progress_phase("projection");
+       if (controller) {
+         controller->check("after_rhs");
+         controller->run(workspace);
+       } else {
+-        const double started=now();
+-        workspace.advance(options.max_iterations);
+-        timings.sweeps_seconds=now()-started;
++        if (experiment && !experiment->checkpoints.empty()) {
++          int consecutive=0;
++          for (const auto endpoint : experiment->checkpoints) {
++            const auto before=workspace.diagnostics().iterations;
++            const double started=now();
++            workspace.advance(endpoint-before);
++            timings.sweeps_seconds+=now()-started;
++            progress_phase("checkpoint_observation");
++            const double observed=now();
++            ExperimentCheckpoint checkpoint;
++            checkpoint.iteration=workspace.diagnostics().iterations;
++            checkpoint.sweeps_seconds=timings.sweeps_seconds;
++            checkpoint.maximum_change=workspace.diagnostics().max_lagrange_multiplier_change;
++            workspace.observe({experiment->checkpoint_layers[0],experiment->checkpoint_layers[1]},
++                              {checkpoint.velocity,checkpoint.flags});
++            const auto flux=workspace.diagnose({},solver::FluxOptions{true,condition.speed,{}});
++            const auto residual=workspace.equation_residual();
++            checkpoint.diagnostics={flux.interior_max,flux.interior_rms,flux.top_band_max,
++              flux.interior_flux.boundary_flux,flux.top_band_flux.boundary_flux,
++              residual.relative_maximum.value_or(0),residual.relative_volume_weighted_rms.value_or(0)};
++            checkpoint.observation_seconds=now()-observed;
++            timings.monitoring_seconds+=checkpoint.observation_seconds;
++            if (!experiment->target_velocity.empty()) {
++              double maximum_error=0;
++              for(std::size_t c=0;c<checkpoint.flags.size();++c) {
++                if(checkpoint.flags[c]==0 || checkpoint.flags[c]==2)continue;
++                double square=0;
++                for(int axis=0;axis<3;++axis) {
++                  const double difference=double(checkpoint.velocity[3*c+axis])-experiment->target_velocity[3*c+axis];
++                  square+=difference*difference;
++                }
++                maximum_error=std::max(maximum_error,std::sqrt(square));
++              }
++              const auto &target=experiment->target_mass;
++              const double length=std::min({double(data.domain.dx()),double(data.domain.dy()),double(data.domain.dz())});
++              const double floor_max=1e-4*condition.speed/length,floor_rms=1e-6*condition.speed/length;
++              const double area=experiment->boundary_flux_area>0?experiment->boundary_flux_area:
++                double(data.domain.dx())*data.domain.dy();
++              const bool accurate=maximum_error<=1e-4*condition.speed &&
++                flux.interior_max<=std::max(1.1*target[0],floor_max) && flux.interior_rms<=std::max(1.1*target[1],floor_rms) &&
++                flux.top_band_max<=std::max(1.1*target[2],floor_max) &&
++                std::abs(flux.interior_flux.boundary_flux+flux.top_band_flux.boundary_flux-target[3]-target[4])
++                  <=experiment->boundary_flux_tolerance*condition.speed*area;
++              consecutive=accurate?consecutive+1:0;
++              result.experiment->checkpoint_accuracy_stop=consecutive>=3;
++            }
++            result.experiment->checkpoints.push_back(std::move(checkpoint));
++            checkpoint_progress(workspace.diagnostics().iterations);
++            progress_phase("projection");
++            if (workspace.diagnostics().converged || result.experiment->checkpoint_accuracy_stop) break;
++          }
++          const int remaining=options.max_iterations-workspace.diagnostics().iterations;
++          if (remaining>0 && !workspace.diagnostics().converged && !result.experiment->checkpoint_accuracy_stop) {
++            const double started=now();workspace.advance(remaining);timings.sweeps_seconds+=now()-started;
++          }
++        } else {
++          const double started=now();
++          workspace.advance(options.max_iterations);
++          timings.sweeps_seconds=now()-started;
++        }
+       }
+       solver::MassDiagnostics mass;
++      progress_phase("finalization");
+       phase_started = now();
+       workspace.finalize(solver::FaceDestination(data),
+                          solver::CenteredDestination{result.velocity,result.cell_flags},&mass);
++      state.refresh_memory();
+       timings.finalization_seconds = now()-phase_started;
+       state.phase = Impl::Phase::Finalized;
+       result.divergence = {mass.interior_max,mass.interior_rms,mass.top_band_max,mass.cells,mass.top_band_cells};
++      capture("projection",true);
++      if (experiment && experiment->diagnose_flux) {
++        progress_phase("flux_diagnostics");
++        const auto flux=workspace.diagnose({},solver::FluxOptions{true,condition.speed,{}});
++        const auto &d=data.domain;
++        double solid_max=0;
++        const auto solid=[&](int i,int j,int k) {
++          if(i<0 || i>=d.nx()-1 || j<0 || j>=d.ny()-1 || k<1 || k>=d.nz()-1)return false;
++          const auto f=data.icellflag[d.cell(i,j,k)];return f==0 || f==2;
++        };
++        for(int k=1;k<d.nz();++k)for(int j=0;j<d.ny();++j)for(int i=0;i<d.nx();++i) {
++          const auto f=d.face(i,j,k);
++          if(solid(i,j,k)||solid(i-1,j,k))solid_max=std::max(solid_max,std::abs(double(data.u[f])));
++          if(solid(i,j,k)||solid(i,j-1,k))solid_max=std::max(solid_max,std::abs(double(data.v[f])));
++          if(solid(i,j,k)||solid(i,j,k-1))solid_max=std::max(solid_max,std::abs(double(data.w[f])));
++        }
++        result.experiment->mass={flux.interior_max,flux.interior_rms,flux.top_band_max,
++          flux.interior_flux.boundary_flux,flux.top_band_flux.boundary_flux,solid_max};
++      }
++      if (experiment && experiment->export_projection) {
++        progress_phase("operator_export");
++        auto &out = *result.experiment;
++        const auto &d = data.domain;
++        out.nx=d.nx();out.ny=d.ny();out.nz=d.nz();out.dx=d.dx();out.dy=d.dy();out.dz=d.dz_array;
++        const auto count = std::size_t(d.numCellCentered());
++        out.coefficients.resize(6*count);
++        for (int a=0;a<6;++a) for (std::size_t c=0;c<count;++c)
++          out.coefficients[a*count+c]=state.poisson->coefficient(a,c);
++        for (const auto *a : {&data.u0,&data.v0,&data.w0}) out.initial_faces.insert(out.initial_faces.end(),a->begin(),a->end());
++        for (const auto *a : {&data.u,&data.v,&data.w}) out.final_faces.insert(out.final_faces.end(),a->begin(),a->end());
++        out.flags.assign(data.icellflag.begin(),data.icellflag.end());
++        const auto copy = workspace.copy_state_for_study();
++        out.rhs.assign(copy.rhs.begin(),copy.rhs.end());
++        out.multipliers.assign(copy.multipliers.begin(),copy.multipliers.end());
++      }
+       return workspace.diagnostics();
+     };
+     const double allocation_started = now();
+-    const float relaxation=controller && controller->adaptive_enabled()?1.90f:1.78f;
++    const float relaxation=experiment?experiment->omega:(controller && controller->adaptive_enabled()?1.90f:1.78f);
+     if (options.precision == "float64") {
+       state.solver.reset();
+-      if (!state.precision_solver || state.tolerance != tolerance || state.relaxation!=relaxation)
++      if (!state.precision_solver || state.tolerance != tolerance || state.relaxation!=relaxation) {
++        progress_phase("workspace_release");
++        state.precision_solver.reset();
++        progress_phase("workspace_allocation");
+         state.precision_solver = std::make_unique<solver::SolverState<double>>(*state.poisson,tolerance,solver::default_order(),relaxation);
++      }
+       timings.workspace_seconds = now()-allocation_started;
+       diagnostics = run(*state.precision_solver);
+     } else {
+       state.precision_solver.reset();
+-      if (!state.solver || state.tolerance != tolerance || state.relaxation!=relaxation)
++      if (!state.solver || state.tolerance != tolerance || state.relaxation!=relaxation) {
++        progress_phase("workspace_release");
++        state.solver.reset();
++        progress_phase("workspace_allocation");
+         state.solver = std::make_unique<solver::SolverState<float>>(*state.poisson,tolerance,solver::default_order(),relaxation);
++      }
+       timings.workspace_seconds = now()-allocation_started;
+       diagnostics = run(*state.solver);
+     }
+@@ -186,7 +626,25 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
+   }
+ 
+   if(!controller)timings.solve_seconds=steady_now()-native_started;
++  progress_phase("postprocessing");
+   phase_started = now();
++  if(experiment && experiment->export_mixing_length) {
++    const double started=now();
++    LocalMixingSerial local;
++    local.defineMixingLength(state.inputs.turbulence,&data);
++    const auto &d=data.domain;
++    const auto plane=std::size_t(state.grid.nx)*state.grid.ny;
++    result.experiment->mixing_length.resize(plane*state.grid.nz);
++    for(int k=0;k<state.grid.nz;++k) for(std::size_t ij=0;ij<plane;++ij) {
++      const auto source=(k+1)*plane+ij;
++      // The routine leaves the last physical layer uncomputed. Continue
++      // its far-field terrain-height seed at the required clear top.
++      const double raw=k==state.grid.nz-1 ? std::max(0.f,d.z[k+1]-data.terrain[ij]) : data.mixingLengths[source];
++      result.experiment->mixing_length[k*plane+ij]=float(.4*raw);
++    }
++    result.experiment->mixing_length_seconds=now()-started;
++    state.refresh_memory();
++  }
+   if (state.turbulence) state.turbulence->run();
+ 
+   if (state.turbulence) result.turbulence = turbulence_fields(*state.turbulence, state.grid);
+@@ -213,6 +671,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
+     result.timings=timings;
+   }
+   scope.success = true;
++  progress_scope.finish();
+   return result;
+ }
+ }
