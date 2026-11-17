@@ -9,7 +9,15 @@ the tunnel inflow table (``K_scalar_wake_rule``: 5.5 u*²); pass it in ``quantit
 
 Cases A and B (``isolated``) compare the mean vector itself: its magnitude, its
 streamwise and vertical components and k, all normalised by U_H (AIJ_AB_VALIDATION.md).
+
+Cases C, D and E also carry the upwind fetch of every (point, direction): the
+distance along the wind at the probe height to the first building, as a covariate
+and as a stratum (TRANSPORT_FIELD_PLAN.md, P0.2). Case D adds ``K_operator``, the
+mean-vector speed passed through the thermistor operator fitted where both probes
+measured (P0.1).
 """
+
+from functools import lru_cache
 
 import json
 from dataclasses import dataclass, field
@@ -19,7 +27,11 @@ import numpy as np
 import shapely
 
 from . import case_ab, case_e, cityutil, metrics, sampling, tables
-from .conventions import AB_LABEL
+from . import case_c as case_c_geometry, case_d as case_d_geometry  # compare.case_c/case_d are functions
+from shapely import STRtree
+from shapely.geometry import LineString, Point
+
+from .conventions import AB_LABEL, flow_vector
 from .runspec import RunSpec
 
 WALL_BINS = (2.0, 5.0)  # m: near (< 2), mid, far (> 5)
@@ -29,6 +41,12 @@ SLAB_DISTANCE = 5.0  # m: a Case E probe this close to an elevated slab (in plan
 # probes change most under grid refinement (AIJ_VALIDATION.md, Phase 4).
 SPAN_BINS = (0.05, 0.15)
 SPAN_CLASSES = ("span <0.05", "span 0.05-0.15", "span >0.15")
+# Upwind fetch at the probe height (m): where the error of a model without a canopy momentum budget
+# grows (TRANSPORT_FIELD_PLAN.md, 3.2). Rays end at FETCH_LIMIT.
+FETCH_BINS = (10.0, 20.0, 40.0, 80.0)
+FETCH_CLASSES = ("fetch <10 m", "fetch 10-20 m", "fetch 20-40 m", "fetch 40-80 m", "fetch >80 m")
+FETCH_LIMIT = 200.0
+REFERENCE_CONSTANTS = np.round(np.arange(0.0, 1.5001, 0.01), 2)  # candidates of the best-constant oracle
 
 
 @dataclass
@@ -46,6 +64,7 @@ class Comparison:
     strata: dict = field(default_factory=dict)  # name -> (point, direction) array of labels
     records: list = field(default_factory=list)  # run keys, in direction order
     options: dict = field(default_factory=dict)  # metrics.scores options of this quantity (k: w = 0)
+    covariates: dict = field(default_factory=dict)  # name -> (point, direction) numbers, e.g. "fetch" in m
 
     def scores(self, mask=None, **options) -> dict:
         s, m = self.simulated, self.measured
@@ -169,6 +188,102 @@ def _strata(measured, wall, extra=None) -> dict:
     return strata
 
 
+def upwind_fetch(points_xy, directions, polygons, limit=FETCH_LIMIT) -> np.ndarray:
+    """(point, direction): the distance along the upwind ray to the first building footprint.
+
+    The ray runs from the point toward where the wind comes from; ``limit`` (m) where
+    it meets no building within that distance. Every building counts, whatever its
+    height, because the probes are at 2 m and every building is taller.
+    """
+    tree = STRtree(polygons)
+    out = np.full((len(points_xy), len(directions)), float(limit))
+    for d, direction in enumerate(directions):
+        upwind = -flow_vector(direction)
+        for i, (x, y) in enumerate(points_xy):
+            ray = LineString([(x, y), (x + limit * upwind[0], y + limit * upwind[1])])
+            for j in tree.query(ray, predicate="intersects"):
+                out[i, d] = min(out[i, d], Point(x, y).distance(polygons[j].intersection(ray)))
+    return out
+
+
+def fetch_classes(fetch) -> np.ndarray:
+    """The FETCH_CLASSES label of every fetch value; None where it is not finite."""
+    fetch = np.asarray(fetch, dtype=np.float64)
+    return np.where(np.isfinite(fetch), _bins(np.nan_to_num(fetch), FETCH_BINS, FETCH_CLASSES), None)
+
+
+@lru_cache(maxsize=8)
+def _footprint_polygons(case: str, state: str) -> tuple:
+    """The building footprints of a case and state (the probes see every building: all are above 2 m)."""
+    if case == "D":
+        city = case_d_geometry.build_case_d().city
+    elif case == "E":
+        city = case_e.build_case_e(state).city
+    elif case == "C":
+        city = case_c_geometry.build_case_c(state).city
+    else:
+        raise ValueError(f"No fetch for Case {case}")
+    return tuple(polygon for _, polygon, _ in cityutil.footprints(city))
+
+
+def _fetch(case: str, state: str, directions) -> np.ndarray:
+    """(point, direction) upwind fetch of the measured probes of a case, in the measurement order."""
+    if case == "D":
+        xy = tables.load_points_d().xyz[:, :2]
+    elif case == "E":
+        xy = tables.load_results_e(state).xyz[:, :2]
+    else:
+        xy = tables.load_results_c(state).xyz[:, :2]
+    return upwind_fetch(xy, directions, list(_footprint_polygons(case, state)), FETCH_LIMIT)
+
+
+def _with_fetch(case: str, state: str, directions, strata: dict) -> tuple[dict, dict]:
+    fetch = _fetch(case, state, [float(d) for d in directions])
+    return {**strata, "fetch": fetch_classes(fetch)}, dict(fetch=fetch)
+
+
+@lru_cache(maxsize=1)
+def thermistor_operator() -> dict:
+    """The thermistor reading as a function of the mean-vector speed, from measurements only.
+
+    At Case D 0° both probes measured 33 points. A constant turbulent floor,
+    thermistor² = vector² + floor (in U_H²), is fitted there. The thermistor follows the
+    split fibre's own RMS speed √(|U|² + 2k) more closely than its mean-vector speed.
+    """
+    exp_s, exp_t = tables.load_exp_s(), tables.load_exp_t()
+    both = exp_s.measured & np.isfinite(exp_t.values[:, 0])
+    thermistor, vector = exp_t.values[both, 0], exp_s.speed_ratio[both]
+    rms = np.sqrt(vector ** 2 + 2 * exp_s.k[both] / tables.U_H ** 2)
+    floor = float(np.mean(thermistor ** 2 - vector ** 2))
+    return dict(floor=floor, count=int(both.sum()), r_rms=metrics.pearson(thermistor, rms),
+                r_vector=metrics.pearson(thermistor, vector),
+                rms_error=float(np.sqrt(np.mean((through_thermistor(vector, floor) - thermistor) ** 2))))
+
+
+def through_thermistor(speed, floor: float) -> np.ndarray:
+    """What a thermistor would read for a mean-vector speed: √(speed² + floor)."""
+    return np.sqrt(np.asarray(speed, dtype=np.float64) ** 2 + floor)
+
+
+def reference_models(measured, no_building: float) -> dict:
+    """Scores of three models built without dtcc-qes, for comparison with its scores.
+
+    ``no building``: the undisturbed approach flow at the probe height everywhere (a real null model).
+    ``best constant*``: the constant with the highest hit rate on these measurements (an oracle).
+    ``probe mean*``: each probe's measured mean over the directions (an oracle of the spatial pattern).
+    """
+    measured = np.asarray(measured, dtype=np.float64)
+    best = max(REFERENCE_CONSTANTS, key=lambda c: metrics.hit_rate(np.full_like(measured, c), measured))
+    finite = np.isfinite(measured)
+    count = finite.sum(axis=1, keepdims=True)
+    probe_mean = np.where(count > 0, np.nansum(measured, axis=1, keepdims=True) / np.maximum(count, 1), np.nan)
+    models = {"no building": np.full_like(measured, no_building), "best constant*": np.full_like(measured, best),
+              "probe mean*": np.broadcast_to(probe_mean, measured.shape)}
+    out = {name: metrics.scores(values, measured) for name, values in models.items()}
+    out["no building"]["value"], out["best constant*"]["value"] = float(no_building), float(best)
+    return out
+
+
 def slab_distance(points_xy, city) -> np.ndarray:
     """Plan distance from each point to the nearest elevated slab (Case E arcades, canopies, pilotis)."""
     polygons = [polygon for _, polygon, _, _ in cityutil.elevated_footprints(city)]
@@ -184,17 +299,22 @@ def case_d(records: dict, quantities=("K", "K_scalar")) -> list[Comparison]:
         return out
     wall = np.array(any_record["probes"]["wall_distance"], dtype=np.float64)
     sim, keys = _matrix(records, "D", "-", exp_t.labels[:1], "K", exp_s.ids)
+    strata, covariates = _with_fetch("D", "-", exp_t.directions[:1], _strata(
+        exp_s.speed_ratio[:, None], wall, _span(records, "D", "-", exp_t.labels[:1], exp_s.ids)))
     out.append(Comparison("D-split_fibre", "D", "-", "split_fibre", "K", exp_t.labels[:1], exp_t.directions[:1],
-                          exp_s.ids, sim, exp_s.speed_ratio[:, None],
-                          _strata(exp_s.speed_ratio[:, None], wall, _span(records, "D", "-", exp_t.labels[:1], exp_s.ids)),
-                          keys))
+                          exp_s.ids, sim, exp_s.speed_ratio[:, None], strata, keys, covariates=covariates))
     mirrored = np.where(exp_t.mirrored, "mirrored copy", "measured")
     span = _span(records, "D", "-", exp_t.labels, exp_t.ids)
+    strata, covariates = _with_fetch("D", "-", exp_t.directions,
+                                     _strata(exp_t.values, wall, dict(mirror=mirrored, **span)))
     for quantity in quantities:
         sim, keys = _matrix(records, "D", "-", exp_t.labels, quantity, exp_t.ids)
         out.append(Comparison(f"D-thermistor-{quantity}", "D", "-", "thermistor", quantity, exp_t.labels,
-                              exp_t.directions, exp_t.ids, sim, exp_t.values,
-                              _strata(exp_t.values, wall, dict(mirror=mirrored, **span)), keys))
+                              exp_t.directions, exp_t.ids, sim, exp_t.values, strata, keys, covariates=covariates))
+        if quantity == "K":
+            out.append(Comparison("D-thermistor-K_operator", "D", "-", "thermistor", "K_operator", exp_t.labels,
+                                  exp_t.directions, exp_t.ids, through_thermistor(sim, thermistor_operator()["floor"]),
+                                  exp_t.values, strata, keys, covariates=covariates))
     return out
 
 
@@ -210,11 +330,13 @@ def case_e_comparisons(records: dict, quantities=("K", "K_scalar")) -> list[Comp
         slab_class = np.where(slab < SLAB_DISTANCE, "slab-adjacent", "open")
         extra = dict(slab=np.broadcast_to(slab_class[:, None], measurements.values.shape),
                      **_span(records, "E", state, measurements.labels, measurements.ids))
+        strata, covariates = _with_fetch("E", state, measurements.directions,
+                                         _strata(measurements.values, wall, extra))
         for quantity in quantities:
             sim, keys = _matrix(records, "E", state, measurements.labels, quantity, measurements.ids)
             out.append(Comparison(f"E-{state}-thermistor-{quantity}", "E", state, "thermistor", quantity,
                                   measurements.labels, measurements.directions, measurements.ids, sim,
-                                  measurements.values, _strata(measurements.values, wall, extra), keys))
+                                  measurements.values, strata, keys, covariates=covariates))
     return out
 
 
@@ -260,9 +382,10 @@ def case_c(records: dict, quantities=("K", "K_scalar")) -> list[Comparison]:
                     keys.append(None)
             speed = np.where(np.isfinite(data.values), _bins(data.values, K_BINS,
                              ("K <0.2", "K 0.2-0.6", "K >0.6")), None)
+            strata, covariates = _with_fetch("C", state, data.directions, dict(speed=speed))
             out.append(Comparison(f"C-{state}-thermistor-{quantity}", "C", state, "thermistor", quantity,
                                   data.labels, data.directions, data.ids, np.column_stack(columns),
-                                  data.values, dict(speed=speed), keys))
+                                  data.values, strata, keys, covariates=covariates))
     return out
 
 

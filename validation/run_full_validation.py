@@ -8,10 +8,15 @@ one run at a time with the default thread team, so that the wall times are cost
 evidence. A run stored with the current code fingerprint is reused (identical by
 construction) and counted as reused in the timing table.
 
-Prints the timing, the headline scores at both spacings, the main flow features
-and the weakest kinds of location, and writes the same text (summary.txt) and two
-or three figures per case to validation/output/full/: error maps at the finest
-spacing, and hit rate and bias per kind of location at both spacings.
+Prints the timing, the headline scores at both spacings, the main flow features,
+the error by upwind fetch and the weakest kinds of location, and writes the same
+text (summary.txt) and two or three figures per case to validation/output/full/:
+error maps at the finest spacing, and hit rate and bias per kind of location at
+both spacings, plus one figure of the error by upwind fetch.
+
+The score table puts the development cases (D, E) and the held-out cases (A, B, C)
+in separate blocks, with R, slope and bias beside every hit rate and reference
+models beside the thermistor comparisons (TRANSPORT_FIELD_PLAN.md, P0).
 
 ``--fast`` runs 22 of the 2 m runs (all A/B/C/D, ``FAST_E_LABELS`` for E) and writes to
 validation/output/fast/. Its scores track changes of the full set, but differ
@@ -51,6 +56,8 @@ RESOLUTIONS = (2.0, 1.0)  # m, coarse to fine; the maps use the finest
 FAST_RESOLUTIONS = (2.0,)
 FAST_E_LABELS = ("NE", "SE", "SW", "NW")
 CASES = ("A", "B", "C", "D", "E")
+DEVELOPMENT = ("D", "E")  # model choices may be made on these
+HELD_OUT = ("A", "B", "C")  # not to be used to choose a model or a constant (TRANSPORT_FIELD_PLAN.md, 6)
 CASE_NAMES = {"A": "A (1:1:2 tower)", "B": "B (4:4:1 slab)", "C": "C (city blocks)",
               "D": "D (high-rise and blocks)", "E": "E (Niigata)"}
 D_EXTENT = (-72.0, -55.0, 82.0, 55.0)  # the probe areas, as in report_validation.py
@@ -62,13 +69,19 @@ SPEED = ("K <0.2", "K 0.2-0.6", "K >0.6")  # classes of the measured K
 POOLED = {"A": ("A-K",), "B": ("B-K",),
           "C": tuple(f"C-{state}-thermistor-K" for state in C_STATES), "D": ("D-thermistor-K",),
           "E": ("E-before-thermistor-K", "E-after-thermistor-K")}
+FETCH = ("fetch", compare.FETCH_CLASSES)
 STRATA = {"A": (("region", case_ab.REGIONS),), "B": (("region", case_ab.REGIONS),),
-          "C": (("state", C_STATES), ("direction", tuple(f"{a:g} deg." for a in C_ANGLES)), ("speed", SPEED)),
-          "D": (("direction", D_LABELS), ("speed", SPEED)),
-          "E": (("wall", WALL), ("speed", SPEED), ("slab", ("slab-adjacent", "open")))}
+          "C": (("state", C_STATES), ("direction", tuple(f"{a:g} deg." for a in C_ANGLES)), ("speed", SPEED), FETCH),
+          "D": (("direction", D_LABELS), ("speed", SPEED), FETCH),
+          "E": (("wall", WALL), ("speed", SPEED), FETCH, ("slab", ("slab-adjacent", "open")))}
 STRATUM_TITLES = dict(region="position relative to the building", wall="distance to the nearest wall",
                       speed="measured speed", slab="elevated slabs (arcades, canopies, pilotis)",
-                      direction="wind direction", state="centre building height")
+                      direction="wind direction", state="centre building height",
+                      fetch="upwind fetch at 2 m (to the first building)")
+# The comparisons of the fetch block and figure, with their names there.
+FETCH_POOLS = (("D thermistor |U|", "D", ("D-thermistor-K",)),
+               ("E before", "E", ("E-before-thermistor-K",)), ("E after", "E", ("E-after-thermistor-K",)),
+               ("C all heights (held out)", "C", tuple(f"C-{state}-thermistor-K" for state in C_STATES)))
 MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
@@ -114,7 +127,8 @@ def label(comparison) -> str:
         quantity = "mean-vector speed" if comparison.quantity == "K" else "RMS speed proxy"
         return f"{comparison.state} {quantity}"
     where = comparison.state if comparison.case == "E" else comparison.instrument.replace("_", " ")
-    return f"{where} {'√(|U|²+2k)' if comparison.quantity == 'K_scalar' else '|U|'}"
+    quantity = {"K_scalar": "√(|U|²+2k)", "K_operator": "H(|U|)"}.get(comparison.quantity, "|U|")
+    return f"{where} {quantity}"
 
 
 def _classes(comparison, stratum: str) -> np.ndarray:
@@ -192,30 +206,60 @@ def timing_table(by_resolution: dict, fresh: set) -> list[str]:
     return lines
 
 
+def _references(case: str, by_case: dict) -> dict:
+    """{row name: scores} of the reference models of a case's thermistor comparisons (measurements only)."""
+    out = {}
+    for c in by_case.get(case, []):
+        if c.instrument != "thermistor" or c.quantity != "K":
+            continue
+        no_building = 1.0 if case == "C" else compare.inflow_ratio(case)
+        where = c.state if case in ("C", "E") else "thermistor"
+        for name, scores in compare.reference_models(c.measured, no_building).items():
+            out[f"{where} ref: {name}"] = scores
+    return out
+
+
+SCORE_COLUMNS = (("hit_rate", "q", False), ("r", "R", False), ("slope", "slope", False), ("bias", "bias", True),
+                 ("fac2", "FAC2", False), ("fb", "FB", True))
+
+
 def score_table(comps: dict) -> list[str]:
     resolutions = list(comps)
     rows = {}
-    for case in CASES:
+    for case in DEVELOPMENT + HELD_OUT:
         for resolution in resolutions:
-            for comparison in comps[resolution][case]:
+            for comparison in comps[resolution].get(case, []):
                 rows.setdefault((case, label(comparison)), {})[resolution] = comparison.scores()
-        if case in ("A", "B"):
+        if case in ("A", "B") and case in CASES:
             null = compare.isolated({}, case, compare.null_model(case), name=f"{case}-null")[0].scores()
             rows[(case, "no building |U|/U_H")] = {resolution: null for resolution in resolutions}
-    columns = (("hit_rate", "q", False), ("fac2", "FAC2", False), ("r", "R", False), ("fb", "FB", True))
+        finest = comps[min(resolutions)] if resolutions else {}
+        for name, scores in _references(case, finest).items():
+            rows[(case, name)] = {resolution: scores for resolution in resolutions}
     block = 7 * len(resolutions) + 2
     lines = ["Agreement with the measurements (q: |s - m| <= 0.25 |m| or <= 0.05, VDI 3783-9 reference 0.66; "
-             "FB > 0: dtcc-qes too slow on average)",
-             f"{'':<31}{'':>5}" + "".join(f"{title:^{block}}" for _, title, _ in columns),
-             f"{'case':<6}{'comparison':<25}{'n':>5}"
-             + "".join("  " + "".join(f"{r:>5g} m" for r in resolutions) for _ in columns)]
-    for (case, name), by_r in rows.items():
-        count = next((s["count"] for r in reversed(resolutions) if (s := by_r.get(r))), 0)
-        cells = "".join("  " + "".join(f"{_number(by_r.get(r, {}).get(key), sign=sign):>7}" for r in resolutions)
-                        for key, _, sign in columns)
-        lines.append(f"{case:<6}{name:<25}{count:>5}{cells}")
-    lines.append("(the no-building reference is the undisturbed inflow at each probe; it does not depend on the grid)")
-    lines.append("Case C thermistors measure mean scalar speed; mean-vector speed and the RMS proxy are distinct quantities.")
+             "slope: of measured on simulated, below 1 when the simulated spread is too large; "
+             "bias and FB: FB > 0 when dtcc-qes is too slow on average)",
+             f"{'':<36}{'':>5}" + "".join(f"{title:^{block}}" for _, title, _ in SCORE_COLUMNS),
+             f"{'case':<6}{'comparison':<30}{'n':>5}"
+             + "".join("  " + "".join(f"{r:>5g} m" for r in resolutions) for _ in SCORE_COLUMNS)]
+    for title, cases in (("Development cases (model choices may be made on these): D, E", DEVELOPMENT),
+                         ("Held out (not to be used to choose a model or a constant): A, B, C", HELD_OUT)):
+        lines.append(title)
+        for (case, name), by_r in rows.items():
+            if case not in cases:
+                continue
+            count = next((s["count"] for r in reversed(resolutions) if (s := by_r.get(r))), 0)
+            cells = "".join("  " + "".join(f"{_number(by_r.get(r, {}).get(key), sign=sign):>7}" for r in resolutions)
+                            for key, _, sign in SCORE_COLUMNS)
+            lines.append(f"{case:<6}{name:<30}{count:>5}{cells}")
+    operator = compare.thermistor_operator()
+    lines += ["(no-building references: the undisturbed inflow at each probe; they do not depend on the grid. "
+              "* oracle, fitted to these measurements: a model should beat \"no building\" and approach the oracles)",
+              f"(H(|U|) = √(|U|² + {operator['floor']:.3f}): the thermistor operator fitted where both Case D probes "
+              f"measured (0°, {operator['count']} points; the thermistor correlates {operator['r_rms']:.2f} with the "
+              f"split fibre's √(|U|²+2k), {operator['r_vector']:.2f} with |U|); assumed at 22.5° and 45°)",
+              "Case C thermistors measure mean scalar speed; mean-vector speed and the RMS proxy are distinct quantities."]
     return lines
 
 
@@ -248,6 +292,18 @@ def feature_lines(by_resolution: dict, comps: dict) -> list[str]:
                      "120 probes per direction, three directions")
     lines.append(f"D  split-fibre flow direction at 0°: median error {_each(angle, lambda v: f'{v:.0f}°')}; "
                  f"within 30° {_each(within)}")
+    for resolution, by_case in comps.items():
+        by_name = {c.name: c for c in by_case["D"]}
+        parts = []
+        for name, title in (("D-thermistor-K", "|U|"), ("D-thermistor-K_operator", "H(|U|)"),
+                            ("D-thermistor-K_scalar", "√(|U|²+2k)")):
+            c = by_name.get(name)
+            if c is not None:
+                bias = np.nanmean(c.simulated - c.measured, axis=0)
+                parts.append(f"{title} " + " ".join(_number(b, sign=True) for b in bias))
+        if parts:
+            lines.append(f"D  thermistor bias by direction ({', '.join(by_name['D-thermistor-K'].labels)}) at "
+                         f"{resolution:g} m: " + "; ".join(parts))
     for case in ("D", "E"):
         ratio = compare.inflow_ratio(case)
         for name in POOLED[case]:
@@ -293,6 +349,54 @@ def weakest_lines(locations: dict, resolution: float) -> list[str]:
         quantity = "|U|/U_H" if case in ("A", "B") else "thermistor |U|"
         lines.append(f"{case}  ({quantity}) " + "; ".join(
             f"{cls}: q {s['hit_rate']:.2f}, bias {s['bias']:+.2f} (n {s['count']})" for cls, s in classes[:3]))
+    return lines
+
+
+def _fetch_pool(by_case: dict, case: str, names: tuple):
+    """(simulated, measured, fetch) flattened over the named comparisons, or None if none is present."""
+    pool = [c for c in by_case.get(case, []) if c.name in names and "fetch" in c.covariates]
+    if not pool:
+        return None
+    return tuple(np.concatenate([np.ravel(getattr(c, field) if field != "fetch" else c.covariates["fetch"])
+                                 for c in pool]) for field in ("simulated", "measured", "fetch"))
+
+
+def fetch_table(simulated, measured, fetch) -> dict:
+    """Per fetch class: count and mean measured, simulated and error; and correlations with log fetch."""
+    ok = np.isfinite(simulated) & np.isfinite(measured) & np.isfinite(fetch)
+    s, m, f = simulated[ok], measured[ok], fetch[ok]
+    classes = compare.fetch_classes(f)
+    bins = {}
+    for name in compare.FETCH_CLASSES:
+        pick = classes == name
+        bins[name] = dict(count=int(pick.sum()), measured=float(m[pick].mean()) if pick.any() else np.nan,
+                          simulated=float(s[pick].mean()) if pick.any() else np.nan,
+                          error=float((s[pick] - m[pick]).mean()) if pick.any() else np.nan)
+    log = np.log(np.maximum(f, 1.0))
+    return dict(bins=bins, r_error=metrics.pearson(log, s - m), r_measured=metrics.pearson(log, m),
+                r_simulated=metrics.pearson(log, s))
+
+
+def fetch_lines(comps: dict) -> list[str]:
+    """Error by upwind fetch at the finest spacing: the signature of a missing canopy momentum budget."""
+    resolution = min(comps)
+    names = [name.replace("fetch ", "") for name in compare.FETCH_CLASSES]
+    lines = [f"Error by upwind fetch at {resolution:g} m (distance along the wind at 2 m to the first building, "
+             f"rays end at {compare.FETCH_LIMIT:g} m; mean K per class)",
+             f"{'':<28}" + "".join(f"{n:>9}" for n in names) + "   correlation with log fetch"]
+    for title, case, pool_names in FETCH_POOLS:
+        pool = _fetch_pool(comps[resolution], case, pool_names)
+        if pool is None:
+            continue
+        table = fetch_table(*pool)
+        bins = table["bins"].values()
+        lines.append(f"{title:<28}" + "".join(f"{b['count']:>9d}" for b in bins) + "   (n)")
+        for key, name, r in (("measured", "  measured", table["r_measured"]),
+                             ("simulated", "  dtcc-qes", table["r_simulated"]),
+                             ("error", "  error", table["r_error"])):
+            sign = key == "error"
+            lines.append(f"{name:<28}" + "".join(f"{_number(b[key], sign=sign):>9}" for b in bins)
+                         + f"   R(log fetch, {key if key != 'simulated' else 'dtcc-qes'}) {_number(r, sign=True)}")
     return lines
 
 
@@ -448,15 +552,41 @@ def plot_c_maps(comparisons, resolution, path) -> Path:
     return path
 
 
-def plot_d_maps(thermistor, resolution, path) -> Path:
-    """Case D: the thermistor speed error per direction."""
+D_ROWS = (("D-thermistor-K", "|U|", "mean-vector |U|"),
+          ("D-thermistor-K_operator", "H(|U|)", "H(|U|) = √(|U|² + {floor:.3f})"),
+          ("D-thermistor-K_scalar", "√(|U|²+2k)", "√(|U|²+2k) with the QES-Turb k"))
+
+
+def plot_d_maps(by_name: dict, resolution, path) -> Path:
+    """Case D: the thermistor speed error per direction, three ways (one row per simulated quantity)."""
+    rows = [(by_name[name], short, long) for name, short, long in D_ROWS if name in by_name]
+    first = rows[0][0]
     polygons = [p for _, p, _ in cityutil.footprints(case_d.build_case_d().city)]
-    titles = [f"{label_} (φ = {deg:g}°)" for label_, deg in zip(thermistor.labels, thermistor.directions)]
-    report.plot_maps(tables.load_points_d().xyz[:, :2], thermistor.simulated - thermistor.measured,
-                     thermistor.directions, titles, polygons, path, extent=D_EXTENT, ncols=3, diverging=True,
-                     mask=tables.load_exp_t().mirrored, label="dtcc-qes |U|/U_ref - measured thermistor K",
-                     suptitle=f"Case D at {resolution:g} m: speed error (red: overprediction; "
-                              f"dashed rings: values mirrored from y > 0)")
+    xy = tables.load_points_d().xyz[:, :2]
+    mirrored = tables.load_exp_t().mirrored
+    floor = compare.thermistor_operator()["floor"]
+    errors = [c.simulated - c.measured for c, _, _ in rows]
+    norm = _norm(*errors)
+    width = 4.2
+    height = width * (D_EXTENT[3] - D_EXTENT[1]) / (D_EXTENT[2] - D_EXTENT[0])
+    fig, axes = _figure(len(rows), len(first.labels), (width * len(first.labels), (height + 0.35) * len(rows) + 1.6))
+    for row, ((comparison, short, _), error) in enumerate(zip(rows, errors)):
+        for col, (label_, direction) in enumerate(zip(first.labels, first.directions)):
+            ax = axes[row, col]
+            report._map_axes(ax, polygons, D_EXTENT)
+            if mirrored[:, col].any():
+                ax.scatter(*xy[mirrored[:, col]].T, s=70, facecolors="none", edgecolors=INK_SECONDARY,
+                           linewidths=0.6, linestyles="--", zorder=2)
+            points = _points(ax, xy, error[:, col], norm, size=30)
+            report._arrow(ax, direction, D_EXTENT)
+            bias = np.nanmean(error[:, col])
+            _title(ax, f"{short}, {label_} (φ = {direction:g}°), bias {bias:+.2f}")
+    meaning = "; ".join(long.format(floor=floor) for _, _, long in rows)
+    fig.suptitle(f"Case D at {resolution:g} m: speed error against the thermistors, one row per simulated quantity "
+                 f"(red: overprediction; dashed rings: values mirrored from y > 0)\n{meaning};\nH is fitted where "
+                 f"both probes measured at 0° and assumed at 22.5° and 45°", color=INK, fontsize=11)
+    _colourbar(fig, points, axes, "dtcc-qes - measured thermistor K")
+    report._save(fig, path)
     return path
 
 
@@ -533,6 +663,32 @@ def plot_e_change(before, after, resolution, path) -> Path:
     return path
 
 
+def plot_fetch(comps: dict, path) -> Path | None:
+    """Mean measured and simulated K per upwind-fetch class, one panel per pooled comparison."""
+    resolution = min(comps)
+    panels = [(title, fetch_table(*pool)) for title, case, names in FETCH_POOLS
+              if (pool := _fetch_pool(comps[resolution], case, names)) is not None]
+    if not panels:
+        return None
+    fig, axes = _figure(1, len(panels), (3.6 * len(panels) + 0.6, 3.8))
+    x = np.arange(len(compare.FETCH_CLASSES))
+    for ax, (title, table) in zip(axes[0], panels):
+        bins = list(table["bins"].values())
+        for key, name, colour in (("measured", "measured", INK), ("simulated", "dtcc-qes", SERIES[0])):
+            ax.plot(x, [b[key] for b in bins], "o-", color=colour, lw=1.6, ms=5, label=name, zorder=3)
+        ax.set_xticks(x, [n.replace("fetch ", "") for n in compare.FETCH_CLASSES], fontsize=8, rotation=30)
+        ax.set(ylim=(0, None), xlabel="upwind fetch")
+        ax.grid(color=GRID, lw=0.6, axis="y", zorder=0)
+        report._style(ax)
+        _title(ax, f"{title}\nR(log fetch, error) {_number(table['r_error'], sign=True)}")
+    axes[0, 0].set_ylabel("mean K")
+    axes[0, 0].legend(fontsize=8, frameon=False, loc="lower right")
+    fig.suptitle(f"Mean speed by upwind fetch at {resolution:g} m (distance along the wind at 2 m to the first "
+                 f"building); R > 0: the error grows with fetch", color=INK, fontsize=11)
+    report._save(fig, path)
+    return path
+
+
 def plot_locations(case, table, quantity, path) -> Path:
     """Hit rate and mean bias per kind of location, one bar per grid spacing."""
     slots = [(stratum, cls) for stratum, classes in STRATA[case] for cls in classes]
@@ -590,7 +746,7 @@ def plot_all(by_resolution: dict, comps: dict, locations: dict, output: Path) ->
     if comps[resolution]["C"]:
         out.append(plot_c_maps(comps[resolution]["C"], resolution, output / "C_1_error_maps.png"))
     if "D-thermistor-K" in by_name:
-        out.append(plot_d_maps(by_name["D-thermistor-K"], resolution, output / "D_1_error_maps.png"))
+        out.append(plot_d_maps(by_name, resolution, output / "D_1_error_maps.png"))
     if ("D", "-", "0 deg.") in records:
         out.append(plot_d_vectors(records[("D", "-", "0 deg.")], resolution, output / "D_2_split_fibre.png"))
     before, after = by_name.get("E-before-thermistor-K"), by_name.get("E-after-thermistor-K")
@@ -603,6 +759,9 @@ def plot_all(by_resolution: dict, comps: dict, locations: dict, output: Path) ->
     for case in CASES:
         if locations[case]:
             out.append(plot_locations(case, locations[case], quantities[case], output / f"{case}_3_locations.png"))
+    fetch = plot_fetch(comps, output / "fetch_error.png")
+    if fetch is not None:
+        out.append(fetch)
     return sorted(out)
 
 
@@ -641,7 +800,7 @@ def main(argv=None):
     figures = plot_all(by_resolution, comps, locations, output)
     lines = header(fingerprint, args.fast)
     for block in (timing_table(by_resolution, fresh), score_table(comps), feature_lines(by_resolution, comps),
-                  weakest_lines(locations, min(by_resolution)),
+                  fetch_lines(comps), weakest_lines(locations, min(by_resolution)),
                   [f"Figures in {output}:"] + [f"  {path.name}" for path in figures]):
         lines += [""] + block
     lines += ["", f"{len(fresh)} runs solved now in {solved:.0f} s, {len(failed)} failed"

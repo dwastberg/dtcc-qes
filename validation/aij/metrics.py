@@ -7,6 +7,7 @@ both values are finite; ``count`` reports how many that was.
 - FAC2: the fraction with 0.5 <= s/m <= 2.
 - FB = (mean m - mean s) / (0.5 (mean m + mean s)): positive when the model underpredicts.
 - NMSE = mean((m - s)^2) / (mean m · mean s).
+- Slope: least-squares slope of m on s; below 1 when the simulated spread is too large.
 """
 
 import numpy as np
@@ -36,16 +37,28 @@ def ranks(values) -> np.ndarray:
 def spearman(a, b) -> float:
     """Spearman rank correlation over the pairs where both values are finite."""
     a, b = _pairs(a, b)
-    if a.size < 3:
+    if a.size < 3 or np.ptp(a) == 0 or np.ptp(b) == 0:
         return float("nan")
     return float(np.corrcoef(ranks(a), ranks(b))[0, 1])
 
 
 def pearson(a, b) -> float:
+    """Pearson correlation; NaN with fewer than three pairs or when either side is constant."""
     a, b = _pairs(a, b)
-    if a.size < 3:
+    if a.size < 3 or np.ptp(a) == 0 or np.ptp(b) == 0:
         return float("nan")
     return float(np.corrcoef(a, b)[0, 1])
+
+
+def slope(simulated, measured) -> float:
+    """Least-squares slope of measured on simulated: 1 is ideal; below 1 the simulated contrast is too large.
+
+    NaN when the simulated values do not vary (a constant model has no slope).
+    """
+    s, m = _pairs(simulated, measured)
+    if s.size < 3 or np.ptp(s) == 0:
+        return float("nan")
+    return float(np.cov(s, m)[0, 1] / np.var(s, ddof=1))
 
 
 def hit_rate(simulated, measured, d: float = D, w: float = W) -> float:
@@ -69,7 +82,7 @@ def scores(simulated, measured, *, d: float = D, w: float = W) -> dict:
         fac2=float(np.mean((s[positive] / m[positive] >= 0.5) & (s[positive] / m[positive] <= 2.0))),
         fb=float((m.mean() - s.mean()) / (0.5 * (m.mean() + s.mean()))),
         nmse=float(np.mean((m - s) ** 2) / (m.mean() * s.mean())),
-        r=pearson(s, m), spearman=spearman(s, m),
+        r=pearson(s, m), spearman=spearman(s, m), slope=slope(s, m),
         bias=float(np.mean(s - m)), mae=float(np.mean(np.abs(s - m))),
         rmse=float(np.sqrt(np.mean((s - m) ** 2))),
         mean_simulated=float(s.mean()), mean_measured=float(m.mean()))

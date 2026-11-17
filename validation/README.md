@@ -35,6 +35,30 @@ speed. Invalid/missing pairs remain missing and score counts show coverage.
 These baseline campaigns retain their historical fixed iteration budgets;
 they do not assess the current default solver stopping rule.
 
+How to read the summary (`TRANSPORT_FIELD_PLAN.md`, P0):
+
+- **Two blocks.** The score table separates the development cases (D, E: model
+  choices may be made on them) from the held-out cases (A, B, C: not to be used to
+  choose a model or a constant).
+- **Columns.** Every hit rate q stands beside R, the slope of measured on
+  simulated (below 1 when the simulated spread is too large), the bias, FAC2
+  and FB.
+- **Reference models.** Each thermistor comparison has three rows of reference
+  models: "no building" (the undisturbed inflow, a real null model), and
+  "best constant*" and "probe mean*", oracles fitted to the measurements. A
+  model should beat the first and approach the oracles.
+- **Case D, three ways.** The thermistors are scored, and drawn in `D_1`, against
+  the mean-vector speed |U|, against H(|U|) = √(|U|² + floor), and against
+  √(|U|² + 2k). H is the thermistor reading fitted where the split fibre and the
+  thermistor measured the same points (0°, 33 points); it is assumed at 22.5° and
+  45°.
+- **Upwind fetch.** Cases C, D and E are also split by upwind fetch: the
+  distance along the wind, at 2 m, to the first building. The summary lists the
+  mean measured and simulated K and the error per fetch class, with the
+  correlation of the error with log fetch; `fetch_error.png` plots them. A model
+  without a canopy momentum budget returns to the free approach flow too soon,
+  so its error grows with fetch.
+
 `AIJ_A/`–`AIJ_E/` contain the reference spreadsheets and drawings. They can also
 be supplied through `DTCC_QES_AIJ_DATA`; see [REFERENCE_DATA.md](REFERENCE_DATA.md).
 
