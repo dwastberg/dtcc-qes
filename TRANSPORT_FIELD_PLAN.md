@@ -1,15 +1,22 @@
 # Transported speed field and coarse momentum correction: findings and plan
 
-Revision 4, 2026-11-17, on `main` 5f84efc (0.1.0b7, native identity df09ee9d). History: revision 1 2026-11-16;
-revisions 2–3 2026-11-17 (a newcomer read); revision 4 2026-11-17 merges `MOMENTUM_PLAN.md` revision 2
-into §4 P2, so that this file is the only plan needed (§11).
+Revision 6, 2026-11-17, based on `main` 5f84efc (0.1.0b7, native identity df09ee9d). History:
+
+- revision 1, 2026-11-16;
+- revisions 2–3, 2026-11-17: a newcomer read;
+- revision 4, 2026-11-17: merges `MOMENTUM_PLAN.md` revision 2 into §4 P2;
+- revision 5: resolves the implementation contracts and acceptance gates (§12);
+- revision 6: amends four of them after a measured review, `TRANSPORT_FIELD_PLAN_REV5_REVIEW.md` (§13).
+
+This file governs over the archived plans; P2.11 is the sole accuracy-gate specification.
 
 **Status.**
 
 - **Prototype A:** done and rejected as a correction method. Its code is in `research/transport_field/`.
 - **P0:** done in `validation/`.
 - **P1:** not started.
-- **P2:** not started. It is specified completely in §4; its starting code is in `research/momentum/`.
+- **P2:** not started. §4 specifies the experiments and their gates; feasibility and accuracy remain
+  unproven. Its starting code is in `research/momentum/`.
 - **Decisions 1–6 in §7:** agreed on 2026-11-17.
 - **Nothing in `src/` has changed.**
 
@@ -25,14 +32,15 @@ hypothesis (prototype A) was that all three come from the missing momentum budge
 "available speed" q could correct them. In that model, q is carried by the solved flow, lost to drag and
 walls, mixed by turbulence and refilled from above.
 
-**Answer: right about the cause of the level error, wrong about the vehicle.**
+**Answer: evidence for a missing momentum budget, against this scalar correction.**
 
-- **The Case E level error is a fetch effect.** In E-before, where a building stands within 10 m upwind
+- **The Case E level error is strongly associated with fetch.** In E-before, where a building stands within 10 m upwind
   of the probe, dtcc-qes is right on average. With a longer open fetch it is 0.18–0.30 too fast at 2 m
   (0.19–0.31 at 1 m, in the P0 report). The model returns to the free approach flow within about 20 m
   of the last building, and the measured speed does not (§3.2). The transported budget is the only model
   tested that removes this dependence. The shipped `wake=3, tall_buildings=1` option only lowers the
-  level; its error still rises with fetch as steeply as the default's.
+  level; its error still rises with fetch as steeply as the default's. This is consistent with overly
+  rapid recovery, but does not uniquely establish the cause or rule out inflow and observation errors.
 - **A transported scalar without pressure lowers speeds where they should rise.** The prototype ran in
   12 configurations: the predeclared constants, both drag forms, two input variants, and one-at-a-time
   changes over the literature ranges. Four of them were also run on held-out Case C. In every
@@ -63,7 +71,8 @@ walls, mixed by turbulence and refilled from above.
   coarse grid, a steady mixing-length RANS is relaxed there, and only the change is carried back to the
   fine grid and re-projected. A coarse-only arm is tested beside it.
   - **Runtime budget:** Case E at 2 m within 12 s per direction (20 s hard limit).
-  - **First gate:** a solver spike that proves this budget is reachable.
+  - **First gate:** a plain-start solver spike that screens out implausible budgets; M4 measures
+    feasibility.
   - **Origin:** formerly `MOMENTUM_PLAN.md`, amended with the prototype's lessons.
 - **P3:** a street-canyon momentum balance, only if the momentum line stops.
 
@@ -245,7 +254,7 @@ and 90 m height, against 0.57 U_H at 2 m. This suggests air coming down the towe
 its upper half with little loss. Corner streams of this kind are a standard feature of tall buildings:
 the downflow is driven by the stagnation pressure on the windward face, which rises with height.
 
-### 3.2 Case E: the error is set by the upwind fetch
+### 3.2 Case E: the error is strongly associated with upwind fetch
 
 Each probe and direction gets an upwind fetch: the distance along the wind ray, at 2 m, to the first
 building footprint. Elevated slabs (arcades, canopies) are not footprints and do not count.
@@ -276,8 +285,8 @@ report (R(log fetch, error) +0.51 and +0.61).
   down to the ground, so any street with more than one or two building heights of open fetch is close to
   the free approach speed.
 - **The shipped shelter rule moves the level but keeps the slope.**
-- **The transported budget gets the slope right in E-before**, which is the evidence that a momentum
-  budget is the right physics for the level error. In E-after the same budget is 0.10–0.21 too slow at
+- **The transported budget gets the slope right in E-before**, which supports testing a momentum
+  budget for the level error; it is not a unique causal identification. In E-after the same budget is 0.10–0.21 too slow at
   every fetch: the new 60 m tower raises speeds across the probe area (measured mean ΔK +0.10, +0.33
   within 31 m), and the transported field cannot.
 
@@ -494,16 +503,22 @@ this file governs. "[verify]" marks a reference that has not yet been checked.
 - The solid mask: `WindResult.cell_flags`, with flags 0 and 2 solid.
 - `WindResult.z_faces`.
 - The closure length ℓ = 0.4 × wall distance: `WindResult.turbulence.mixing_length`, when the run
-  requests `wind.Turbulence()`.
+  requests `wind.Turbulence(mixing_length="wall_distance")`.
 - The diagnostic velocity at cell centres.
-- **Enough for:** M1b, M0a and M2, all of which run on a binary mask from a plain start.
+- **Enough for:** M1b and M0a, which run on a binary mask from a plain start. M1c's A0 arm and M2 also
+  need no native change: A0 restricts the ambient profile, not QES's fluxes, and its coarse operators
+  are built in M1c.
 
 **What `main` lacks.**
 
-- QES's face velocities and stencil coefficients, which M1c's exact flux restriction (P2.5) needs. Port
-  the exports in the reference patch to a research build, or add an equivalent export; that is task
-  M1c-native in P2.12.
-- A "project this given field with fixed-flux faces" entry point, added in M5.
+- **A way to run QES-Turb on a supplied velocity field.** Turbulence runs only inside a solve: the
+  native module exposes `prepare`, `solve`, `_solve_trace` and `_solve_experiment`. The K_T observable
+  (P2.11) of a Python candidate, of M0a and of the M0b fields needs one. Task M1c-hook (P2.12) adds it
+  to a research build.
+- **QES's face velocities and stencil coefficients,** which the exact flux restriction of arm AΔ needs.
+  Port the exports in the reference patch to a research build, or add an equivalent export. That is
+  task M1c-native, needed only if AΔ is pursued (P2.12).
+- **A "project this given field with fixed-flux faces" entry point,** added in M5.
 
 **Dependencies to add (M-setup).**
 
@@ -526,7 +541,7 @@ was added in commit `7f9a85f` and later removed.
 | C7 | The final field passes today's mass, impermeability and boundary-flux diagnostics. QES-Turb and the comfort outputs use it unchanged. | E1a: the flux check |
 
 - **C1 holds at the coarse scale.** Below 4 m, the final field is kinematic, as today. The
-  retained-Δ gate (P2.7) is C1's working test.
+  vector transfer-error gate (P2.7) is C1's working test.
 - **Isotropic weights stay** (α1 = α2 = 1). With those weights, the QES projection is exactly the
   pressure-correction step of a fractional-step method, so with fixed-flux boundaries it can serve as
   the final fine-scale pressure correction. E0e showed that the weight ratio cannot create momentum
@@ -570,7 +585,7 @@ was added in commit `7f9a85f` and later removed.
  ──────────────────────                         ─────────────────
  Röckle zones + QES projection  (unchanged)
           │ u_diag
-          ├──────── restrict fluxes R ────────▶ F0 = R(u_diag)   (divergence-free in the interior)
+          ├──────── restrict fluxes R ────────▶ F0 = R(u_diag)   (preserves fine continuity residual)
           │                                       │
           │                                       ▼
           │                                steady RANS: mixing length,
@@ -579,7 +594,7 @@ was added in commit `7f9a85f` and later removed.
           │                                       ▼
           │◀─────── prolong Δ = F_mom − F0 ──── P (flux-conserving)
           ▼
- u0 = u_diag + P(Δ)  →  fine re-projection (local, few sweeps, inflow and top fluxes fixed)
+ u0 = u_diag + P(Δ)  →  fine re-projection (measured cost; boundary contract in P2.7)
           ▼
  QES-Turb, sampling, comfort (unchanged)
 ```
@@ -588,8 +603,9 @@ The result takes its coarse scales from the momentum solution and its sub-4 m de
 u ≈ P(F_mom) + (I − P R) u_diag + a small local projection correction. That separation of scales is what
 satisfies C4.
 
-- **Arm AΔ** is the main arm above.
-- **Arm A0, coarse-only,** skips the first two boxes: F0 = R(ambient profile) and u0 = P(F_mom) (P2.8).
+- **Arm A0, coarse-only, is implemented first:** F0 = R(ambient profile) and u0 = P(F_mom)
+  (P2.8), with no diagnostic solve.
+- **Arm AΔ** is the additional arm pictured above. It must earn its extra work in M1c and M3.
 
 **Coarse grid and geometry.**
 
@@ -616,37 +632,72 @@ satisfies C4.
     the RHS near lines 57–67), so the identity holds wherever those coefficients are not 0/1. This needs
     the native face export (P2.0).
 - **Key property.**
-  - Because the fine field is mass-consistent in the interior, its flux restriction is divergence-free
-    on the interior coarse cells, up to round-off.
-  - The coarse solve therefore starts from a valid field without a projection, and this can be tested
-    exactly.
+  - Restriction preserves the integrated fine continuity residual: coarse divergence times fluid
+    volume equals the sum of fine divergence times fluid volume, to round-off. It does not erase the
+    finite tolerance of the QES solve.
+  - Skip the initial coarse projection only if the restricted field passes the pressure operator
+    continuity tolerances; otherwise project and count the cost.
 - **Boundary ring.**
   - QES does not solve continuity in its outer lateral ring or its top layer (P2.3).
-  - The coarse domain therefore covers the fine interior only. The inner faces of the ring carry the
-    prescribed approach-profile fluxes, in the coarse solve and in the fine re-projection alike (P2.7).
+  - The coarse domain therefore covers the fine interior only. Classify its lateral faces by the
+    prescribed approach direction: inflow is fixed to the approach profile, outflow has p = 0 and
+    zero-gradient velocity. Do not prescribe approach flux on outlets. Apply the chosen top condition.
+  - Enforcing these boundaries may change R(u_diag); if so, project it before the coarse iteration,
+    record the adjustment, and count its cost. Keep the original R(u_diag) for defining Δ.
+  - With coarse-only padding, use the overlap fluxes from the converged padded solution as the fixed
+    normal fluxes on every fine overlap boundary; verify their net compatibility before transfer.
   - The ring's own divergence is reported, not tested.
 - **Resolved and subgrid walls (T2).**
-  - A fine solid face counts as **resolved** only if its whole coarse face is solid. Resolved walls get
-    log-law wall stress and nothing else (C4).
-  - Every other fine solid face is **subgrid**. Its area is summed per coarse cell and per axis, giving
-    A_x and A_y.
-  - The drag on u is −½ C_d (A_x / V_fluid) |u_i| u_i,x, and on v likewise with A_y. Here u_i is the
-    intrinsic velocity, the flux divided by the open area. This follows Coceal & Belcher (2004).
-  - Horizontal subgrid faces (roofs) get wall stress on their fine area.
-  - **Why per-axis:** the geometry is then independent of wind direction and computed once. It handles
-    channelling in streets, where the local flow is not along the inflow, and it does not flip with the
-    grid origin as a rule based on internal faces would. M1c tests this with an origin shift.
+  - A fine vertical solid/fluid face is resolved only when it lies on a wholly blocked coarse face.
+    It receives resolved pressure force and log-law tangential stress, with no subgrid form drag.
+  - Other fine vertical solid/fluid faces contribute to unresolved drag. Define A_x as **half** the
+    sum of their absolute x-normal projected areas, and A_y likewise; each face is assigned to its
+    adjacent fluid coarse cell. Thus a fully unresolved closed box contributes one frontal area per
+    axis, not two. Report resolved and unresolved areas separately.
+  - Use −½ C_d (A_x/V_fluid) |u_i| u_i,x in x and the corresponding y expression. u_i is intrinsic
+    velocity (face flux/open area, reconstructed to the cell); a closed face has zero flux and is
+    never divided by zero. The drag's energy sink is non-negative.
+  - All physical solid surfaces, including unresolved vertical walls and roofs, receive tangential
+    wall stress on their fine area, exactly once; subgrid form drag is separate from wall shear.
+  - This is a declared coarse closure, not a proof of pressure/drag separation. Partial apertures
+    also affect resolved pressure; the force-budget tests below must detect double counting.
+  - **Translation test before M2:** translate a single 8 m and a single 20 m block across a 4 m grid
+    by offsets 0, 1, 2, 3 m in each horizontal axis, at winds 0° and 45°. Compare each offset with its
+    own M0a fine-mask reference at 1 m or finer; a 2 m mask cannot represent 1 m and 3 m offsets.
+    That is 2 blocks × 2 winds × 7 distinct offsets = 28 M0a references, budgeted under M0a. Record pressure force, wall shear and subgrid drag, and their sum.
+    The spread across offsets of (coarse total streamwise force − reference force), divided by the
+    mean reference drag, must be ≤ 0.10; receptor K changes must also pass M1c's 0.02 p95 gate.
+    Before fitting use C_d = 2.0 under the area convention above; repeat after fitting. A failed
+    translation gate blocks M2; do not fit away a geometry defect. A wholly resolved block gets zero
+    subgrid drag. The resolved/subgrid split can change with origin; per-axis areas do not prevent it.
 - **Small cells.**
-  - A coarse cell with a small fluid fraction forces a tiny local Δt and can stall convergence.
-  - Cells below a fluid fraction of 0.1 are merged into the neighbour across their largest open face.
-    They are never closed, because that could block a street.
-  - Merged cells are counted in the audit.
-- **Connectivity audit** (M1a).
-  - A coarse cell whose fluid splits into separate fine components joins two streets through a wall.
-    These cells are counted for each case.
-  - If they exceed 1 % of the fluid volume below 2 H̄, that case does not get the coarse correction, and
-    the result says so.
-  - Lost walls are never treated as open flow.
+  - Merge cells with fluid fraction < 0.1 across their largest open face, only within the same
+    connected fluid component. Break equal-area ties by neighbour (k,j,i) index. Recompute faces,
+    volumes, wall areas and distances conservatively after each merge; never close a fluid cell.
+  - If no component-preserving merge exists, reject this coarse representation. Test conservation and
+    topology after merging. Report both pre-merge and post-merge cell counts.
+- **Connectivity: a hard topology rule, met with component-wise unknowns.**
+  - **The rule:** no separated streets may be joined by one pressure or velocity unknown.
+  - **Labelling:** face-connected fine fluid components inside every proposed coarse cell, before
+    merging.
+  - **Representation (M1c):** a coarse cell holding n components carries n unknowns, one per
+    component. This is cut-cell agglomeration. Each component gets its own fluid volume, open-face
+    fractions, wall areas and distances. A coarse face is split by the components on its two sides,
+    so flux passes only between components that share open fine faces.
+  - **Merging (the small-cell rule above)** acts on these component cells and never across
+    components.
+  - **Measured on 2026-11-17** (2 m → 4 m, below about 2 H̄, cached 2 m masks): Cases A, B, C 1H and D
+    have no split cells. Case E has 255 in each state, 0.12 % of the fluid volume. The 1 m → 4 m
+    audit can only add split cells.
+  - **Rejection:** reject a case's 4 m representation only if its split cells cannot be represented
+    this way, for example components that share no coarse face and are too small to merge. Report
+    the count and volume in every case.
+  - **Fallback:** the declared fallback stays the full-grid enhanced mode. If Case E cannot be
+    represented, the fast coarse line stops.
+  - **Required tests:** a thin wall separating parallel streets, a narrow passage and disconnected
+    pockets, each under 0, 1, 2, 3 m horizontal origin shifts. Connectivity and wall impermeability
+    must survive restriction, component splitting and merging exactly. A split cell's components must
+    carry independent fluxes, verified by a pressure difference across the wall.
 - **Domain and top.**
   - The coarse domain starts equal to the fine interior. Case E's top is about 80 m, only 20 m above the
     tower.
@@ -662,11 +713,16 @@ satisfies C4.
 #### P2.5 Equations and closure (frozen before any AIJ run)
 
 These are E5a's closure choices (`mac_momentum.Momentum`), with decision 5 applied. The operators are
-E5a's, with two extensions (FAVOR fractions and a local Δt) that get their own tests (M1c).
+E5a's starting point, extended for fractions, merging, local Δt, second-order advection and the
+discrete ambient source. Each extension requires its own verification before its results are used.
 
 - **Equations:** steady incompressible RANS on the MAC grid, with kinematic pressure.
-- **Viscosity:** ν = 1.5e-5 + ℓ² |S|, with ℓ = 0.4 × the `LocalMixingSerial` distance
-  (`WindResult.turbulence.mixing_length`), restricted as a fluid-volume mean.
+- **Viscosity:** ν = 1.5e-5 + ℓ² |S|. Request `Turbulence(mixing_length="wall_distance")`;
+  `Turbulence()` defaults to height and is not this closure. Use the exported
+  `WindResult.turbulence.mixing_length` directly: it already includes κ = 0.4, applied in
+  `TURBGeneralData.cpp`. Never multiply it by κ again. Restrict ℓ as a fluid-volume mean.
+  Test the exported values on an empty domain and beside a vertical wall. Set solid values to zero;
+  a non-finite value in an active fluid cell is an adapter failure, not zero mixing.
 - **Walls:** log-law wall stress.
   - **Buildings:** z0 = 0.001 m.
   - **Ground, decision 5, recorded 2026-11-17 before any AIJ run:** z0 is the roughness of the log fit
@@ -674,11 +730,29 @@ E5a's, with two extensions (FAVOR fractions and a local Δt) that get their own 
     measured profile; for a `LogProfile`, its declared z0. This is not the tail roughness (§3.5).
   - **Code change this needs:** E5a's driver passed `profile.roughness_length`, which is the tail value
     for the AIJ profiles. The adapter (M-setup) must pass the fitted value to `Momentum(ground_z0=…)`.
-- **Ambient source (C6, T3):** the source that holds the external profile in an empty domain (E5a;
-  Richards & Hoxey 1993).
-  - It is built from the same ν and wall stress, so it balances any z0 exactly. The choice of z0
-    therefore affects only the flow inside the city.
-  - On the coarse grid it is built from R(ambient profile), so an empty domain gives Δ = 0 exactly.
+- **Ambient source (C6, T3): fixed external forcing, not an urban feedback.**
+  - Construct a separate empty-domain operator on the identical grid, including stretching, selected
+    boundary conditions, ground z0, the empty-domain length field and the chosen advection scheme.
+    For the sampled ambient velocity U_a, define S_a = A_h(U_a) − D_h(U_a), including wall stress in
+    D_h. Use zero pressure gradient. This is the negative discrete unforced RHS, not a separately
+    differentiated continuum formula. Test cancellation to 1e-12 relative in float64.
+  - Compute S_a once. In the urban solve, apply that acceleration per unit fluid volume at the same
+    height, averaging conservatively through merged cells. Never recompute it from urban velocity,
+    urban mixing length or drag: doing so could cancel the physical shelter being tested.
+  - Build the coarse source with its own discrete operators and R(U_a). Compare its integrated forcing
+    with restricted M0a forcing and report the difference; discretisation changes need not commute.
+  - The E5a source uses (0.4 z)^2 in its ambient viscosity. Replace this construction with the discrete
+    residual above before claiming exact preservation. Homogeneity alone does not validate the source
+    inside the city or make the choice of z0 physically neutral outside it.
+  - **Budget for every mechanism run:** integrated external forcing, advective boundary momentum flux,
+    pressure force (outer boundaries and obstacles separately), viscous/wall forces and subgrid drag,
+    component by component, using the assembled conservative operator. The signed imbalance must be
+    ≤ 1e-3 of the sum of term magnitudes (floor U_ref² A_ref, A_ref = domain cross-section normal to
+    inflow). Record the source's fraction of total positive momentum input. Apply the same accounting
+    to M0a, the coarse field and transfer-induced changes. A budget failure is a numerical failure.
+  - The k–ℓ variant uses the same construction for its empty-domain k balance; urban production and
+    dissipation are not included in the fixed source.
+
 - **Advection: bounded second order** (deferred correction with a TVD limiter, around first-order
   upwind) is the primary scheme.
   - At 4 m, upwind's numerical viscosity, about |u|Δ/2 or 3–10 m²/s, would likely exceed the
@@ -697,7 +771,17 @@ E5a's, with two extensions (FAVOR fractions and a local Δt) that get their own 
   - It is used only where the M1c trigger or the M3 decision table calls for it.
   - Its constants are frozen now, as in §1.1: C_μ = 0.09; ν_t = C_μ^¼ ℓ √k; production by shear and by
     subgrid drag; dissipation C_μ^¾ k^{3/2}/ℓ.
-  - **Production limit:** a stagnation-point limiter (Kato & Launder 1993).
+  - **Production limit:** use P_shear = ν_t S Ω (Kato–Launder form), with
+    S = sqrt(2 S_ij S_ij), Ω = sqrt(2 Ω_ij Ω_ij), S_ij the symmetric and Ω_ij the antisymmetric
+    velocity gradient. Subgrid production is the non-negative drag work −u_i · f_drag per unit mass;
+    do not add resolved pressure work as turbulent production.
+  - **Transport:** conservative advection with the selected bounded scheme; diffusion ν + ν_t/σ_k,
+    σ_k = 1. Implicit destruction, k ≥ 0, no negative-value clipping to conceal a failed solve;
+    zero normal diffusive k flux at solid walls and outlets, prescribed k at inflow and open inflow
+    portions of the top. A closed top has zero normal diffusive k flux. Active fluid ℓ = 0 is invalid.
+    Require the normalised steady k residual ≤ 1e-3 as well as the momentum/continuity tests.
+  - If this variant is triggered, regenerate M0a and M2 references with this same closure before
+    fitting drag; comparisons across different closures cannot identify coarse discretisation error.
   - **Inflow k:** the measured k where the case supplies it (AIJ D and E inflow tables), otherwise
     u*²/√C_μ with the profile-fit u*.
   - **Inflow k held:** with the matching ambient source.
@@ -733,7 +817,7 @@ work to the stopping rule below; ties go to the simpler arm.
 reported success with a true residual of 3.6e4 on an upwind operator (§1.2). Use ordered Gauss–Seidel,
 ILU or multigrid on upwind operators.
 
-**Stopping rule.** All three conditions must hold.
+**Stopping rule.** All conditions below must hold.
 
 - **An absolute momentum residual.** The normalised momentum residual has max and RMS ≤ 1e-3,
   normalised by the largest term (`Momentum.residual`). It is the same for both starts, so a worse start
@@ -745,6 +829,15 @@ ILU or multigrid on upwind operators.
   - It must have a p95 ≤ 0.005 and a maximum ≤ 0.02. These are the tolerances of
     `QES_PHYSICS_MODEL_EXPERIMENTS.md` §3.1, the same as for the remaining SOR iteration error against
     a longer solve.
+- **Physical continuity at acceptance:** after the final tight pressure solve, require normalised
+  divergence RMS ≤ 1e-6 and maximum ≤ 1e-4, solid normal speed ≤ 1e-6 U_ref and relative net boundary
+  flux ≤ 1e-6, using `Pressure.diagnostics`'s length/area normalisation. Recompute momentum residual
+  and receptor-error estimates after that solve; a pressure cleanup cannot invalidate the stop silently.
+- **Contraction estimate:** fit a per-step ρ from the last three successive non-overlapping 50-step
+  receptor-change windows, using the larger of the last two ratios raised to 1/50 for each receptor.
+  Require 0 < ρ < 1 and three decreasing windows; otherwise remaining error is unknown and the run
+  cannot stop. Exact zero changes in all three windows pass this estimate only with the residual and
+  continuity tests. Record oscillations; never replace an invalid ρ with a favourable constant.
 - **Calibration against long solves.** In M1b and M0a, the remaining error predicted at the stop must
   bound the actual error against the long solve at ≥ 95 % of the receptors. If it does not, the window
   is lengthened before any further use.
@@ -760,27 +853,33 @@ grid (P2.9). The closure is never changed in order to get convergence.
 
 #### P2.7 Transfer and fine re-projection
 
-- **Prolongation.**
-  - Each coarse face's Δ flux is spread over its open fine faces in proportion to their area.
-  - Fine faces inside a coarse cell are interpolated linearly.
-  - The fine divergence then sums to zero in every coarse cell, so what is left is local and
-    high-frequency.
-  - If the re-projection removes too much of Δ, the upgrade is a divergence-preserving prolongation
-    (Tóth & Roe 2002 [verify]).
-- **Re-projection with fixed fluxes.**
-  - The QES projection (α1 = α2 = 1) is run on u0, with the inflow faces and the top held at the coarse
-    field's fluxes.
-  - Today's projection keeps λ = 0 on its outer lateral ring and its top layer, which would re-open both
-    (C2). The fixed-flux option is therefore part of the native entry point (M5). In M1c, the Python
-    projector (`mac_pressure.Pressure`, with fixed faces) does the same.
-  - It stops on divergence, because stopping on the change in λ stalls in canyons.
-  - SOR removes local residuals in a few sweeps.
-  - **Gate:** at most 20 % of the first solve's sweeps.
-- **Consistency gates.**
-  - R(u_final) must keep at least 90 % of Δ in the interior coarse cells, measured as RMS.
-  - The inflow and top fluxes may change by at most 1e-3, relative to the coarse field's fluxes.
-- **Native entry point.** The re-projection needs a "project this given field, with these fixed-flux
-  faces" call. The API does not expose one today, so adding it is a native edit (M5).
+- **Discrete contract.** R sums oriented open-face fluxes. P spreads a coarse face flux over open fine
+  faces in proportion to area; internal fine faces are linearly interpolated. Test RP = I on admissible
+  coarse fluxes. Use actual cell volumes and face dual volumes in the adjoint test:
+  M_c D = −Gᵀ M_f on free faces, with prescribed-boundary terms accounted for separately. This weighted
+  identity replaces the unweighted D = −Gᵀ shorthand on stretched, fractional and merged grids.
+- **Projection.** Project u0 with isotropic weights. Hold inflow and overlap-top fluxes at F_mom;
+  outlets use the coarse outlet condition. For padded runs, all overlap-boundary normal fluxes are
+  fixed to the padded solution (P2.4). Check compatibility in every disconnected fine component;
+  reject incompatible fluxes rather than silently redistributing them. Stop on physical divergence.
+- **No-op.** For AΔ, Δ = 0 returns u_diag bitwise without projection. Otherwise the final field must
+  meet the same continuity, impermeability and boundary-flux limits as the pressure operator.
+- **Transfer error.** Let E = R(u_final) − F_mom. Define ||F||_W as the RMS of F/open-area over open
+  interior coarse faces, weighted by their fluid dual volumes. Define
+  e_abs = ||E||_W/U_ref and e_rel = ||E||_W/max(||Δ||_W, 0.01 U_ref).
+  AΔ passes if e_rel ≤ 0.10 **and** e_abs ≤ 0.02. A0 passes if e_abs ≤ 0.01.
+  This measures vector error, not retained magnitude. Report the same error at receptors.
+- **Boundary error.** Each prescribed normal velocity differs by ≤ 1e-3 U_ref; summed absolute flux
+  discrepancy divided by U_ref times prescribed open area is ≤ 1e-3. This also works at zero flux.
+- **Work gate.** Fine projection takes at most 20% of a matched diagnostic solve's sweeps, including a
+  separately timed diagnostic comparator for A0. Both arms must also meet the end-to-end cost gate.
+  Coarse-cell cancellation does not guarantee high-frequency-only error or rapid SOR convergence;
+  measure it on narrow streets and disconnected pockets.
+- **Declared fallback.** Test divergence-preserving prolongation, or the full-grid enhanced mode if
+  transfer fails. Tóth–Roe (2002, doi:10.1006/jcph.2002.7120) supplies Cartesian factor-of-two formulas;
+  fractional apertures, merged cells and 4:1 transfer require an explicit extension and the same tests.
+- **Native entry point (M5).** Add "project this supplied field with these fixed-flux faces"; the Python
+  projector implements the same contract in M1c. Today's outer-ring λ = 0 treatment is insufficient.
 
 #### P2.8 Fine-scale detail and double counting
 
@@ -791,18 +890,18 @@ grid (P2.9). The closure is never changed in order to get convergence.
     sensitivity and QES-Turb's spurious strain, so the kept detail may be mostly artefact.
 - **Arm A0, coarse-only, declared beside AΔ.**
   - Run the coarse momentum from the plain profile, with no Röckle zones and no first fine solve.
-  - Set u0 = P(F_mom) on the fine grid, and run one fixed-flux fine projection. It converges quickly,
-    because u0 is already divergence-free at coarse level.
+  - Set u0 = P(F_mom) on the fine grid, and run one fixed-flux fine projection. Its convergence cost
+    is measured; coarse consistency alone does not establish rapid convergence.
   - Cost: preparation + coarse solve + a short projection (P2.9).
-  - **Decision:** if A0 is within the M1c and M3 tolerances of AΔ, A0 becomes the momentum mode. It is
-    simpler, independent of the start, and the reversal problem below disappears. If AΔ is clearly
-    better, the Röckle detail has earned its place.
+  - **Decision:** A0 is the default research candidate. Adopt AΔ only under P2.11 G11.
+    This selection uses development data only, before M6 validation.
 - **The reversal problem (AΔ only).** Where momentum has reversed the coarse flow, the Röckle detail no
   longer fits; for example, a cavity may have moved.
   - **The diagnostic:** flag fine cells where the coarse direction changed by more than 90°, and report
     the fraction of receptors that fall in them.
-  - **The declared variant:** damp the fine residual in those cells. It is adopted only if it improves
-    the pattern on the development cases.
+  - **The declared variant:** set the fine residual to zero in flagged cells, with no fitted damping
+    factor, then re-project. It must pass the transfer gates and G11 against both A0 and undamped AΔ.
+    Do not select the variant using A/B/C or H09.
 - **If corner jets prove narrower than 4 m.**
   - Case A in M1c tests this directly: corner streams of a measured 16 m-wide tall building against M0a
     and the measurements. M3 would show it again: the tower effect is present in the coarse field but
@@ -813,7 +912,8 @@ grid (P2.9). The closure is never changed in order to get convergence.
 #### P2.9 Performance budget
 
 **Re-baseline first (M0c).** The 7 s is from the historical validation. It is re-measured under the
-timing protocol (below), and all targets are relative to the re-measured value.
+timing protocol (below). The 12 s target and 20 s hard limit are absolute; relative slowdown is
+reported against the re-measured baseline, and the 1 m limit remains 1.3× that baseline.
 
 **Per direction, Case E at 2 m** (1.8–2.6 M fine cells, about 0.3–0.6 M coarse cells before any padding):
 
@@ -864,11 +964,11 @@ complex/enhanced tier, with no swapping.
 **The full grid as the enhanced mode.**
 
 - If M1b cuts the step count about 3× against E5a, a full-grid 2 m solve takes about 13 s (estimate).
-- With preparation that misses the 20 s fast limit, but fits Case E's 60 s accuracy-for-time allowance.
+- At 13 s plus about 4 s preparation it could fit 20 s before other stages. Only the measured total
+  determines whether it is fast or enhanced; estimates do not establish either classification.
 - **The allowance:** a candidate may use up to 60 s per Case E direction at 2 m only if it passes its
-  accuracy gates. These include at least 15 % lower speed MAE in each E state, at least 20 % lower
-  ΔK MAE, and at least 10 % improvement over the best ≤ 20 s candidate with a paired 95 % interval
-  excluding no improvement (`QES_PHYSICS_MODEL_EXPERIMENTS.md` §2.1).
+  accuracy gates, including G10 (P2.11). This is the only accuracy-for-time exception; it does not
+  waive topology, conservation, convergence or independent-data requirements.
 - An enhanced mode is never presented as the fast mode.
 
 **Native multigrid for the fine projection** is not a prerequisite, because the coarse system is small.
@@ -900,38 +1000,165 @@ than today's legacy solve.
   - the top treatment and any padding;
   - the solver arm, the step count and the convergence status;
   - the connectivity audit and the merged-cell count;
-  - the fraction of Δ retained;
-  - the ground z0 used and its source.
+  - transfer e_abs and e_rel (P2.7), and the momentum-budget terms;
+  - the ground z0 used and its source;
+  - the observation model, turbulence version/settings and comparator fingerprints used for scoring.
 
-#### P2.11 Mechanism tests and acceptance
+#### P2.11 Canonical accuracy specification
 
-**Mechanism tests, reported before aggregate scores. Nothing is tuned against them (§6):**
+This section is the sole source of accuracy gates. M3 screens development data; M6 qualifies the
+frozen candidate on the full matrix. Numerical gates in M-setup/M1c and cost gates in P2.9 are separate
+mandatory requirements. A reported diagnostic is not an additional acceptance gate. Revisions 5 and 6
+change the old gates prospectively, before any P2 result; the old scores remain historical evidence
+and are not comparable without recomputation.
 
-1. The empty-domain homogeneity test (C6, T3): the coarse empty domain gives Δ = 0 exactly; the full
-   pipeline keeps the profile within 2 % at 2 m.
-2. Isolated buildings (Cases A and B, held out): reattachment length, and the width and recovery of the
-   far wake (§2: Case B's measured far wake is 0.30–0.46 U_H, where dtcc-qes gives about 0.6).
-3. Regular cube arrays: canopy mean profiles from the literature (§9, task 6).
-4. The fetch test (P0.2): R(log fetch, error) near zero in E-before and E-after (development).
-5. Towers: the sign and size of ΔK within 0.5 H (31 m) of the Case E tower (development), and of Case C
-   2H−1H within about 29 m (held out).
-6. The Case D angle trend through the thermistor operator H (P0.1, development).
+**Observables and comparators, frozen before the first P2 score.**
 
-**Acceptance, in addition to M3's gates:**
+| Dataset | Scored prediction | Diagnostics and limits |
+| --- | --- | --- |
+| A/B and D split fibre | Mean-vector speed / U_ref | Vector angle, components, wake width and reattachment; D angle gate uses a fixed mask of measured speed ≥ 0.05 U_ref. A prediction below 0.05 U_ref receives 180° error; report counts |
+| C, D and E thermistors | Two observables, each scored: mean-vector K = speed/U_ref, and K_T = sqrt(speed² + 2 k_QES)/U_ref with QES-Turb on the final field | Absolute gates (G2, G4) use K, the observable their thresholds were set for. Relative and non-inferiority gates (G1, G5, G7, G10, G11) must pass under **both** K and K_T, so that no decision depends on the observation model. K_T is an RMS-speed **proxy** whose k is unvalidated (§3.5, R11: upstream level 0.31–0.44 of the tunnel's, in-city pattern R ≈ 0); K is a mismatched observable against thermistors. Neither is exact |
+| D thermistor sensitivity | H(K) = sqrt(K² + 0.067) | Diagnostic only. The fit is from 0°; bootstrap its paired instrument data to report uncertainty in the constant, and report oblique-angle extrapolation separately. Never apply this fitted constant to C/E |
+| M0a and external RANS numerical comparisons | Mean velocity components at identical locations | Do not mix the reference solver's k with QES-Turb in a primary velocity comparison; thermistor comparisons use the same frozen QES postprocessor on sampled reference velocity fields |
 
-- **Held-out cases.** On Case C (each height, thermistor K) and Cases A/B (|U|/U_H), the hit rate is
-  higher than the parent's. Test it with the 95 % interval of the paired difference
-  (`tools/experiment_tools/statistics.paired`, whose `interval` is a 95 % percentile bootstrap); it must
-  lie above zero.
-  - **Groups:** for C, D and E, the probe id (all directions of a probe together; a mirrored Case D copy
-    shares its source probe's group); for A and B, each measured point.
-- **Development cases.** No development case is worse than the parent beyond the same interval.
-- **Correlation.** R is no lower than the parent's by more than 0.02 in any comparison (T7). The
-  physics plan's common guardrail is looser: no non-target comparison more than 5 % worse in MAE, R not
-  more than 0.03 lower (`QES_PHYSICS_MODEL_EXPERIMENTS.md` §3.5). The tighter rule governs.
-- **Fetch.** The fetch test (item 4) passes.
-- **Default change.** It additionally needs unseen tall-building data (`ACCURACY_CLOSEOUT_PLAN.md`, D2)
-  and the H09 transfer set (M6).
+- **Common postprocessor:** K_T uses `Turbulence(mixing_length="height")`, the existing public default,
+  with the same version and input settings for all candidates and baselines. This is distinct from the
+  wall-distance length used inside the momentum solver. P1b is evaluated separately; adopting it
+  requires recomputing all K_T rows and rerunning acceptance with one frozen version.
+  The k–ℓ variant's internal k is diagnostic only for these scores, avoiding a change of observable.
+  For a final field produced outside a dtcc-qes solve (the Python candidate, M0a, M0b), K_T needs the
+  research-build hook of M1c-hook (P2.12); until it exists, K_T for such fields is unavailable and every
+  gate that needs it is inconclusive.
+- **B0:** shipped default. **B1:** shipped `wake=3, tall_buildings=1`. Recompute both on the same grid,
+  inflow, probes and turbulence version. Score both under K and K_T.
+- **B1-product:** also report B1's public `scalar_speed()` with the harness's existing inflow-k inputs,
+  frozen in the run manifest. On E thermistors, require product non-inferiority (table below); this is
+  an additional practical comparator, not a reason to switch the primary observation model.
+- **Proxy uncertainty:** paired sampling intervals do not include instrument-model error. Report D's
+  paired-instrument discrepancy between K_T, H(K) and observations. If the signs of D's candidate-versus-
+  baseline MAE improvements under K_T and H disagree, label D thermistor mechanism evidence
+  observation-model-sensitive. It cannot independently support promotion or justify tuning k.
+  C/E proxy accuracy remains an explicit limitation; independent tall-building measurements with
+  documented observables are still required for a default change.
+
+**Metrics.** q uses the existing hit definition (relative error ≤ 0.25 or absolute error ≤ 0.05).
+R is Pearson correlation. b is the slope of measured on predicted speed with an intercept; slope
+error is |b − 1|. ΔK always means paired after-minus-before **of the observable the gate uses**,
+including for ranking and sign metrics. Case E tower-zone means use the
+fixed 31 m radius; Case C uses the existing ~29 m mask, recorded by probe id in the manifest.
+
+Balanced sign accuracy uses measured |ΔK| > 0.04 and is the mean recall of increases and decreases;
+a predicted zero is wrong. If either class is absent, the metric is undefined, not perfect. Strongest-
+speed-up recall is computed per direction: n = min(10, number of measured positive changes), then the
+overlap of the n largest measured positive changes with the n largest predicted changes divided by n.
+Predicted non-positive changes cannot be recalled positives. Break ties by probe id; macro-average
+across directions. A direction with n = 0 is undefined and must be reported.
+
+**One uncertainty protocol.** Use `tools/experiment_tools/statistics`'s frozen scheme: 2,000 draws,
+seed 20261115, 95% percentile intervals. Resample source probe ids, keeping all their directions,
+before/after states and mirrored D copies together. Independently resample direction columns only
+when there are at least five directions; otherwise retain all directions and label the interval
+conditional on those directions. A/B groups are measured point ids. For Case C, keep the same probe
+and direction draws across heights. Use identical draws for candidates and both baselines. Extend
+the helper for ΔK/ranking/macro metrics without changing its resampling scheme.
+
+Fewer than ten independent probe groups, >10% undefined bootstrap draws, a missing required metric,
+or a failed/unconverged run makes that gate inconclusive. Freeze measurement-valid probe masks before
+prediction; a candidate cannot improve a score by dropping difficult probes. Report counts and
+missingness. No multiple-comparison search is allowed: every required gate must pass.
+
+**How each kind of requirement is judged.**
+
+- **Relative improvement:** the point estimate must meet the stated percentage, and the paired 95 %
+  interval must exclude zero improvement.
+- **Non-inferiority: two parts, both required.**
+  1. **Point:** the point estimate must lie inside the stated margin.
+  2. **Interval:** the paired 95 % interval must not extend past the calibrated interval margin, which
+     is the larger of the stated margin and the measured noise half-width.
+     - **The noise half-width** is half the width of the paired 95 % interval of B1 − B0 on the same
+       dataset, metric and observable, under this protocol. It is rounded up to 0.01; for the MAE
+       ratio it is applied to the ratio.
+     - **When it is fixed:** M-setup computes it for every gated dataset and freezes it in the
+       acceptance manifest, before any P2 score.
+     - **Why:** the stated margins (0.02 in R and q) are smaller than the sampling noise. Measured on
+       Case E at 2 m (2,000 draws, seed 20261115), the B1 − B0 half-widths are about 0.055–0.07 in R,
+       0.075–0.095 in q, 0.09–0.16 in the MAE ratio and 0.04–0.07 in slope error. With the whole
+       interval held inside 0.02, even two equally scoring models fail. Example: in E-after, B1 − B0
+       in q is +0.002 with interval [−0.095, +0.091].
+- **Absolute threshold:** the corresponding 95 % confidence bound must meet the threshold. M-setup
+  records B0's and B1's point values and bounds for every absolute threshold, so the bar is known in
+  advance.
+- **Common rules:** equality at an inclusive threshold passes; undefined metrics never pass.
+  Inconclusive gates block promotion, not numerical investigation.
+
+**Accuracy gates (all mandatory at their named stage).** Within a case/state, speed statistics pool
+valid probes and directions unless a row explicitly says per-direction or macro-average.
+
+| ID | Stage and dataset | Comparator | Pass rule |
+| --- | --- | --- | --- |
+| G1 | M3 E screen; M6 all E directions | B0 and B1 separately, under both K and K_T | ΔK MAE falls ≥ 20%; relative-improvement uncertainty rule above |
+| G2 | M3/M6 E, mean-vector K | Measurements | abs(mean ΔK bias) ≤ 0.05; balanced sign accuracy ≥ 0.82; strongest-speed-up recall ≥ 0.70; abs(FB) ≤ 0.20 in E-before; median per-direction R ≥ 0.60 in each state |
+| G3 | M3/M6 D split fibre at measured directions | Measurements | R ≥ 0.55; median vector angle error ≤ 25° |
+| G4 | M3/M6 E-before and E-after separately | Measurements, mean-vector K | abs(R(log fetch, prediction error)) ≤ 0.15, with its 95% interval contained in [−0.15, 0.15]; use the P0 footprint fetch and existing finite/log-fetch convention |
+| G5 | M3 D/E; M6 each case/state, including each C height and A/B overall | B0 and B1 separately, under both K and K_T | Non-inferiority with stated margins MAE ≤ 1.05× baseline; R difference ≥ −0.02; q difference ≥ −0.02; slope-error increase ≤ 0.10, judged by the two-part rule above (point inside the stated margin; interval inside the calibrated margin) |
+| G6 | M3/M6 E states separately, thermistors | B1-product | Same non-inferiority rule and margins as G5, comparing candidate K_T with B1 scalar_speed (both scalar speeds). B1's tower zone was chosen on Cases D and E, so this comparator favours B1 |
+| G7 | M6 Case C, equal-weight macro-average over its three heights | B0 and B1 separately, under both K and K_T | q improvement has a paired 95% lower bound > 0; G5 additionally protects every height |
+| G8 | M6 H09 | External RANS mean-vector predictions | Tower ΔK MAE falls ≥ 20% macro-averaged versus each baseline; no family's MAE increases; strongest-speed-up recall rises ≥ 0.10 in every family, under the same uncertainty rules |
+| G9 | Default change only | Independent measurements | Pass M6 and the separately preregistered unseen tall-building campaign (decision 6); H09 numerical-reference agreement alone cannot authorize a default change |
+| G10 | Enhanced mode only, M3 screen and M6 full E matrix | B0 and B1, and best qualified ≤ 20 s candidate, under both K and K_T | In each E state, speed MAE falls ≥ 15% versus each shipped baseline and ≥ 10% versus the fast comparator; ΔK MAE falls ≥ 20% versus each shipped baseline. All improvements use the paired-interval rule; no gap-closure waiver of this row |
+| G11 | M3 optional arm selection, before freeze | A0; additionally undamped AΔ for the reversal variant; under both K and K_T | Equal-state mean E speed MAE falls ≥ 5%, with paired interval excluding zero improvement; G5 margins hold in each E state against the arm comparator. All ordinary accuracy/numerical gates still apply; otherwise keep A0 (or the qualifying undamped AΔ) |
+
+For G10, select the fast comparator before viewing enhanced scores: among candidates that passed the
+fast gates, choose the lowest equal-state mean E speed MAE on development data, ties by lower cold
+median runtime then manifest id. If none qualifies, use whichever of B0/B1-product has lower E speed
+MAE and meets 20 s. If no measured ≤ 20 s comparator exists, enhanced qualification is inconclusive.
+
+A/B have **non-inferiority gates only** (G5), not mandatory significant q improvements. Their regional
+scores and wake mechanisms are reported without regional gates. Case C is a previously inspected
+validation set reserved from further physical selection; it is not newly unseen evidence. At M3,
+A/B mechanism runs are numerical diagnostics and cannot select a closure. G7 is evaluated only after
+the candidate is frozen. A failed M6 does not license tuning on A/B/C or H09 and calling them unseen.
+
+**Mechanisms reported before aggregate scores:** empty-domain preservation and momentum budgets
+(P2.5); A/B wake recovery and reattachment; literature cube-array mean profiles (RMS over 0 ≤ z/h ≤ 2
+and canopy mean); E fetch strata; E and C tower-zone ΔK; D angle trend under K_T and H. Only G1–G11
+and the separately named numerical gates decide acceptance; these plots do not add hidden gates.
+
+**Stage outcomes:** M3 requires G1–G6, plus G10 for an enhanced candidate and G11 for an optional
+arm. M6 requires G1–G8, plus G10 for enhanced mode; G11's development selection is already frozen.
+G9 is required only to change defaults. A failed convergence/topology/conservation test is a numerical
+failure regardless of whether the accuracy evaluator labels the unavailable score inconclusive.
+
+**External-reference fallback, limited to G1/G2 tower-change gates.** Failure of one external RANS
+setup does not prove that the gates exceed all steady RANS. If M0b misses the G1/G2 ΔK MAE, bias,
+sign or strongest-speed-up gates, retain G2's FB/R requirements and all applicable G3–G11 requirements, and allow
+only the following preregistered substitute for those four tower-change gates:
+
+- Here MAE means ΔK MAE and recall means strongest-speed-up recall. For each baseline B in
+  {B0, B1}, let d_M = MAE_B − MAE_RANS and d_R = recall_RANS − recall_B,
+  using the same observable and subset as the gate being replaced: K for G2's metrics, and both K and K_T
+  for G1's ΔK MAE. Both denominators must be positive,
+  with paired 95% lower bounds > 0. If either is not, fallback is inconclusive, never a pass.
+- Define closure_M = (MAE_B − MAE_candidate)/d_M and
+  closure_R = (recall_candidate − recall_B)/d_R. For both baselines require point closure ≥ 0.50
+  and paired 95% lower bounds ≥ 0.50. Recompute all terms on each shared bootstrap draw; non-positive
+  denominators in >10% of draws make the result inconclusive. Include the M0b mesh/iteration envelope:
+  the conclusion must hold for every retained reference refinement, otherwise it is inconclusive.
+- This is an experimental-reference result, labelled as such, not a claim to have met the original
+  absolute tower gates. It never bypasses the independent-data requirement for defaults.
+- M3 fallback uses the M3 subset only. To invoke it at M6, obtain M0b-quality external references for
+  every required E direction/state at the offered resolutions; no subset gap may qualify the full
+  matrix. This is extra external compute and must be recorded in the schedule.
+
+**Evaluator deliverable before M1b:** store these rows in a versioned acceptance manifest in
+`research/momentum/`. Include:
+
+- observables, masks, settings, metrics, thresholds and the bootstrap seed;
+- the frozen B1 − B0 noise half-widths that set the calibrated non-inferiority margins;
+- B0's and B1's values and bounds for every absolute threshold.
+Add synthetic tests for paired states, mirrored groups, absent sign classes, undefined correlations,
+threshold equality, a zero/negative RANS gap and a comparator with better q but worse R. M3/M6 emit
+one pass/fail/inconclusive row per gate and comparator; no manual selection of the best scoring view.
 
 #### P2.12 Phases and gates
 
@@ -943,12 +1170,15 @@ closure sweeps.
 1. M-setup.
 2. M0b, M0c and M1a, in parallel. M0b, the external RANS reference, starts at once: it is the long pole,
    and it is needed before the M3 decision.
-3. M1b, the feasibility gate.
+3. M1b, the plain-start solver spike: a feasibility screen with extrapolated cost.
 4. M0a.
-5. M1c-native, then M1c.
+5. M1c-hook, then M1c with arm A0.
 6. M2.
 7. M3.
 8. M4, M5 and M6.
+
+M1c-native (the exact face export) is needed only for arm AΔ. Do it only after A0 has passed M1c, and
+only if AΔ is to be tried under G11.
 
 M0d is done by this revision (below).
 
@@ -958,19 +1188,21 @@ M0d is done by this revision (below).
   ignored `output/`.
 - **M1b's compiled kernel and M4's C++:** a separate research extension, for example
   `research/momentum/native/`. `src/qes_core` stays untouched until M5.
+- **M1c-hook and M1c-native:** a research build of dtcc-qes, never shipped.
 - **M5:** in `src/`.
 - **Tests:** in `research/momentum/tests/`, run explicitly. The repository's `testpaths` collects only
   `tests/`.
 
-**M-setup. Make the starting code run on `main`** (new; about 2–3 days)
+**M-setup. Make the starting code and acceptance harness run on `main`** (about 1–2 weeks)
 
 - **Dependency.** Add a dependency group `momentum = ["pyamg"]` to `pyproject.toml` and run `uv lock`. If
   M1b chooses numba, add it then.
 - **Adapter.** `research/momentum/geometry.py` builds the E5a inputs from a dtcc-qes run on `main`:
-  - `run_inputs(args)`: `wind.run` with `turbulence=wind.Turbulence()`;
+  - `run_inputs(args)`: `wind.run` with `turbulence=wind.Turbulence(mixing_length="wall_distance")`;
   - `grid(result)`: `mac_pressure.Grid(~isin(result.cell_flags, (0, 2)), result.resolution,
     result.resolution, result.z_faces)`;
-  - `length(result)`: `result.turbulence.mixing_length`, with NaN and solid cells set to 0;
+  - `length(result)`: use `result.turbulence.mixing_length` directly (κ is already included); solid
+    cells become 0, non-finite active fluid cells fail the adapter;
   - `ground_z0(profile)`: decision 5 (P2.5);
   - `plain_start(grid, profile)`: `grid.ambient(profile.evaluate)`, enforced and projected by
     `Pressure`;
@@ -980,14 +1212,19 @@ M0d is done by this revision (below).
   for M1b's start comparison and is reported as such.
 - **Tests,** replacing the 19 that were lost:
   - the projection's divergence is at most 1e-10 relative;
-  - the discrete gradient and divergence are adjoint (D = −Gᵀ) on a small masked grid;
+  - the weighted gradient/divergence adjoint identity of P2.7 holds on masked and stretched grids;
+  - exported ℓ agrees with κ times wall distance near ground and a vertical wall, with no extra κ;
   - an empty domain with the ambient source keeps the profile: maximum change at most 1e-6 U_ref after
     100 steps;
   - K is unchanged between U_ref = 2 and 10 m/s (C5);
   - `Momentum.residual` falls on `empty-check`;
   - `cases.py` builds all four named cases.
 - **Smoke run:** 50 steps of `dense-canopy-0` from the plain start, recording seconds per step.
-- **Done when:** the tests pass, the smoke run completes, and its time per step is recorded here.
+- **Done when:**
+  - the tests pass;
+  - the smoke run completes, and its time per step is recorded here;
+  - P2.11's acceptance manifest, evaluator and synthetic tests exist;
+  - the frozen B1 − B0 noise half-widths and the B0/B1 baseline bounds are in the manifest.
 
 **M0. Yardsticks**
 
@@ -998,7 +1235,8 @@ M0d is done by this revision (below).
     - `wall-0`;
     - `tower60-0`, if it fits the cell cap;
     - the small-block canopies of M2;
-    - one mechanism at 1 m, for the three-layer exception (P2.4).
+    - one mechanism at 1 m, for the three-layer exception (P2.4);
+    - the 28 translation-test references at 1 m or finer (P2.4).
   - **Gate (C3):** converged by the P2.6 criterion, with the QES start and the plain start within
     0.01 U_ref of each other at the receptors.
   - It also calibrates the stopping rule (P2.6). This is the numerical truth for the coarse
@@ -1007,11 +1245,15 @@ M0d is done by this revision (below).
     2 h per history; less with M1b's solver.
 - **M0b: an external RANS reference** (starts now; the long pole).
   - OpenFOAM or IBOFlow (from FCC, a DTCC partner), run through the same harness and probes.
-  - It covers the 11 M3 runs and Case A at 0°.
-  - E-after SW is also run on a guideline-sized domain, which separates domain error from closure error.
+  - It covers the 11 M3 runs and Case A at 0°. Save volume velocity fields, not just probe values,
+    so the common QES-Turb observation proxy can be evaluated. Verify the reference-to-QES mapping
+    on an analytic shear profile before scoring; report its contribution to the uncertainty envelope.
+  - E-after SW is additionally run on the QES-sized domain, paired with its guideline-domain run
+    to separate domain error from closure error.
   - **Setup requirements** (`QES_PHYSICS_MODEL_EXPERIMENTS.md` §3.2):
     - a validated steady RANS with an inflow consistent with the tunnel's;
-    - domain clearances to the reference solver's own guidelines, not QES's shallow top;
+    - guideline-domain runs are the physical reference; the extra E-after SW run uses QES-sized
+      boundaries for a paired domain-error comparison, not as the authoritative reference;
     - mesh and iteration checks, with vertical as well as pedestrian samples;
     - up to six refinements, chosen by geometry difficulty before any comparison.
   - If its uncertainty is comparable to a proposed gain, the conclusion is inconclusive.
@@ -1035,11 +1277,15 @@ M0d is done by this revision (below).
   - small and merged cells;
   - layers across H̄;
   - coarse cell counts with and without padding.
-- **Gate:** a case with split volume above 1 % is excluded at 4 m, and the result says so.
+- **Gate:** every split coarse cell must be representable by component-wise unknowns (P2.4); a case
+  with a split cell that is not is rejected at 4 m. There is no volume-percentage waiver either way.
+  Report each case's split-cell count and volume. On 2026-11-17 Case E had 255 split cells at
+  2 m → 4 m.
 - **If Case E is excluded:** the fast coarse line stops. Only the full-grid enhanced mode continues
   (M1b → M0a → M3 with the full grid).
 
-**M1b. Solver spike and kernel benchmark** (the feasibility gate)
+**M1b. Plain-start solver spike and kernel benchmark** (a feasibility screen, not proof; it runs on the
+full fine grid, not the coarse grid)
 
 - **Grid:** E5a's binary-mask operators on the full fine grid, with no FAVOR, on `dense-canopy-0` and
   Case A. It runs on `main` through the M-setup adapter.
@@ -1051,20 +1297,36 @@ M0d is done by this revision (below).
   - the convergence rate ρ.
 - **Kernel benchmark:** compile the leading arm's step (numba or a small C++ kernel), and time it per
   step on 0.3–0.6 M cells at 4 threads.
-- **Gate:** projected coarse stage = (steps from a plain start, scaled to Case E by cells across the
+- **Screen:** projected coarse stage = (steps from a plain start, scaled to Case E by cells across the
   domain) × measured seconds per step.
   - Target: ≤ 3 s.
-  - Limit: ≤ 8 s, which keeps the 20 s total.
+  - Limit: ≤ 8 s as a screening allocation within the 20 s total.
+  - This is an extrapolation from binary masks, not measured coarse feasibility. Record excluded
+    costs: FAVOR, merging, second-order corrections, padding, hierarchy setup/rebuilds and transfer.
+    M1c measures their effects and M4 alone establishes the integrated native budget.
 - **If it misses:** there is no fast momentum mode. The line continues only as the enhanced mode (P2.9)
   or stops; if it stops, P3 is considered.
 
-**M1c-native. Exact face fluxes** (research build only)
+**M1c-hook. QES-Turb on a supplied velocity field** (research build only; before M1c)
 
-- Expose QES's face velocities and stencil coefficients after the solve, as the reference patch's
-  `_solve_experiment(export_projection=True)` and `_geometry_experiment()` did.
-- Build it in a research build that never ships (no policy identity change on `main`).
-- **Done when:** restricting the exported fluxes gives a coarse divergence equal to the fine residual to
-  round-off in the interior coarse cells.
+- **Add** a research-build entry point that runs QES-Turb, with a given `Turbulence` setting, on a
+  supplied cell-centre velocity field over a prepared geometry. It returns the same turbulence fields as
+  `WindResult.turbulence`.
+- **No shipping:** build it in a research build that never ships, so `main`'s policy identity is
+  unchanged.
+- **Parity test:** feed back the velocity of an ordinary `wind.run` result. The returned k and stress
+  must match that run's turbulence bitwise in both precisions. Test it on `empty-check`,
+  `dense-canopy-0` and one AIJ case.
+- **Done when:** the parity test passes and K_T can be computed for M0a, M0b and the Python candidate.
+
+**M1c-native. Exact face fluxes** (research build only; for arm AΔ only)
+
+- **When:** only after A0 has passed M1c, and only if AΔ is to be tried under G11.
+- **What:** expose QES's face velocities and stencil coefficients after the solve, as the reference
+  patch's `_solve_experiment(export_projection=True)` and `_geometry_experiment()` did.
+- **Where:** build it in a research build that never ships (no policy identity change on `main`).
+- **Done when:** restricting the exported fluxes gives a coarse divergence equal to the fine residual
+  to round-off in the interior coarse cells.
 
 **M1c. A coarse prototype in Python** (in `research/momentum/`, no native change on `main`)
 
@@ -1074,33 +1336,40 @@ M0d is done by this revision (below).
   - the chosen solver, with second-order advection;
   - prolongation;
   - the fixed-flux re-projection.
-- **Arms:** AΔ and A0 (P2.8).
+- **Arms:** implement and verify A0 first, then AΔ (P2.8), which needs M1c-native.
+- **Topology:** component-wise unknowns for split coarse cells (P2.4), with the connectivity tests
+  listed there.
 - **Unit tests:**
-  - restriction is exact: the coarse divergence of R(u_diag) matches the fine residual to round-off in
-    the interior coarse cells;
+  - (AΔ, with M1c-native) restriction is exact: the coarse divergence of R(u_diag) matches the fine
+    residual to round-off in the interior coarse cells;
   - the prolongation preserves the flux identity;
   - FAVOR operators:
-    - divergence and gradient are adjoint with area fractions (D = −Gᵀ);
-    - a uniform stream past a plate aligned with the flow gets no drag;
+    - the weighted adjoint identity in P2.7, including stretched and merged cells;
+    - a uniform stream parallel to a plate gets zero subgrid **form** drag (wall shear may remain);
     - a manufactured solution with fractional cells;
     - with 0/1 fractions, the new operators reproduce E5a bitwise;
   - a fully resolved building receives zero subgrid drag (T2);
-  - the empty domain gives Δ = 0 exactly, and preserves the profile (T3);
+  - the empty-domain discrete RHS cancels to 1e-12 relative in float64 and preserves the profile
+    within 1e-6 U_ref over 100 steps; a separately supplied zero Δ passes the bitwise no-op test;
   - K is invariant to U_ref;
-  - a no-op test: Δ = 0 returns u_diag bitwise, with zero re-projection sweeps;
+  - a no-op test: supplied Δ = 0 returns u_diag bitwise, with zero re-projection sweeps;
   - every linear solve's true residual is checked (T6).
 - **Mechanism tests, against M0a:**
   - the three top treatments (P2.4), on `tower60-0` and Case E-after SW;
-  - a 2 m grid-origin shift of the geometry;
+  - the 0, 1, 2, 3 m origin-shift and translation-force matrix in P2.4;
   - upwind against second-order advection, reporting ν_num / ν_t in canopy cells;
   - restricted ν_t from M0a against coarse ν_t in canopy cells;
   - the 4 m re-verification of T5: the coarse field against R(M0a) at the receptors.
 - **Gates:**
-  - the receptor vector RMS difference from M0a is at most 25 % of the diagnostic field's own
-    difference, or at most 0.02 U_ref;
+  - final coarse accuracy target: receptor vector RMS difference from M0a is at most 25% of B0's
+    difference from M0a, or at most 0.02 U_ref. Record this before M2 at C_d = 2.0; for cases with
+    unresolved walls it is an M2 exit gate, not a prerequisite that prevents the declared drag fit.
+    Wholly resolved mechanisms must pass it in M1c;
   - the origin shift changes receptor K by at most 0.02 at p95;
-  - the step count stays within M1b's feasible budget;
-  - at least 90 % of Δ retained (AΔ);
+  - measured coarse iteration work stays within M1b's screened allocation, with all added costs
+    recorded; integrated native timing remains M4's gate;
+  - the P2.7 vector transfer-error and prescribed-flux gates for the relevant arm;
+  - the P2.4 topology and translation-force gates, and P2.5 momentum-budget gate;
   - the connectivity audit is reported.
 - **Trigger:** if the coarse ν_t is more than 2× below the restricted M0a value in canopy cells, no
   drag law can fix it. Go to the k–ℓ variant (P2.5) instead of M2.
@@ -1115,14 +1384,33 @@ M0d is done by this revision (below).
   - tiles of the non-AIJ `industrial_residential` geometry (`tools/urban_wind_cases.py`), which H05
     allows for training. The three H09 families (`perimeter_neighbourhood`, `slab_estate`,
     `mixed_downtown`) stay out.
-- **Fit:** one C_d, so that the coarse solution matches R(M0a) in receptor and plane vector RMS.
-- **Identifiability:** report the objective against C_d. A flat curve means C_d is not identified, and
-  the result says so.
+- **Fit:** one C_d in [0, 4]. Minimise the equal-case mean of
+  J_case = 0.5 (receptor vector RMS/U_ref)^2 + 0.5 (fluid-volume-weighted plane vector RMS/U_ref)^2,
+  measured against R(M0a). Sample 41 equally spaced C_d values, then bounded scalar minimisation
+  between the neighbours of the best sample, tolerance 1e-3. Ties within 1e-6 in J choose smaller C_d.
+  Use a common declared receptor set, fine reference and numerical tolerances for every fit.
+- **Identifiability:** report the complete scalar scan. Define near-minimal coefficients by
+  J ≤ J_min + max(0.01 J_min, 1e-6). If this set spans more than 1.0 in C_d, label the fit weakly
+  identified; use the smallest minimiser under the tie rule and report predictions at both endpoints.
+  All coarse-accuracy gates must hold at both endpoints, otherwise the fit is inconclusive.
 - **Freeze** the value afterwards.
 - **Gate:** one C_d serves all cases within the M1c tolerance.
-- **If no single value does:** use the scale-aware form declared now. C_d becomes a function of λ_f and
-  of the unresolved fraction of frontal area, fitted once and frozen. Array RANS shows sectional drag
-  varying with λp and height (Santiago et al. 2008 [verify]), so this is the likely outcome.
+- **If no single value passes:** the only fallback is
+  C_d = clip(c0 + c1 λ_f + c2 f_unresolved, 0, 4), with c0 ∈ [0,4] and c1,c2 ∈ [−4,4].
+  Define λ_f = (A_x,total + A_y,total)/(2 Δx Δy), using half-opposing-face projected areas over the
+  whole building column; f_unresolved is the unresolved share of that same total area in the column
+  (zero when there is no area). These geometry-only column values apply at every occupied height.
+  This is an empirical numerical closure, not a coefficient claimed from a paper.
+  Minimise the same J with bounded least squares from the fixed 27 starts
+  c0 ∈ {0,2,4}, c1,c2 ∈ {−4,0,4}; choose the lowest objective, ties within 1e-6 by smallest coefficient
+  norm then lexicographic order. Use ftol = xtol = gtol = 1e-6 and max_nfev = 200 for every start;
+  failed solves are invalid trials, not zero residuals. Record all fits and bound hits. Define the
+  near-minimal set by the same objective tolerance; test all resulting fitted parameter vectors on
+  the fitting and omitted families. If any fails the accuracy gate, identifiability is inconclusive.
+- **Generalisation:** leave out each geometry family in turn (large arrays, small arrays, real tiles),
+  refit on the others, and require the M1c receptor-error gate on the omitted family. Repeat the
+  translation-force gate after fitting. Only then fit once to the complete training set and freeze.
+  If either declared law fails, stop the coarse closure line; do not add features after seeing AIJ.
 
 **M3. AIJ screen** (Python, overnight)
 
@@ -1130,33 +1418,12 @@ M0d is done by this revision (below).
   - Case E at SW, SSW, E and WSW in both states, and Case D at three directions: 11 runs (F11). These
     are the four directions whose measured K changes most between the states.
   - Cases A and B at their measured directions; B's inferred V-sign flip applies.
-- **Gates, F11's H11a in full,** with baselines recomputed on this subset:
-  - Case E:
-    - ΔK MAE at least 20 % below the baseline;
-    - |mean ΔK bias| ≤ 0.05;
-    - balanced sign accuracy ≥ 0.82;
-    - strongest-speed-up recall ≥ 0.70 (the tower metric);
-    - |FB| ≤ 0.2 for Case E before;
-    - median per-direction R ≥ 0.6 in both states.
-  - Case D split fibre: R ≥ 0.55, and median angle error ≤ 25°.
-  - P2.11's acceptance, including R and slope (T7) and the fetch test.
-  - Cases A and B are reported per region (upwind, side, wake), with no gate. They serve as mechanism
-    evidence.
-- **Metric definitions** (`QES_PHYSICS_MODEL_EXPERIMENTS.md` §3.4).
-  - **Balanced sign accuracy:** on measured clear changes |ΔK| > 0.04, the mean of the recall of
-    increases and the recall of decreases. A predicted zero counts as wrong. The full-matrix baseline
-    is 0.768.
-  - **Strongest-speed-up recall:** per direction, the overlap between the ten largest measured positive
-    changes and the ten largest predicted changes (fewer where fewer increases were measured), with
-    ties broken by probe id, macro-averaged over directions.
-- **Observables.**
-  - Gates use the raw mean-vector output.
-  - Against the thermistors, they are labelled a mismatched observable. The thermistor operator H (P0)
-    and √(U² + 2k), with k from QES-Turb on the final field, are reported beside them.
-- **Uncertainty.**
-  - Paired intervals come from resampling spatial groups and directions, keeping before/after pairs and
-    mirrored D copies together.
-  - A threshold crossing whose interval spans zero is inconclusive, not a pass.
+- **Gates:** P2.11 G1–G6 on the declared subset, with both B0 and B1 recomputed. The canonical
+  observable, uncertainty protocol and fallback apply without changes. Case A/B regional evidence
+  has no gate at M3; their overall non-inferiority gate is applied at M6.
+- **Scope:** this four-direction E screen is conditional on directions selected using measured changes;
+  it is development evidence, not independent validation. Freeze the candidate before full M6 scoring.
+
 - **Comparators.**
   - **Full grid:** the M0a solver on the same runs and the same QES-sized domain, which splits the error
     into closure error and coarse-transfer error (estimate: a 1–2 day campaign).
@@ -1172,15 +1439,18 @@ M0d is done by this revision (below).
   | passes, ≈ full grid | passes | — | Go native (M4). |
   | fails | passes | — | Fix the transfer, using Tóth–Roe prolongation or near-ground fine smoothing. Alternatively, use the full grid as the enhanced mode, or 2 m coarse cells under 1 m runs. |
   | fails | fails | passes | The closure or the resolution is at fault. Try the one declared variant, the k–ℓ model (P2.5). If that also fails, the momentum line stops, and P3 is considered. |
-  | fails | fails | fails the absolute gates | The gates exceed steady RANS. Score by **gap closure** instead: momentum passes if it closes ≥ 50 % of the baseline-to-RANS gap in ΔK MAE and in strongest-speed-up recall, without breaking the guardrails (P2.11). |
+  | fails | fails | misses the tower-change gates | Apply only P2.11's defined external-reference fallback. A non-positive or uncertain RANS gap is inconclusive; it cannot pass. Other accuracy gates remain required. |
 
 **M4. Measured native cost** (before integration)
 
 - **Build** the coarse step kernels in C++ with OpenMP, in a separate research extension, so that
   `src/qes_core` is untouched. M1b's kernel is the starting point.
 - **Measure** the integrated coarse stage, transfer and re-projection end to end, under the timing
-  protocol at 4 threads.
-- **Gate:** the measured Case E total is at most 12 s, and at worst 20 s.
+  protocol at 4 threads. Prototype the fixed-flux native projection in the research build before
+  timing; M5 exposes the tested entry point in the shipping API. Include final QES-Turb, hierarchy
+  construction/rebuilds and all geometry/transfer work, without double-counting diagnostic turbulence.
+- **Gate:** 12 s is the target; ≤ 20 s is the hard fast-mode limit under P2.9's cold and warm
+  timing protocol. Record a target miss explicitly. Only a total above 20 s invokes enhanced mode.
 - **If it misses:** offer momentum only as an explicit enhanced mode under the 60 s accuracy-for-time
   rule (P2.9). It is never presented as the fast mode.
 
@@ -1202,17 +1472,19 @@ M0d is done by this revision (below).
 - **Matrix:** the full validation, `validation/run_full_validation.py`: Cases A–E, 46 runs at 2 m and 46
   at 1 m.
 - **1 m schedule:** a two-level start where needed (H04c in `CLAUDE_WIND_EXPERIMENTS.md`).
-- **External reference:** compare with M0b.
-  - The gate is within 0.05 of RANS in per-direction R.
-  - A plane RMS difference of at most 50 % of the diagnostic field's (H04b).
+- **External reference:** report per-direction R versus measurements alongside M0b and the plane
+  vector RMS difference from M0b relative to B0 and B1. These are diagnostics; G1–G11 are the sole
+  accuracy gates. Do not introduce an additional near-RANS gate here.
 - **Held-out transfer set, H09:** the `perimeter_neighbourhood`, `slab_estate` and `mixed_downtown`
   benchmark geometries (`tools/urban_wind_cases.py`), each as is and with one added tower on a clear
   site recorded in advance.
   - **Runs:** 0°, 90°, 225° and 270°; 24 RANS runs generated from M0b onward.
   - **Freeze rule:** predictions are frozen before any error is viewed, and the set is consumed for that
     candidate once viewed.
-  - **Gates:** ΔK MAE against RANS falls by ≥ 20 %, macro-averaged, with no family worse; strongest-
-    speed-up recall rises by ≥ 0.10 in every family.
+  - **Gate:** G8 in P2.11, against both B0 and B1, on matched mean-vector observables.
+- **AIJ qualification:** apply G1–G7 to the full matrix at each resolution separately. Do not pool 1 m
+  and 2 m results. A configuration must pass at every resolution it is offered at. G9 alone governs
+  default changes; experimental qualification does not change defaults.
 - **Cost:** native end-to-end timing against P2.9, under the timing protocol.
 - **Reporting:** the results, including failures, are written up.
 
@@ -1228,13 +1500,13 @@ M0d is done by this revision (below).
 | Subgrid mixing is missing on the coarse grid | M1c: coarse ν_t more than 2× below restricted M0a | The k–ℓ variant, not a harder C_d fit |
 | The near-ground inflow is inconsistent (§3.5) | Over-sheltering in the empty-domain or isolated-building tests, as in prototype A | Decision 5's ground z0; the ambient source keeps the profile; the k–ℓ variant uses the measured k |
 | C_d does not transfer from the fitting set to Case E | M2's objective is flat, or C_d differs between the block sizes | The declared scale-aware form; small-block and real-geometry tiles in the fitting set |
-| Grid-origin sensitivity | M1c: origin shift changes K by more than 0.02 at p95 | Per-axis subgrid areas (P2.4); if that is still too sensitive, report it as numerical uncertainty |
+| Grid-origin sensitivity | M1c origin or force-spread gate fails | Block M2; repair the geometry/operator or use the full-grid fallback. Reporting uncertainty does not waive the gate |
 | The domain top distorts the tower flow | M1c: the closed top is more than 0.01 U_ref from the padded one | Open top or coarse-only padding (P2.4), counted in the budget |
 | No steady state exists (shedding behind towers) | The residual plateaus and the receptors oscillate | Report the run as unconverged, with the oscillation amplitude. The coarse grid and the limiter's damping make this less likely. |
-| A 4 m grid cannot represent Case E's streets | The M1a connectivity audit fails | Exclude and flag the case. Fallback: the full grid as the enhanced mode. |
-| The re-projection undoes the correction | Less than 90 % of Δ retained | Tóth–Roe prolongation |
+| A 4 m grid cannot represent Case E's streets | A split coarse cell cannot be given component-wise unknowns (Case E has 255 split cells at 2 m → 4 m) | Component-wise unknowns (P2.4); reject the representation only where they fail, and flag the case. Fallback: full-grid enhanced mode. |
+| The re-projection changes the coarse solution | P2.7 vector transfer-error gate fails | Tested divergence-preserving prolongation extension, or full-grid enhanced mode |
 | Fine Röckle detail contradicts the coarse flow | Many receptors carry the reversal flag | The damping variant, or A0 (P2.8) |
-| The gates exceed what steady RANS achieves | M0b fails the absolute M3 gates | Gap-closure scoring, fixed before M0b results (M3) |
+| This external reference misses tower gates | M0b fails the tower-change gates | P2.11 fallback only with positive, uncertainty-resolved reference gaps; otherwise inconclusive |
 | A silent linear-solver failure | A solver reports success with a large true residual | The true-residual check (T6) |
 
 #### P2.14 Out of scope
@@ -1274,24 +1546,28 @@ shear stress at the canyon top and the friction on the walls and floor (Soulhac,
    score, as in §1.1 and P2.5.
 2. **Report every configuration run,** not the best one. This document reports all 12 of prototype A,
    with the ranges over all of them.
-3. **Separate development and held-out data.**
-   - **Development:** Cases D and E. **Held out:** Case C (all heights) and Cases A/B.
+3. **Separate development, previously inspected validation and unseen data.**
+   - **Development:** Cases D and E. **Previously inspected validation:** Case C (all heights) and
+     Cases A/B, reserved from further physical selection. Historical “held out” labels describe the
+     earlier experiments, not newly unseen evidence. Only frozen H09 and new measurement campaigns
+     can supply new independent evidence.
    - **What counts as selection:** choosing a physical constant, a closure or a model variant by its
      agreement with AIJ measurements. Selection is allowed on the development cases only.
-   - **Allowed on held-out cases:**
+   - **Allowed on previously inspected validation cases:**
      - numerical choices judged by convergence, cost or agreement with a reference solution of the same
        equations, such as P2's use of Case A in M1b, M0a and M1c, or M2's upscaling, which uses no AIJ
        data;
      - mechanism tests that are reported and not tuned against.
    - **History:** earlier work reported these cases (for example the Case C row in
      `docs/tall-buildings.md`), but its records say it chose its variants on Cases D and E.
-4. **What counts as an improvement.** A change counts only if it improves the held-out set and worsens
-   no development case beyond its bootstrap interval. q is reported together with R, slope, bias and the
-   reference models.
+4. **What counts as an improvement.** Apply P2.11 G1–G11: significant target gains, explicit
+   non-inferiority margins and the reserved Case C macro gain. A/B need non-inferiority, not a
+   significant q gain. Report q together with R, slope, bias and both shipped comparators.
 5. **A gain in one case with losses in others is a compensating error,** not progress.
 6. **Mechanism tests come before aggregate scores:** the homogeneity test, the fetch stratum, tower ΔK,
    the D angle trend, and the A/B wake.
-7. **No default changes without independent data:** D2, and H09 in M6.
+7. **No default changes without independent measurements:** decision 6 and G9. H09 tests transfer
+   against a numerical reference; it is not a substitute for unseen measurements.
 8. **Gates and decision tables are fixed before results,** as in M3, and are not weakened after viewing
    results.
 
@@ -1350,15 +1626,16 @@ uv run --frozen --no-sync python -c "import sys; sys.path.insert(0, 'research/mo
 |---|---|---|---|---|
 | 1 | Commits of decision 2 | – | Done 2026-11-17: P0, then the plan with the research folders, on `main`, not pushed | – |
 | 2 | P1a: the QES-Turb k check (P1a) | – | The report line and its unit test exist; the values are recorded in this file | ~1 day |
-| 3 | M-setup: dependency group, geometry adapter, rewritten operator tests, smoke run (P2.12) | – | M-setup's "done when" | 2–3 days |
+| 3 | M-setup: adapter, dependencies, operator/source tests, acceptance manifest/evaluator with the noise calibration, smoke run | – | M-setup's "done when" | ~1–2 weeks |
 | 4 | M0b: external RANS reference (P2.12). It needs a cluster and OpenFOAM or IBOFlow | – | 11 runs plus Case A and E-after SW (guideline domain) in the harness | weeks, external compute |
 | 5 | M0c and M1a: timing re-baseline and geometry audit (P2.12) | 3 for M1a's coarse counts | Their reports, and M1a's gate | ~1 week |
 | 6 | Canopy reference data for P2.11 test 3 | – | See below | ~1–2 days |
-| 7 | M1b: solver spike and kernel benchmark, the feasibility gate | 3, 5 | M1b's gate met or failed | ~1–2 weeks |
+| 7 | M1b: plain-start solver spike and kernel benchmark, a feasibility screen | 3, 5 | M1b's screen met or failed; excluded costs recorded | ~1–2 weeks |
 | 8 | P1b: R11 in native code, batched with M5 if the momentum line reaches it | 2 | P1b tests pass; re-qualified; version bumped | 2–4 days with re-qualification |
 
-After task 7, P2 continues in its own order: M0a, M1c-native, M1c, M2, M3, then M4, M5 and M6
-(P2.12). Each step's gate decides whether the next one starts.
+After task 7, P2 continues in its own order (P2.12): M0a, M1c-hook, M1c with A0, M2, M3, then M4,
+M5 and M6. M1c-native and arm AΔ follow only if A0 passes M1c and AΔ is tried under G11. Each step's
+gate decides whether the next one starts.
 
 **Task 6, data for P2.11 mechanism test 3.**
 
@@ -1389,6 +1666,12 @@ measurements.
 - **R11's numbers** predate 0.1.0b5.
 - **E5a's numbers** in P2.3 come from its report in the git-ignored archive, and its tests were lost.
 - **The QES start** on `main` is approximate until M1c-native.
+- **K_T** for fields produced outside a dtcc-qes solve is unavailable until M1c-hook.
+- **The calibrated non-inferiority margins** come from B1 − B0 sampling noise on 2 m runs. They are
+  frozen before any P2 score, and they bound sampling noise only, not model or instrument error.
+- **New revision-5 thresholds** (including force spread, fetch, slope and arm selection) are
+  prospective engineering acceptance choices, not measured uncertainty bounds or literature claims.
+  Freeze them in the manifest; failures require reporting or a separately versioned future study.
 - **References:** page numbers are from memory, and "[verify]" marks references not yet checked.
 
 **References.**
@@ -1457,3 +1740,51 @@ From an independent read of revision 2 by someone without the context:
   - the H09 transfer set;
   - the M2 fitting set.
 - **§9 renumbered** for the merged work.
+
+
+## 12. Changes in revision 5: implementation contracts and gate reconciliation
+
+Requested plan revision before implementation, 2026-11-17. Decisions 1–6 remain; the following
+prospective specifications supersede conflicting wording in revision 4 and the archived momentum plan.
+No P2 result or score was used to choose these changes.
+
+- Correct the setup to request wall-distance mixing explicitly; exported ℓ already includes κ.
+- Implement A0 first; require a quantified development-set advantage before adopting AΔ.
+- Reject every coarse cell that joins disconnected fluid components, with no volume-percentage waiver.
+- Define frontal-area counting, wall shear, force budgets, translation tests and the fitted drag laws.
+- Construct ambient forcing from the empty-domain discrete residual and audit its urban momentum input.
+- Specify weighted operators, vector transfer errors, boundary compatibility and measured projection cost.
+- Consolidate accuracy gates in P2.11: matched primary observables, both shipped comparators, one
+  bootstrap protocol, explicit non-inferiority/slope/fetch thresholds and guarded RANS-gap fallback.
+- A/B require non-inferiority only at M6; C requires a macro q gain with each height protected.
+  A/B/C are previously inspected validation data. New measurements still gate default changes.
+- Distinguish M1b extrapolation from M4 measured feasibility and soften causal claims about fetch.
+- Add the versioned acceptance manifest/evaluator to M-setup. Historical evidence tables are unchanged.
+
+## 13. Changes in revision 6: amendments after a measured review
+
+These come from `TRANSPORT_FIELD_PLAN_REV5_REVIEW.md` (2026-11-17), agreed by the maintainer the same
+day. The review measured stored data only: no P2 result exists, and none was used.
+
+- **R1, topology.** The rule "never join separated fluid" is kept and is met with component-wise
+  unknowns for split coarse cells, in M1c. A case is rejected only where that fails.
+  - Revision 5 rejected any split cell outright. Case E has 255 such cells at 2 m → 4 m (0.12 % of the
+    volume below about 2 H̄), so that rule would have stopped the fast coarse line at M1a.
+- **R2, non-inferiority.** G5's stated margins now apply to the point estimate. The interval must stay
+  inside the larger of the stated margin and the B1 − B0 noise half-width, which M-setup measures and
+  freezes before any P2 score.
+  - Measured half-widths on Case E: about 0.06–0.07 in R and 0.08–0.09 in q. Revision 5's
+    whole-interval rule failed even two equally scoring models.
+- **R3, observables.** The absolute gates (G2, G4) use mean-vector K, for which their thresholds were
+  set. The relative and non-inferiority gates (G1, G5, G7, G10, G11) must pass under both K and K_T.
+  G6 stays scalar-against-scalar.
+  - K_T rests on an unvalidated QES-Turb k.
+  - K_T could not be computed for fields produced outside a dtcc-qes solve; M1c-hook now adds a
+    research-build "QES-Turb on a supplied field" entry point with a parity test.
+- **R4, order.** M1c-hook comes before M1c. The face export (M1c-native) is needed only for arm AΔ, so
+  it is deferred until A0 has passed M1c and AΔ is tried under G11.
+- **Smaller points:**
+  - the translation test's references are at 1 m or finer (28 M0a runs, budgeted);
+  - M1b is renamed the plain-start solver spike;
+  - P2.0 lists A0 and M2 as needing no native change;
+  - M-setup is estimated at 1–2 weeks and includes the noise calibration.
