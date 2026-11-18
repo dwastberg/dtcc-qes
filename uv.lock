@@ -691,6 +691,9 @@ dev = [
     { name = "pytest" },
     { name = "scikit-build-core" },
 ]
+momentum = [
+    { name = "pyamg" },
+]
 reference = [
     { name = "netcdf4" },
 ]
@@ -715,6 +718,7 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "scikit-build-core", specifier = ">=0.12" },
 ]
+momentum = [{ name = "pyamg" }]
 reference = [{ name = "netcdf4", specifier = ">=1.7.5.1.post1" }]
 validate = [
     { name = "ezdxf", specifier = ">=1.4.5" },
@@ -2203,6 +2207,28 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/04/78/0acd37ca84ce3ddffaa92ef0f571e073faa6d8ff1f0559ab1272188ea2be/psutil-7.2.2-cp36-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b58fabe35e80b264a4e3bb23e6b96f9e45a3df7fb7eed419ac0e5947c61e47cc", size = 148266, upload-time = "2026-01-28T18:15:31.597Z" },
     { url = "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl", hash = "sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988", size = 137737, upload-time = "2026-01-28T18:15:33.849Z" },
     { url = "https://files.pythonhosted.org/packages/8c/c7/7bb2e321574b10df20cbde462a94e2b71d05f9bbda251ef27d104668306a/psutil-7.2.2-cp37-abi3-win_arm64.whl", hash = "sha256:8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee", size = 134617, upload-time = "2026-01-28T18:15:36.514Z" },
+]
+
+[[package]]
+name = "pyamg"
+version = "5.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/71/9d/099c69dbde77ea34cc483bba8655847e8fb553a021da68f25bc0f4be45ff/pyamg-5.4.1.tar.gz", hash = "sha256:b5829ce39687655ce68db4415c93ee171056bb4e41e7b798ef4e6e9f9f93beae", size = 4166930, upload-time = "2026-10-30T16:41:34.908Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0e/fb/143b6a89c66d3cccb61fd660d5dfa6975f2b34e93648c8ba8415ef2da4b6/pyamg-5.4.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:d33ef24262002583825e4d64b18c5f532780efa012057c58441353558c51b377", size = 2173154, upload-time = "2026-10-30T16:41:15.814Z" },
+    { url = "https://files.pythonhosted.org/packages/61/8f/3bc51376b987876645959b659daca34fa3c42d3b76b756b6c74a2b33935a/pyamg-5.4.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:dc116b69dded020081a830b481b9429daae4754a8e3a70fb02133f81de3b5dc7", size = 2169136, upload-time = "2026-10-30T16:41:17.96Z" },
+    { url = "https://files.pythonhosted.org/packages/33/11/892187db57dd5c30a6924f0d21d6e489b97606043b02aee69262d4ff1211/pyamg-5.4.1-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e3189f1c0272b656be9467e9deadbc0b7d7fe7b70a4673a3518d0c6d3a78d79b", size = 2391005, upload-time = "2026-10-30T16:41:19.98Z" },
+    { url = "https://files.pythonhosted.org/packages/93/11/0d82d935833b210c53c7c27dc405430ffc7d432e72896e3325653966ebab/pyamg-5.4.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:7d0201edd541d928f71936474ec717ebdc32517b87807b40aea27b5b80c29ed9", size = 3459186, upload-time = "2026-10-30T16:41:21.855Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/fa/1dc34191692817ba5fc8a6eedae7cce9d45e09f7e317bf7e4242e24ce0d0/pyamg-5.4.1-cp313-cp313-win_amd64.whl", hash = "sha256:f5a1b5c3c31480735b5060bc40f73703456700467ad169f3bf97821a84eac3e7", size = 2096710, upload-time = "2026-10-30T16:41:23.856Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/12/ef2f10bacec01e4febf568d12e401d7488b63d28d6ad59af5953c35ae14a/pyamg-5.4.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:74a55e4b5053e9890ee9afe61fcc5e3d81757add39ac9f3d8ea211c86b461bab", size = 2173845, upload-time = "2026-10-30T16:41:25.58Z" },
+    { url = "https://files.pythonhosted.org/packages/61/44/b8243a387d951821e863e3a764b971d30a4f9d0b0b012ad960b2820de423/pyamg-5.4.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:5c971d54735af4be4c0653a7be37e5c7bb59f3eef47addfaf346a3cce1e54cd8", size = 2170385, upload-time = "2026-10-30T16:41:27.408Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/39/b3c2eb3779a16ca481b1babcd4a465f5ae5bf237c922064832810e820c8e/pyamg-5.4.1-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2b56a96bc7f492ec49377ef537bd74f6ef7e53d8c39222dd8464f000f89d8441", size = 2391769, upload-time = "2026-10-30T16:41:29.386Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/b5/20a1b862b7cab90ce3f4e7640dd3137e9ddb2c3bb8b892b04d7d939937c2/pyamg-5.4.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:47a5befac3623fb129af8ac0100a0ff012bc4b7455c611dbcbb67c49958c3e74", size = 3459508, upload-time = "2026-10-30T16:41:31.034Z" },
+    { url = "https://files.pythonhosted.org/packages/28/d2/a6176b3ee2e50f03f885d8a1ad58ebe5fa904893b5254130267100b9cfdf/pyamg-5.4.1-cp314-cp314-win_amd64.whl", hash = "sha256:66a083c4f42d2735c22267f9cb38f1a8f46add355b0a77d29bc10c341ea6e9f7", size = 2133403, upload-time = "2026-10-30T16:41:33.152Z" },
 ]
 
 [[package]]

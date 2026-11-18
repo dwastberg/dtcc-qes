@@ -29,7 +29,6 @@ import shapely
 from . import case_ab, case_e, cityutil, metrics, sampling, tables
 from . import case_c as case_c_geometry, case_d as case_d_geometry  # compare.case_c/case_d are functions
 from shapely import STRtree
-from shapely.geometry import LineString, Point
 
 from .conventions import AB_LABEL, flow_vector
 from .runspec import RunSpec
@@ -195,14 +194,20 @@ def upwind_fetch(points_xy, directions, polygons, limit=FETCH_LIMIT) -> np.ndarr
     it meets no building within that distance. Every building counts, whatever its
     height, because the probes are at 2 m and every building is taller.
     """
+    polygons = np.asarray(polygons, dtype=object)
     tree = STRtree(polygons)
+    points_xy = np.asarray(points_xy, dtype=np.float64).reshape(-1, 2)
     out = np.full((len(points_xy), len(directions)), float(limit))
     for d, direction in enumerate(directions):
         upwind = -flow_vector(direction)
-        for i, (x, y) in enumerate(points_xy):
-            ray = LineString([(x, y), (x + limit * upwind[0], y + limit * upwind[1])])
-            for j in tree.query(ray, predicate="intersects"):
-                out[i, d] = min(out[i, d], Point(x, y).distance(polygons[j].intersection(ray)))
+        # Plane diagnostics query millions of cells; bound temporary geometry memory.
+        for start in range(0, len(points_xy), 8192):
+            xy = points_xy[start:start + 8192]
+            rays = shapely.linestrings(np.stack([xy, xy + limit * upwind], axis=1))
+            i, j = tree.query(rays, predicate="intersects")
+            hits = shapely.intersection(rays[i], polygons[j])
+            distance = shapely.distance(shapely.points(xy[i]), hits)
+            np.minimum.at(out[:, d], start + i, distance)
     return out
 
 

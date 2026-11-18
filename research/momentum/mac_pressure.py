@@ -33,6 +33,16 @@ class Grid:
         self.open=(u,v,w)
         self.volumes=np.broadcast_to(self.dx*self.dy*self.dz[:,None,None],self.fluid.shape)
 
+    def face_volumes(self):
+        """Physical dual volumes, including half widths on external faces."""
+        nz,ny,nx=self.fluid.shape
+        wx=np.r_[.5*self.dx,np.full(nx-1,self.dx),.5*self.dx]
+        wy=np.r_[.5*self.dy,np.full(ny-1,self.dy),.5*self.dy]
+        wz=np.r_[.5*self.dz[0],np.diff(self.z),.5*self.dz[-1]]
+        return (np.broadcast_to(self.dz[:,None,None]*self.dy*wx[None,None,:],self.open[0].shape),
+                np.broadcast_to(self.dz[:,None,None]*self.dx*wy[None,:,None],self.open[1].shape),
+                np.broadcast_to(wz[:,None,None]*self.dx*self.dy,self.open[2].shape))
+
     def zeros(self):return tuple(np.zeros(a.shape,dtype=float) for a in self.open)
 
     def centers(self,faces):
@@ -53,9 +63,10 @@ class Grid:
         return u,v,w
 
 
-class Pressure:
-    def __init__(self,grid,flow,*,build_hierarchy=True):
-        begin=perf_counter();self.grid=grid;self.flow=np.asarray(flow,dtype=float)
+class BoundaryConditions:
+    """The shared flux boundary masks; construction needs no pressure matrix."""
+    def __init__(self,grid,flow):
+        self.grid=grid;self.flow=np.asarray(flow,dtype=float)
         self.outlet=tuple(np.zeros_like(a,dtype=bool) for a in grid.open)
         for a,axis in enumerate((2,1)):
             for side in (0,-1):
@@ -67,6 +78,11 @@ class Pressure:
             s=[slice(None)]*3
             for side in (0,-1):s[axis]=side;self.fixed[a][tuple(s)]=~self.outlet[a][tuple(s)]
             self.fixed[a][~grid.open[a]]=True
+
+
+class Pressure(BoundaryConditions):
+    def __init__(self,grid,flow,*,build_hierarchy=True):
+        begin=perf_counter();super().__init__(grid,flow)
         self.mapping=np.full(grid.fluid.shape,-1,dtype=np.int32)
         self.indices=np.flatnonzero(grid.fluid);self.mapping.ravel()[self.indices]=np.arange(len(self.indices))
         if not len(self.indices):raise ValueError('No physical fluid pressure cells')

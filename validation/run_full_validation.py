@@ -38,6 +38,7 @@ from matplotlib.patches import Rectangle
 
 from archive_results import archive_results
 from aij import campaigns, case_ab, case_c, case_d, case_e, cityutil, compare, metrics, report, runner, tables
+from aij import turbulence_check
 from aij.execution import execute
 from aij.conventions import AB_LABEL, C_ANGLES, C_STATES, D_LABELS
 from aij.report import BUILDING, DIVERGING, GRID, INK, INK_SECONDARY, MISSING, SERIES, SURFACE
@@ -265,6 +266,7 @@ def score_table(comps: dict) -> list[str]:
 
 def feature_lines(by_resolution: dict, comps: dict) -> list[str]:
     lines = ["Flow features"]
+    lines += turbulence_check.report_lines(by_resolution, RUNS)
     for case in ("A", "B"):
         b = case_ab.b(case)
         in_b = lambda v: "none" if v is None else f"{v / b:.2f}"

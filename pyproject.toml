@@ -54,6 +54,9 @@ validate = [
     "matplotlib>=3.11.2",
     "xlrd>=2.0.2",
 ]
+momentum = [
+    "pyamg",
+]
 
 [tool.pytest.ini_options]
 # Frozen study sources are audit inputs, not additional test suites.

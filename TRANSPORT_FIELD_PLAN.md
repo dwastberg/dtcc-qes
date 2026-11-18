@@ -14,9 +14,16 @@ This file governs over the archived plans; P2.11 is the sole accuracy-gate speci
 
 - **Prototype A:** done and rejected as a correction method. Its code is in `research/transport_field/`.
 - **P0:** done in `validation/`.
-- **P1:** not started.
-- **P2:** not started. §4 specifies the experiments and their gates; feasibility and accuracy remain
-  unproven. Its starting code is in `research/momentum/`.
+- **P1a:** done 2026-11-17; the current approach-k ratios are recorded below. **P1b:** not started.
+- **P2:** M-setup in progress. A separate research-only native build now exports the complete
+  physical wall-distance mixing-length field with exact interior parity; its installed/shipping
+  counterpart is unchanged. The adapter-backed mechanism checks now run. Full research qualification
+  of 184 B0/B1 cases passes float64 stopping and covariance checks and restores all 33 K_T gaps.
+  Subsequent four-case pilots resolve the top and lateral inconsistencies and pass numerical
+  conservation over every physical fluid cell. The open boundary condition's inflow changes
+  and local re-entry remain for physical review; calibration is still inconclusive before
+  M-setup can pass. §4 specifies the experiments and their gates; feasibility and
+  accuracy remain unproven. Its starting code is in `research/momentum/`.
 - **Decisions 1–6 in §7:** agreed on 2026-11-17.
 - **Nothing in `src/` has changed.**
 
@@ -439,6 +446,28 @@ its ground wall model and reference u* are not tied to the inflow (§3.5). That 
   - If they differ by more than 0.05, record the new values as the current baseline, with the likely
     reason: QES-Turb changed in 0.1.0b5, §3.5. Do not tune anything to match.
 
+**P1a completed, 2026-11-17.** `validation/aij/turbulence_check.py` adds one line per case/state
+to the Flow features block, pooling eligible cells across all directions. Synthetic tests cover
+cell selection, log-height interpolation, independent normalisation, pooled medians and state/grid
+reporting. All 141 validation tests pass; the full report reused all 92 fingerprint-current runs
+and completed with no failures. `src/` is unchanged.
+
+| Case/state | Median ratio, 1 m grid | Eligible cells / directions | Median ratio, 2 m grid | Eligible cells / directions |
+| --- | --- | --- | --- | --- |
+| D | 0.306 | 95,796 / 3 | 0.251 | 23,650 / 3 |
+| E before | 0.188 | 1,027,090 / 16 | 0.166 | 251,023 / 16 |
+| E after | 0.188 | 1,027,090 / 16 | 0.166 | 251,023 / 16 |
+
+These supersede R11's 0.44 (D) and 0.31 (E) as the current baseline: the 1 m differences
+are −0.134 and −0.122, both larger than 0.05. QES-Turb's F3/F6 fixes in 0.1.0b5 are a likely
+contributor (§3.5); the historical upstream-probe population also differs from this specified
+whole-plane selection, so this comparison does not isolate the cause. No parameters were tuned.
+The grid dependence is retained explicitly for P1b's checks.
+
+Evidence: `research/transport_field/evidence/validation_summary_p1a_f8ff15e.txt`, including the
+native binary SHA-256 and the run fingerprint. The imported native identity is `df09ee9d`;
+every source hash in its CMake build manifest was checked against the current tree.
+
 **P1b. R11 in native code (decision 3: on `Turbulence`).**
 
 - A separate QES-Turb ground roughness.
@@ -496,18 +525,21 @@ this file governs. "[verify]" marks a reference that has not yet been checked.
   plan density 0.36, aligned, 0°), `tower60-0`, `wall-0` and `empty-check`, plus the canopy and tower
   matrices.
 - `reference/native-export-attempt-007.patch`: the unmerged native exports E5a used.
+- `native/full_domain_mixing.patch`, `native/build_research.py`: the isolated full-domain
+  wall-distance length export adopted during M-setup; `native/verify_research.py` checks parity/cost.
 - **Not preserved:** the 19 operator tests the E5a report mentions do not exist on disk.
 
 **What `main` provides without native changes.**
 
 - The solid mask: `WindResult.cell_flags`, with flags 0 and 2 solid.
 - `WindResult.z_faces`.
-- The closure length ℓ = 0.4 × wall distance: `WindResult.turbulence.mixing_length`, when the run
-  requests `wind.Turbulence(mixing_length="wall_distance")`.
+- The interior closure length ℓ = 0.4 × wall distance: `WindResult.turbulence.mixing_length`, when
+  the run requests `wind.Turbulence(mixing_length="wall_distance")`. Its physical lateral shell and
+  top layer are NaN on `main`; the isolated research build now supplies the full field.
 - The diagnostic velocity at cell centres.
-- **Enough for:** M1b and M0a, which run on a binary mask from a plain start. M1c's A0 arm and M2 also
-  need no native change: A0 restricts the ambient profile, not QES's fluxes, and its coarse operators
-  are built in M1c.
+- **With the research length export:** M1b and M0a can run on a binary mask from a plain start.
+  M1c's A0 arm and M2 need no further native geometry change: A0 restricts the ambient profile,
+  and its coarse operators are built in M1c.
 
 **What `main` lacks.**
 
@@ -522,7 +554,7 @@ this file governs. "[verify]" marks a reference that has not yet been checked.
 
 **Dependencies to add (M-setup).**
 
-- `pyamg`, which `mac_pressure.py` imports; not in `uv.lock`.
+- `pyamg`, now locked in the `momentum` dependency group.
 - For M1b's compiled kernel: `numba`, or a small C++ extension built outside `src/qes_core`.
 
 #### P2.1 Requirements
@@ -1195,9 +1227,532 @@ M0d is done by this revision (below).
 
 **M-setup. Make the starting code and acceptance harness run on `main`** (about 1–2 weeks)
 
+Implementation review after P1a (2026-11-17): the preserved `Momentum` still constructs
+the old ambient source from a separately differentiated height-only viscosity. Replace that
+construction with P2.5's empty-domain discrete residual before running the preservation gate;
+the source must not use urban mixing lengths. The preserved README also incorrectly says
+`Turbulence()` exports wall-distance length: the adapter must explicitly request
+`Turbulence(mixing_length="wall_distance")`. Baseline option caches in
+`research/transport_field/out/options/` contain product scalar speed but not QES-Turb K_T or
+run fingerprints; they cannot supply the frozen acceptance calibration. Obtain B0/B1 through
+the fingerprinted validation runner on the same grid and freeze both the M3 screen and full
+M6 populations before any candidate score.
+
+**M-setup progress and unresolved contract, 2026-11-17.** The `momentum` dependency group is
+locked (`pyamg` 5.4.1), and `geometry.py` implements the specified strict adapter. The ambient
+source now comes from a separate empty-grid discrete residual with identical boundary masks,
+ground roughness, stretching and first-order pilot advection. It is frozen before urban stepping;
+changing urban mask/length does not change the source. The initial restored numerical/adapter suite
+passed (17 tests): weighted adjoints including prescribed-boundary terms, masked/stretched
+projection, discrete source cancellation, 100-step empty preservation, perturbed residual decay,
+empty-domain speed scaling, case factories, roughness and exported interior lengths. These initial
+synthetic checks alone did not establish the whole M-setup gate or urban C5; subsequent adapter-backed
+checks are recorded below.
+
+The first real `empty-check` run fails the required `length(result)` adapter: all 8,192 cells are
+fluid, but 2,116 lengths are NaN (the four lateral strips and the highest physical layer).
+This is deliberate public support behaviour, not a stale extension: `src/qes_core/dtcc/turbulence.cpp`
+initialises the export to NaN and fills only `turb.icellfluid`; `TURBGeneralData.cpp` excludes that
+shell from `icellfluid`. Interior ground and wall samples agree with κ times the distance.
+`LocalMixingSerial.cpp` computes lateral geometry lengths but also leaves the top layer unseeded,
+so merely exposing its existing array is insufficient.
+
+**Decision adopted 2026-11-17:** use a separate research-only native build for the full-domain
+wall-distance length. `research/momentum/native/full_domain_mixing.patch` extends
+`LocalMixingSerial`'s seed, face-distance search and height transition to the lateral shell and
+highest physical layer. It exports those fluid cells through the existing turbulence length field,
+while leaving QES-Turb's stress-computed and stress-valid supports unchanged. The build script copies
+sources into `/private/tmp` before patching; shipping `src/` and the installed extension are untouched.
+This amends the earlier no-native-prerequisite claim for M-setup/M1b. The strict non-finite check
+stays; zero-filling, cropping physical fluid or borrowing interior lengths is still forbidden.
+
+**Export verification:** `research/momentum/evidence/full_domain_mixing_v1.json` compares the installed
+module and the isolated research module on empty, edge-wall, stretched and dense-canopy grids, using
+the same one-sweep condition to expose the fields. Across all four, every active fluid length is finite
+and nonnegative, every previously computed interior length is exactly equal, and velocity, TKE,
+computed/stress-valid flags are exactly equal. The empty shell matches κz; a lateral cell 3 m from a
+building wall gives ℓ = 1.2 m. On the 200×200×30 dense canopy, 63,084 formerly missing fluid lengths
+are present and 1,118,916 interior lengths match exactly. The installed module SHA-256 remains
+`0684cb8f1f7bd4b5f61ab08091e1ca4f1f41997566c430625e5ba3f0d8a4cd52`.
+`full_domain_mixing_timing_v1.json` records seven sequential dense-canopy native preparations at four
+OpenMP threads: median 0.1766 s installed, 0.1710 s research. The 5.6 ms difference is smaller than
+the scope needed for a qualified performance claim; the useful conclusion is that no preparation
+regression was observed in this indicative comparison. It excludes Python city preparation, solve and
+output transfer and does not satisfy P2.9's cold/warm integrated timing gate. The one-sweep urban
+fields are unconverged, so this comparison proves export parity, not wind-prediction accuracy.
+
+**Independent acceptance work.** The prospective G1–G11 rules
+are in `research/momentum/acceptance_rules_v1.json`; the evaluator, grouped-bootstrap extensions
+and synthetic tests are implemented there. The 49 momentum tests currently pass. The evaluator
+emits both K and K_T views, protects measurement-valid populations, keeps paired states/mirrors/C
+heights together, rejects unproven RANS gaps, applies every retained reference refinement and keeps
+default-change evidence separate. `prepare_baselines.py` reuses fingerprint-current B0 runs and
+generates B1 on both grids; `calibrate_acceptance.py` freezes masks, noise and absolute bounds in
+a versioned, non-overwritable manifest before candidate scores.
+
+The public-start adapter is also verified on masked uniform/stretched grids at cardinal and oblique
+wind angles: both starts preserve prescribed fluxes and satisfy relative divergence ≤ 1e-10.
+`qes_start(grid, result)` replays `result.metadata["profile"]["requested"]` when no explicit profile
+is supplied, and rejects a grid whose fluid mask differs from the result. These checks need no
+mixing-length completion and do not claim recovery of native QES face fluxes.
+
+The source also accepts a separate `empty_length` field, frozen independently of urban length.
+This preserves the export's numerical precision: using float32-represented lengths with the
+analytic float64 source left a measured residual of 3.7e-9, above the 1e-12 cancellation gate.
+Supplying the matching empty length passes that gate; changing urban lengths leaves the source
+bitwise unchanged. The adapter-backed run now passes a separately exported matching empty length;
+the analytic κz default remains for synthetic checks.
+
+**Adapter-backed M-setup mechanism checks, 2026-11-17.** `research/momentum/run_m_setup_mechanisms.py`
+loads the isolated research extension, calls the strict `geometry.length()` for urban and identical-grid
+empty results, and passes the exported empty array into `Momentum(empty_length=…)`. Its one-sweep native
+runs expose geometry only; the momentum pilot starts from the projected ambient profile.
+
+- `evidence/m_setup_empty_native_v1.json`: on the 20×20×20 blocked-case grid, the separate empty
+  export equals κz at stored float32 precision, the urban and empty models assemble exactly the same
+  frozen source, and the real-export empty field has zero relative residual and zero change after
+  100 steps (limits 1e-12 and 1e-6 U_ref respectively).
+- `evidence/m_setup_urban_c5_v1.json`: 50 steps at each U_ref = 2 and 10 m/s on the blocked case give
+  maximum receptor ΔK = 7.26e-7 across eight valid receptors, below the 1e-4 C5 bound. Mass checks
+  pass. These fixed-step states have maximum relative momentum residual ≈ 0.024; P2.9 still requires
+  the final converged-field C5 gate under its non-dimensional stopping rule.
+- `evidence/m_setup_dense_smoke_v1.json`: `dense-canopy-0` completes 50 steps from the plain start,
+  with median 2.187 s/step, p95 2.251 s/step, pressure setup 1.624 s and peak RSS 2.404 GB. Final
+  mass checks pass. Maximum relative momentum residual falls from 0.988 to 0.0351 but remains above
+  the steady gate; a 50-step smoke is not a convergence or accuracy result.
+
+The mechanism requirement snapshot is `evidence/m_setup_audit_v2.json`; 49 momentum tests passed.
+No candidate field was scored against measurements.
+
+**Calibration audit completed, 2026-11-17.** `acceptance_manifest_v1.json` is assembled and frozen,
+SHA-256 `e9f098cb3347fd2107d87523f0f7e255c704a6431ac6b19d6fb257dbfc1e009c`. Its evaluator/source
+hashes and all 184 baseline-record hashes were verified against the current files. Both B0 and B1
+have 46 records at each resolution. All 184 historical fixed-work records report `converged=False`.
+The manifest is therefore **frozen-inconclusive**, not a completed M-setup gate. It records 88
+dataset/observable input-issue entries across the two stages and grids; these are not 88 distinct
+failed solver processes. No baseline worker failed.
+
+| Grid / stage | Numeric noise half-widths | Unavailable half-widths |
+| --- | --- | --- |
+| 2 m / M3 | 20 | 8 |
+| 2 m / M6 | 48 | 12 |
+| 1 m / M3 | 16 | 12 |
+| 1 m / M6 | 36 | 24 |
+
+The 56 unavailable entries arise from missing K_T on the frozen observation populations. At 1 m
+the full-matrix missing K_T counts are B0: C heights 1/7/1, D thermistors 2, E before 5, E after 8;
+B1: D thermistors 2, E after 1. The paired D instrument-floor interval is 0.06668 [0.05042, 0.08342],
+conditional on 0°. E's fixed 31 m tower-zone mask retains the same nine probe IDs as the prototype;
+C's tower-zone mask retains its 76 probe IDs. These zone ID lists and the full observation masks
+are separate entries in the manifest.
+
+`research/momentum/evidence/m_setup_audit_v1.json` preserves the pre-mechanism snapshot; v2 records
+the mechanism checks, v3 adds the baseline audit, and v4 adds the three-case research pilot.
+The acceptance input gate remains
+inconclusive. The v1 manifest, observation masks and all 184 baseline records are unchanged.
+
+**Baseline stopping and K_T audit, 2026-11-17.** `research/momentum/audit_baselines.py` inventories
+the frozen records and performs isolated diagnostic reruns through the installed native module.
+It writes new evidence files exclusively. `evidence/baseline_audit_v1.json` links the inventory and
+the D45, E-SSE and C1H reruns. No baseline preparation or calibration was rerun.
+
+All 184 records use float32 and the absolute multiplier-change tolerance 1.2e-7. All stop at their
+iteration cap: 2,000 for the 92 records at 2 m, 6,000 for the 92 at 1 m. Their final multiplier
+changes are 381–3,942 times the requested tolerance (median 699). The historical `fixed_work()`
+campaign helper changes the budget, but retains `stop="multiplier_change"`; it does not select
+the native `fixed` stop rule. `acceptance_data.extract_prediction()` correctly copies the recorded
+false convergence flags. Thus the historical budgeted protocol does not meet M-setup's convergence
+qualification; this is not an evaluator alignment or missing-worker error.
+
+Three B0 targets reproduce stored receptor K exactly. At unchanged physical settings and tolerance,
+four times the float32 work still does not converge, whereas float64 converges in all three:
+
+| Target | Original float32 cap | Four-times-work float32 result | Float64 iterations to converge | Maximum receptor ΔK from frozen baseline |
+| --- | --- | --- | --- | --- |
+| D, 45°, 2 m | 2,000 | Unconverged at 8,000 | 3,616 | 1.17e-5 |
+| E-before, SSE, 2 m | 2,000 | Unconverged at 8,000 | 1,946 | 2.64e-6 |
+| C-1H, 0°, 1 m | 6,000 | Unconverged at 24,000 | 12,943 | 4.98e-5 |
+
+The results demonstrate a float32 floor in these examples; D and C also need more iterations than
+their original caps even in float64. Small ΔK establishes numerical stability of these probe values,
+not improved agreement with measurements. The same one, one and seven missing K_T observations
+remain after convergence, separating the coverage failure from the stopping problem. All 184 records
+were inventoried, but only these three B0 cases were rerun; full-matrix precision/work qualification
+remains open. Float64 is the mean-wind solver precision; exported turbulence tensors remain float32.
+The top-band divergence also persists (about 0.118, 0.0135 and 0.00286 s⁻¹ respectively), so satisfying
+this multiplier rule alone does not qualify every boundary mass diagnostic. Recorded reproduction
+time includes a second solve for tracing and is not a comparable performance measurement.
+
+The coverage inventory finds 33 missing K_T observation values on the frozen populations. These
+cause 56 unavailable calibration entries because stages and metrics reuse observations. Every one
+has geometric support, computed turbulence and finite mean-wind K, but an invalid source covariance.
+Only seven also have an invalid interpolated tensor; the other 26 fail the required contributor rule.
+At 2 m the six failures are B0: D 45° probe 75; E-before SSE probe 40 and NNW probe 66; E-after ENE
+probe 59, WSW probe 50 and NNW probe 66. B1 has complete coverage at 2 m. The 27 failures at 1 m
+are distributed as listed above. These are computed interior stress failures, independent of the
+research wall-distance shell export; the acceptance baselines use height-based QES-Turb.
+
+Read-only native traces expose the tensor before anisotropy, after anisotropy and after the final
+magnitude bound, with exact full-stress parity against the untraced baseline. In D45's failed cell,
+the uncapped constitutive reconstruction has minimum eigenvalue +16.92, but the actual pre-anisotropy
+tensor has −7.56 after k is capped from 45.32 to 8.60 while ν_t is unchanged. Its final minimum
+eigenvalue is −0.770. E-before SSE's failed contributor has the same sequence: +7.91 uncapped,
+−2.52 pre-anisotropy, −0.194 final. The source code explains this: `getTurbulentViscosity()` caps
+k independently of ν_t; `stressTensor()` then assembles (2/3)k I − 2ν_t S. Anisotropy does not repair
+these tensors, and `boundTurbFields()` scales their magnitude without changing eigenvalue signs.
+These negatives exceed the float32 covariance tolerance by orders of magnitude. A finite tensor
+trace or valid interpolation cannot establish physical covariance support.
+
+The C-1H trace adds seven invalid source cells with the same cap sequence, with final minimum
+eigenvalues from −0.1055 to −0.00202. Across the three cases, 61 contributing cells were traced and
+all nine invalid cells have this mechanism. Construction paths for the other 24 missing observations
+were not individually traced, so this does not prove one universal cause for every missing value.
+The focused read-only tracing and acceptance tests pass (39 tests); Ruff and `git diff --check` pass.
+The audit also rechecks all 184 record hashes, eight evaluator/source hashes, seven measurement-source
+hashes, the baseline fingerprint and the installed native identity. The frozen manifest hash remains
+`e9f098cb3347fd2107d87523f0f7e255c704a6431ac6b19d6fb257dbfc1e009c`.
+
+The audit stopped before a repair or v2 calibration. The subsequent authorized research pilot below
+tests a numerical qualification protocol and consistent turbulence covariance limiting.
+Any changed turbulence postprocessor must be requalified for both baselines and later candidates;
+the diagnostic uncapped reconstruction is not an adopted replacement. A new manifest can follow
+only after valid inputs are established, with v1 and its masks preserved. No mask, stress-validity
+rule or convergence gate has been relaxed, and M0/M1 has not started.
+
+**Research float64 stopping and covariance-cap pilot, 2026-11-17.** The scope remains the same
+three B0 cases, the frozen v1 observation populations and the installed height-based QES-Turb
+settings. `research/momentum/covariance_pilot_protocol_v1.json` records the checks before the runs.
+`run_covariance_pilot.py` compares the installed module with a new isolated native build, separate
+from the full-domain mixing-length build. Shipping sources, the installed extension, original run
+records and the v1 manifest are preserved. This pilot does not create or score a new calibration.
+
+The candidate stopping protocol uses float64, multiplier-change tolerance 1.2e-7, relaxation 1.78
+and budgets eight times the historical caps (16,000 at 2 m; 48,000 at 1 m). A 100-times tighter
+1.2e-9 solve provides an independent longer reference. Both must converge before their caps;
+the maximum normalized full-field velocity difference and receptor K/K_T differences must each
+be ≤ 1e-4, with unchanged required K_T support between tolerances. This is a three-case stopping
+stability check, distinct from P2's momentum, boundary-mass and full-matrix qualifications.
+
+`native/consistent_covariance_cap.patch` scales both k and ν_t by
+alpha = min(1, k_bound/k_raw), so that the constitutive covariance is alpha times its uncapped
+value, up to roundoff. It retains the original anisotropy, final spectral magnitude bound and
+stress validity criterion. After limiting, k = (ν_t/(cPope ℓ))² no longer holds: the operation is a
+covariance limiter, not a replacement mixing-length closure. It preserves a positive-semidefinite
+raw tensor; it cannot repair an already indefinite one. The read-only trace separately retains
+pre-cap viscosity to keep the uncapped reconstruction scientifically meaningful.
+
+The pilot requires exact field hashes for mean velocity, flags, computed support, mixing length,
+internal k and CoEps between builds at each tolerance; identical uncapped-cell stress; no validity
+regressions; all required target K_T values finite; and the existing spectral bound. It records
+global computed-cell validity and independently checks eigenvalue bounds. Diagnostic traces cover
+the 61 contributors from the previous failure audit. No observations are removed or resampled to
+improve turbulence validity.
+
+`native/verify_covariance.py` independently checks the cap on the existing three-building fixture
+with uniform and stretched grids: exact traced/untraced fields, raw-gradient reconstruction,
+uniform constitutive scaling, positive-semidefinite bounded stress, calm wind and speed scaling
+from 2 to 10 m/s all pass. Its 64-sweep fields expose the turbulence mechanisms; they are not
+converged wind-accuracy evidence. The unchanged installed module passes 130 tracing, turbulence
+and momentum tests. The exploratory research-module regression run has 69 passes and 10 failures:
+eight shipping physics fixtures reject the deliberately different native identity, and two tests
+require invalid tensors that the new cap removes. Two original trace cases assuming unbounded
+ν_t were deselected; the independent mechanism check exercises their new cap contract instead.
+These results are recorded in `evidence/covariance_verification_v1.json`; no shipping tests or
+frozen fixtures were changed, and the research model has not passed shipping physics qualification.
+
+At the proposed tolerance, the cap restores all nine missing K_T observations on the same sampled
+coordinates and frozen populations. It also removes invalid covariances from all computed cells in
+these three runs:
+
+| Case | Required observations | Missing K_T, installed → research | Invalid computed covariances, installed → research | Float64 iterations, 1.2e-7 / 1.2e-9 reference |
+| --- | --- | --- | --- | --- |
+| D45, 2 m | 66 | 1 → 0 | 50,129 → 0 | 3,616 / 5,088 |
+| E-before SSE, 2 m | 80 | 1 → 0 | 16,782 → 0 | 1,946 / 2,671 |
+| C-1H, 1 m | 120 | 7 → 0 | 44,323 → 0 | 12,943 / 19,530 |
+
+These are 266 target observation values and 16,914,003 computed cells; uncomputed physical boundary
+shell cells are not included in the covariance claim. Mean wind remains the same physical model.
+The installed-model stopping comparisons give maximum full-field velocity differences of
+1.61e-7 / 2.48e-7 / 5.54e-7 times U_ref for D/E/C, and maximum receptor ΔK of
+2.44e-8 / 4.20e-8 / 1.35e-7. These are below the prespecified 1e-4 limits.
+
+Restoring covariance support changes the turbulence prediction. For example, D45 probe 76 was
+already valid: K_T rises from 0.473175 to 0.592786 (Δ = 0.119611). The largest E-SSE change on a
+previously valid probe is 0.012784. These changes have not been scored against measurements;
+neither positive-semidefinite covariance nor restored coverage proves improved accuracy.
+
+**Pilot outcome:** `evidence/covariance_pilot_v1/summary.json` reports all three cases passing the
+prespecified checks in both builds and at both tolerances. Research stopping changes have the same
+maxima as the installed checks above; the largest K_T change against the tighter reference is
+1.43e-7. The new cap leaves mean velocity, flags, computed support, lengths, internal k, CoEps and
+native solver/mass diagnostics exactly unchanged. Uncapped-cell stress and sampling locations also
+match exactly. All 61 diagnostic raw reconstructions match between builds; the maximum error in
+uniform constitutive scaling is 1.14e-7 relative, below 7.63e-6. The global spectral radius exceeds
+the nominal cap by at most 5.89e-8 relative, within the existing float32 tolerance of 3.81e-6.
+
+All 111,234 previously invalid computed covariances become valid at each tolerance. C-1H's largest
+K_T change on a previously valid observation is 0.103689, alongside the D/E changes above.
+This supports the covariance mechanism, not adoption as a calibrated accuracy improvement. The
+top-band divergences remain approximately 0.118 / 0.0135 / 0.00286 s⁻¹; neither more precise
+stopping nor this turbulence-only limiter repairs that existing boundary behavior.
+
+Single standard solve/field-extraction calls, including monitoring and tracing, took
+5.92 / 2.32 / 93.83 s for the research D/E/C runs, versus 6.59 / 2.39 / 96.42 s installed. These
+exclude preparation and the independent eigenvalue analysis. No cost increase was observed, but
+these unrepeated measurements are not a qualified performance comparison.
+
+`evidence/covariance_pilot_review_v1.json` pins the pilot implementation and verification reports;
+`evidence/m_setup_audit_v4.json` records that pilot's requirement snapshot. The v1 manifest hash and masks,
+all 184 record hashes, eight evaluator/source hashes, seven measurement-source hashes, baseline
+fingerprint and installed native identity are verified unchanged. Shipping source hashes also match.
+The pilot stopped for review, with M-setup still incomplete and no new calibration. The subsequently
+authorized full qualification below retains the research limiter and extends the numerical checks
+to B1 and the full direction/grid matrix while assessing boundary mass. A changed postprocessor
+requires its own scientific/native identity and requalified physics fixtures for baselines and
+candidates before a new calibration can be frozen.
+
+**Full B0/B1 qualification and boundary assessment, 2026-11-17.** The protocol in
+`research/momentum/full_qualification_protocol_v1.json` covers all 184 frozen specifications at
+2 m and 1 m, with paired float64 stopping tolerances 1.2e-7 and 1.2e-9 and eight times the historical
+iteration budget. `run_full_qualification.py` writes separate evidence and verifies the frozen
+inputs before and after execution. Every required K/K_T observation, the D split-fibre vectors,
+and the available table-based B1 wake products are checked on the original masks. Full-field
+normalized velocity differences and required observable differences must be at most 1e-4.
+
+The completed matrix is in `evidence/full_qualification_review_v1.json`: 184 cases, 368 solves,
+all converged before their iteration budgets. Every pair passes the applicable stopping,
+covariance and observation-support checks. Maximum standard-to-tight differences are 5.92e-7
+U_ref over the full velocity field, 1.78e-7 in K, 2.09e-7 in K_T, 1.46e-7 in the available B1
+product and 8.94e-8 in normalized split-fibre velocity components.
+
+| Grid | Model | Passing pairs | Restored K_T values | Standard top-band maximum (s⁻¹) |
+|---|---|---:|---:|---:|
+| 2 m | B0 | 46 | 6 | 0.183069 |
+| 2 m | B1 | 46 | 0 | 0.225790 |
+| 1 m | B0 | 46 | 24 | 0.269722 |
+| 1 m | B1 | 46 | 3 | 0.377256 |
+
+All 33 K_T gaps are restored. Every required observation is finite at both tolerances: 15,352 K_T
+values, 17,124 K values, 6,402 applicable B1 products and 132 split-fibre vectors. Requested and
+sampled coordinates and sampling methods match the original records exactly; no frozen mask
+changes. Geometry, computed support and mixing length match exactly between tolerances.
+All 1,318,605,960 computed covariance cell instances at each tolerance are valid, with a positive
+independent minimum eigenvalue and maximum spectral-radius/bound ratio 1.0000000594.
+Uncomputed boundary cells are outside that claim.
+
+Standard iterations span 1,863–4,794 at 2 m and 6,873–17,237 at 1 m. Tight references need at most
+6,431 and 23,804 iterations. Standard solve/extraction medians are 2.56 / 3.38 s for 2 m B0/B1 and
+72.46 / 86.85 s for 1 m B0/B1. The paired campaign took 3.39 hours with two four-thread qualification
+workers, including independent field checks; observer diagnostics also overlapped some runs.
+These unrepeated concurrent timings are not the prescribed cost qualification. The three earlier
+pilot cases reproduce recorded field hashes, spectral extrema
+and diagnostics exactly at both tolerances (`full_qualification_pilot_repeatability_v1.json`).
+
+The worker conservatively checks a B1 product wherever wake arrays exist. C's measured inflow
+table contains no TKE values, so its table-based product is entirely unavailable in both the
+frozen and research records. `review_full_qualification.py` preserves those raw flags and applies
+the prespecified **wherever available** clause from the source-table availability. It does not
+remove any C observations from K/K_T checks or substitute a different inflow model. Every E B1
+product remains required. This qualification is not a new accuracy score or calibration.
+The raw evidence retains all 18 C B1 support flags (166 raw passes); their unavailable source
+observable is explicitly documented in the review, and no replacement inflow model is used.
+
+The separate `native/top_band_observer.patch` adds read-only diagnostics to a copied covariance
+research tree. It compares completed-iterate equation residuals with conservative exported-face
+fluxes over the entire native top band. The last solved row includes the multiplier in the highest
+physical layer (fixed at zero), but `SolverState::face_value` leaves the upper separating w face at
+its initial value. Thus the pressure equation includes a flux correction absent from the exported
+field. For an open face, its implied correction is
+`delta_w = 0.5*m*dz*(lambda_above-lambda_here)`; the missing contribution to exported divergence is
+`-delta_w/dz`. The observer retains aperture factors and stretched spacing and evaluates the
+counterfactual in arithmetic only. No solver, multiplier or exported face is changed.
+
+| Observer case | Maximum top-band divergence (s⁻¹) | Maximum after subtracting omitted term in arithmetic (s⁻¹) |
+|---|---:|---:|
+| D45, B0, 2 m, standard stop | 0.117984056 | 4.68e-7 |
+| D45, B0, 2 m, tight stop | 0.117983848 | 4.45e-7 |
+| E-before-SSE, B0, 2 m | 0.0134890 | 3.47e-7 |
+| D0, B1, 2 m | 0.202703 | 2.38e-7 |
+| D0, B1, 1 m | 0.377256 | 4.85e-7 |
+| E-after-WSW, B1, 2 m | 0.225790 | 3.48e-7 |
+
+Velocity, flags, computed support, mixing length, internal k and CoEps hashes, uncapped stress
+and original diagnostics match the qualification build exactly. Uniform and stretched native
+covariance mechanism checks also pass on the observer build, including full-stress traced/untraced
+parity. D45's maximum top-band equation residual falls from 6.61e-9 to 6.38e-11
+under tighter stopping, while its exported divergence persists. This identifies a boundary
+projection inconsistency rather than insufficient iterations or a consequence of covariance limiting.
+The 1 m B1 D0 case is the full matrix's largest top-band maximum. Its upper-face value remains
+initial across all 345,644 assessed band cells; the row-implied omitted flux explains their
+divergence with maximum remaining arithmetic difference 4.85e-7 s⁻¹. Across the matrix, tightening
+stopping changes the reported band maximum by at most 6.04e-7 s⁻¹, while interior maxima are
+at most 1.28e-6 s⁻¹. `evidence/top_band_assessment_v1.json` collects eight observations and the
+observer mechanism verification.
+
+A separately labelled D45 sensitivity run adds four 8 m layers, moving the assessed band from
+111.61–119.61 m to 143.61–151.61 m. Maximum divergence falls to 0.0281002 s⁻¹ but the mismatch
+persists; required receptor K and K_T change by up to 0.003302 and 0.003216. The empty-domain
+horizontal log-profile control gives exactly zero equation residual and divergence. It uses
+z0=0.03 m because the measured D fit puts the empty-domain turbulence reference below its first
+cell; it is not a matched-profile baseline.
+
+The highest physical layer and lateral strips are outside the native solved-cell mass assessment.
+The reported band/interior fluxes therefore do not certify complete outer-domain conservation.
+Simply applying the omitted upper-face correction would pass its imbalance into the unsolved
+highest layer. The next review must settle that layer's status, the pressure boundary condition
+and the exported normal flux together before a research boundary repair. Coefficient construction
+also matters: the current operator deliberately leaves the unsolved shell coefficients unscaled.
+Increasing clearance or excluding the offending band is not sufficient qualification. M-setup
+remains incomplete, and the original v1 calibration remains frozen-inconclusive.
+`evidence/m_setup_audit_v5.json` records this review point. The original 184 record hashes, eight
+evaluator/source hashes, seven measurement-source hashes, manifest/masks, baseline fingerprint
+and installed native identity remain unchanged. That step stopped before the subsequently
+authorized research boundary pilot below; no shipping adoption, accuracy score or new calibration
+was created.
+
+**Research boundary-consistency pilot, 2026-11-17.** The new isolated variant retains the research
+covariance cap and float64 stopping. `research/momentum/boundary_pilot_protocol_v1.json` records
+its prospective scope and thresholds. It solves the highest physical layer, scales its wall and
+Poisson coefficients, and sets the pressure-correction multiplier to zero at the physical top
+face at a half-cell distance. The highest upper coefficient and exported vertical correction use
+that same distance. RHS, compact tables, sweeps, equation residuals, observations and final faces
+agree on the layer bounds. No upper pressure cell is allocated or read. Ground conditions and
+the lateral boundary-cell strips retain their previous treatment. Float32 solves and
+velocity-estimate stopping are rejected in this pilot.
+
+Four audited cases span B0/B1 and both resolutions, with eight solves at 1.2e-7 and 1.2e-9.
+Every solve converges before its budget. All stopping, covariance, frozen-population support and
+solved-column boundary checks pass. Full-height face diagnostics retain the previous band as
+well as the newly solved highest layer:
+
+| Case / grid / model | Previous band maximum (s⁻¹) | Same band after change (s⁻¹) | Highest layer maximum (s⁻¹) | Standard / tight iterations |
+|---|---:|---:|---:|---:|
+| D45 / 2 m / B0 | 0.117984 | 4.50e-7 | 4.50e-7 | 3,766 / 5,313 |
+| E-after-WSW / 2 m / B1 | 0.225790 | 3.50e-7 | 3.34e-7 | 2,564 / 3,433 |
+| D0 / 1 m / B1 | 0.377256 | 4.88e-7 | 4.82e-7 | 15,732 / 21,677 |
+| C1H / 1 m / B0 | 0.00285835 | 4.80e-7 | 4.77e-7 | 12,983 / 19,595 |
+
+The table uses standard-tolerance geometric face divergence. The maximum over all solved layers
+and both tolerances is 9.54e-7 s⁻¹, below the prospective 1e-5 s⁻¹ limit. The maximum discrepancy
+from half the pressure residual is below 9.54e-7 s⁻¹; coefficients and face output remain float32.
+Materialized faces exactly match solver observations and the declared physical-top condition.
+The full velocity stopping difference is at most 5.21e-7 U_ref; required-observable differences
+are at most 1.45e-7, below 1e-4. At each tolerance, 365 K, 332 K_T, 179 applicable B1 products and
+33 split-fibre vectors are finite, with zero invalid covariances in 33,754,821 computed cell
+instances. Geometry flags, computed support, mixing length, frozen masks and original sampling
+locations/methods remain exact.
+
+The pilot does **not** qualify conservation over the entire physical domain. The unsolved lateral
+strips have maximum divergence of 1.468 / 1.111 / 5.432 / 0.1424 s⁻¹ in the table's order. Net
+outward flux over the actual outer faces is 1,663.82 / 16,925.12 / 26,773.33 / 102.31 m³/s.
+Independent geometric cell-flux and boundary-face sums close to summation precision, so these
+are actual exported-field imbalances. The changed top allows a normal correction; lateral outer
+velocities remain prescribed while their multiplier values are set at boundary-cell centres.
+The small solved-column residual therefore does not imply complete-domain conservation.
+
+Read-only controls preserve the prior covariance build's recorded field hashes and diagnostics.
+D45 already has 1.46758 s⁻¹ lateral divergence with zero net outer flux: the old band's defect
+and strip imbalances can cancel in a global integral. Fine D0/B1 has 5.43159 s⁻¹ before and
+5.43171 s⁻¹ after the change; its outer net flux changes from zero to 26,773.33 m³/s.
+Neither diagnostic cropping nor silently treating these physical strips as absent is accepted.
+Required K / K_T change by up to 0.003253 / 0.003169; the B1 product changes by 0.003389 and
+split-vector components by 0.000513. These are sensitivity results, not measured accuracy gains.
+
+Eight manufactured checks pass in release and ASan/UBSan builds: uniform/stretched layers,
+red-black/lexicographic SOR, compact/explicit parity, nonzero top inflow, a highest solid cell,
+calm flow and horizontal empty flow. LeakSanitizer is unsupported on this platform and is
+disabled. An initial ideal-gradient exact-equality assertion was corrected to allow float32
+coefficient roundoff without a physics change; the original log is preserved. Covariance,
+traced/untraced parity and speed-scaling mechanisms pass on both fixture grids. The unchanged
+installed module passes 26 acceptance tests. Research common-postprocessor identity and shipping
+physics-fixture qualification remain separate work.
+
+The paired campaign took 541.65 s with two four-thread workers. Standard iteration counts rise
+0.3–7.8% versus the prior boundary; timings include full-height observations and concurrent work,
+so they do not qualify performance. This variant has not undergone the full 184-case matrix.
+
+`research/momentum/evidence/boundary_pilot_review_v1.json` and
+`research/momentum/evidence/boundary_pilot_verification_v1.json` record the numerical results,
+controls and preservation checks. `evidence/m_setup_audit_v6.json` is the current setup snapshot.
+The frozen v1 manifest/masks, 184 original records, measurement/evaluator sources and shipping
+sources/module are unchanged. The review must now settle lateral pressure and normal-velocity
+conditions and the physical status of boundary-cell strips, followed by a separate research
+pilot for complete-domain flux consistency. That step stopped before the separately authorized
+lateral pilot below, with no new calibration, accuracy score or shipping adoption.
+
+**Research lateral pressure/normal-velocity pilot, 2026-11-17.** The new isolated variant solves
+every physical fluid cell, including boundary strips, corners and the highest layer. It places
+zero pressure-correction multiplier at all four physical lateral faces, at half-cell distance,
+and retains the same physical-top condition. Coefficients, RHS, pressure rows, exported normal
+velocities and global monitoring use that same boundary. Ground and solid faces remain closed.
+The physical domain and frozen observation population are unchanged. Initially inflowing faces
+may change normal velocity; no independent fixed-inflow condition is imposed.
+
+`research/momentum/lateral_pilot_protocol_v1.json` was recorded before the runs. All four audited
+cases pass at both 1.2e-7 and 1.2e-9 float64 stopping tolerances. At each tolerance, independent
+flag counts and global diagnostics account for all 34,709,365 physical fluid cell instances,
+including 347,328 strip cells and 912 corner-column cells. Standard-tolerance comparisons against
+the top-only pilot are:
+
+| Case / grid / model | Previous strip maximum (s⁻¹) | New strip maximum (s⁻¹) | Previous outer net flux (m³/s) | New outer net flux (m³/s) |
+|---|---:|---:|---:|---:|
+| D45 / 2 m / B0 | 1.46831 | 4.54e-7 | 1,663.82 | −0.04119 |
+| E-after-WSW / 2 m / B1 | 1.11063 | 3.13e-7 | 16,925.12 | −0.02463 |
+| D0 / 1 m / B1 | 5.43171 | 4.87e-7 | 26,773.33 | −0.17106 |
+| C1H / 1 m / B0 | 0.14236 | 4.76e-7 | 102.31 | −0.10979 |
+
+The maximum full-domain divergence over both tolerances is 1.014e-6 s⁻¹, below the prospective
+1e-5 limit. Maximum relative net outer flux is 2.10e-7, below 1e-6, using the sum of pointwise
+absolute exterior flux as denominator. At the tight stop, the largest absolute net flux is
+0.001993 m³/s and relative imbalance 2.45e-9. Cell-flux and exterior-face sums agree within
+4.91e-10 m³/s. Materialized faces exactly match the pressure condition and solver observations;
+ground flux remains zero. The maximum geometric-divergence/half-residual discrepancy is
+9.84e-7 s⁻¹ with float32 coefficients and exported faces. These numerical pilot checks do not
+replace the frozen acceptance gates or qualify the physical boundary choice.
+
+Stopping differences are at most 5.55e-7 U_ref over the velocity field and 1.72e-7 in required
+observables. All 365 K, 332 K_T, 179 B1 products and 33 split vectors are finite at each tolerance,
+with zero invalid covariances in 33,754,821 computed cell instances. Geometry, computed turbulence
+support, mixing length, frozen masks and original sampling are exact. Changes from the top-only
+variant reach 0.000401 in K, 0.000384 in K_T, 0.000282 in B1 product and 0.0000727 in normalized
+split-vector components; no accuracy score is computed.
+
+Physical review remains necessary: normal-velocity corrections reach 4.965 m/s (74.5% of U_ref)
+in fine D0/B1. Its west inflow decreases by 3.69%, and 880 east-face locations become local inflow,
+covering 805 m², or 1.12% of that face. D45 has 62 sign changes on initially non-tangential lateral
+sides. Raw flips on C/D0's initially tangential sides include floating-point near-zero normal
+speeds and are retained with an explicit reporting label, not interpreted as ordinary flow
+reversal. A side with maximum initial normal speed <=1e-6 U_ref is labelled near-tangential;
+this changes no fields, observation masks or qualification thresholds.
+
+Eight manufactured cases pass in release and ASan/UBSan builds, covering every boundary location,
+solids touching boundaries, both SOR orders, uniform/stretched grids, independent pressure/flux
+recovery and compact/explicit parity. Covariance, trace parity and speed scaling pass on both
+fixture grids. A separate covariance harness avoids the original fixture's unqualified
+velocity-estimate diagnostics: multiplier-change at 1e-12 is capped at 64 and both nonzero speeds
+are verified to use all 64 sweeps. Original fixtures are preserved. All three mode guards and
+26 acceptance tests on the unchanged installed module pass. LeakSanitizer is unavailable and
+disabled; sanitizer scope is the manufactured cases.
+
+All four cases retain compact storage using nine lateral locations and uint16 cell masks,
+requiring 4.16–39.04 MB of coefficient storage. Standard/tight iterations are 3,771/5,319,
+2,566/3,435, 15,738/21,687 and 13,024/19,665 in table order; standard counts rise 0.04–0.32%.
+The paired campaign takes 565.03 s with two four-thread workers. Timings include full-domain
+observations and concurrent work and do not qualify performance.
+
+`research/momentum/evidence/lateral_pilot_review_v1.json` and
+`research/momentum/evidence/lateral_pilot_verification_v1.json` record this step;
+`evidence/m_setup_audit_v7.json` is the current setup snapshot. All 577 pinned prior files,
+184 original records, the frozen v1 manifest/masks, measurement/evaluator sources and shipping
+module are unchanged. Review the open-boundary inflow changes and re-entry, deciding whether
+inflow/outflow and domain-clearance sensitivity checks are needed before the full 184-case
+qualification. Common-postprocessor/physics identity also remains unqualified. Stop here before
+any new calibration, accuracy score or shipping adoption; M-setup remains incomplete.
+
 - **Dependency.** Add a dependency group `momentum = ["pyamg"]` to `pyproject.toml` and run `uv lock`. If
   M1b chooses numba, add it then.
-- **Adapter.** `research/momentum/geometry.py` builds the E5a inputs from a dtcc-qes run on `main`:
+- **Adapter.** `research/momentum/geometry.py` builds the E5a inputs from a dtcc-qes run; its strict
+  full-grid length path now requires the isolated research build until native integration:
   - `run_inputs(args)`: `wind.run` with `turbulence=wind.Turbulence(mixing_length="wall_distance")`;
   - `grid(result)`: `mac_pressure.Grid(~isin(result.cell_flags, (0, 2)), result.resolution,
     result.resolution, result.z_faces)`;
@@ -1625,7 +2180,7 @@ uv run --frozen --no-sync python -c "import sys; sys.path.insert(0, 'research/mo
 | # | Task | Depends on | Done when | Rough effort |
 |---|---|---|---|---|
 | 1 | Commits of decision 2 | – | Done 2026-11-17: P0, then the plan with the research folders, on `main`, not pushed | – |
-| 2 | P1a: the QES-Turb k check (P1a) | – | The report line and its unit test exist; the values are recorded in this file | ~1 day |
+| 2 | P1a: the QES-Turb k check (P1a) | – | Done 2026-11-17: report and tests pass; baseline ratios and grid checks recorded in P1a | – |
 | 3 | M-setup: adapter, dependencies, operator/source tests, acceptance manifest/evaluator with the noise calibration, smoke run | – | M-setup's "done when" | ~1–2 weeks |
 | 4 | M0b: external RANS reference (P2.12). It needs a cluster and OpenFOAM or IBOFlow | – | 11 runs plus Case A and E-after SW (guideline domain) in the harness | weeks, external compute |
 | 5 | M0c and M1a: timing re-baseline and geometry audit (P2.12) | 3 for M1a's coarse counts | Their reports, and M1a's gate | ~1 week |

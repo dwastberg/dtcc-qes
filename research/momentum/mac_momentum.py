@@ -7,6 +7,7 @@ empirical variational operator. All controls are research-only.
 from time import perf_counter
 import numpy as np
 from scipy.sparse.linalg import LinearOperator,cg
+from mac_pressure import BoundaryConditions, Grid
 
 AXES=(2,1,0) # physical component -> numpy coordinate
 
@@ -190,27 +191,44 @@ class ComponentDiffusion:
 
 
 class Momentum:
-    def __init__(self,grid,pressure,profile,length,uref,h50,*,ground_z0=.03,wall_z0=.001):
+    """Binary-grid pilot with a fixed, separately assembled ambient source.
+
+    Adapter-backed runs must supply the matching empty-domain length field,
+    including its export precision. The analytic kappa*z default is for the
+    synthetic empty-grid/operator checks; urban length never defines the source.
+    """
+    def __init__(self,grid,pressure,profile,length,uref,h50,*,ground_z0=.03,wall_z0=.001,empty_length=None):
         self.g=grid;self.pressure=pressure;self.profile=profile;self.length=np.asarray(length,dtype=float)
         if self.length.shape!=grid.fluid.shape or not np.isfinite(self.length).all() or np.any(self.length<0):
             raise ValueError('Invalid geometry-only effective mixing length')
         self.uref=uref;self.h50=h50;self.ground_z0=ground_z0;self.wall_z0=wall_z0
         self.ambient=grid.ambient(profile);self.top_velocity=np.asarray(profile(np.array([grid.z_faces[-1]])))[0]
         if self.top_velocity.shape==(2,):self.top_velocity=np.r_[self.top_velocity,0.]
-        ambient_u=np.asarray(profile(grid.z))
-        shear=np.sqrt(sum(np.gradient(ambient_u[:,a],grid.z,edge_order=1)**2 for a in (0,1)))
-        nu0=1.5e-5+(.4*grid.z)**2*shear
-        face_nu=np.r_[nu0[0],(grid.dz[1:]*nu0[:-1]+grid.dz[:-1]*nu0[1:])/(grid.dz[:-1]+grid.dz[1:]),nu0[-1]]
+        # The source is assembled ONCE on a separate empty grid. It cannot
+        # cancel urban wall forces or urban changes in the mixing length.
+        empty=Grid(np.ones_like(grid.fluid),grid.dx,grid.dy,grid.z_faces)
+        boundary=BoundaryConditions(empty,pressure.flow)
+        ambient=empty.ambient(profile)
+        if empty_length is None:
+            empty_length=np.broadcast_to(.4*(empty.z-empty.z_faces[0])[:,None,None],empty.fluid.shape)
+        self.ambient_length=np.array(empty_length,dtype=float,copy=True)
+        if (self.ambient_length.shape!=empty.fluid.shape or not np.isfinite(self.ambient_length).all()
+                or np.any(self.ambient_length<0)):
+            raise ValueError('Invalid separate empty-domain mixing length')
+        self.ambient_length.setflags(write=False)
+        nu0=1.5e-5+self.ambient_length**2*strain(empty,ambient)
+        edges=edge_viscosities(empty,nu0)
+        cross=cross_diffusion(empty,boundary,ambient,edges,ambient)
+        adv=advection(empty,ambient,ambient)
         source=[]
-        for a in (0,1):
-            stress=np.zeros(len(grid.z)+1)
-            stress[1:-1]=face_nu[1:-1]*np.diff(ambient_u[:,a])/np.diff(grid.z)
-            cf=(.4/np.log1p(.5*grid.dz[0]/ground_z0))**2
-            stress[0]=cf*np.linalg.norm(ambient_u[0,:2])*ambient_u[0,a]
-            stress[-1]=face_nu[-1]*(self.top_velocity[a]-ambient_u[-1,a])/(.5*grid.dz[-1])
-            source.append(-np.diff(stress)/grid.dz)
-        source.append(np.zeros(len(grid.z)))
-        self.source=tuple(np.broadcast_to(s[:,None,None],grid.fluid.shape) for s in source)
+        for a in range(3):
+            part=ComponentDiffusion(empty,boundary,ambient,ambient,nu0,edges,a,
+                ground_z0,wall_z0,self.top_velocity)
+            value=adv[a]-part.diffusion(ambient[a])-cross[a]
+            value[~part.active]=0.
+            value.setflags(write=False)
+            source.append(value)
+        self.source=tuple(source)
         self.viscosity=None;self.p=np.zeros(grid.fluid.shape);self.iteration=0
 
     def target_viscosity(self,faces):return 1.5e-5+self.length**2*strain(self.g,faces)
@@ -222,7 +240,7 @@ class Momentum:
         cross=cross_diffusion(self.g,self.pressure,faces,edges,self.ambient)
         return parts,cross
 
-    def sources_at_faces(self):return tuple(nodes(self.source[a],AXES[a],self.g) for a in range(3))
+    def sources_at_faces(self):return self.source
 
     def step(self,faces,*,cfl=.4,dt_scale=1.,pressure_rtol=1e-8):
         start=perf_counter();g=self.g;u,v,w=faces

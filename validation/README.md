@@ -28,6 +28,14 @@ cover timings, agreement, coverage, flow features and location classes. Fast
 reports go to `output/fast/`. Use `--output-root DIR` for an independent cache
 and report directory.
 
+The Flow features block includes P1a's undisturbed approach turbulence check
+for D and both E states. It pools valid 2 m-plane cells over directions, at
+least 25 m from every footprint and with no building on the 1000 m upwind ray.
+The reported median is `(k_QES / U_ref_run²) / (k_table(2 m) / U_ref_table²)`;
+table k is interpolated in log height. Both 1 m and 2 m grids are reported,
+with cell counts and direction coverage. These are building runs: an empty
+domain uses a different QES-Turb reference branch.
+
 Case C reports each height separately, retaining all three directions. Its
 thermistors measure mean scalar speed; simulated mean-vector magnitude and
 the RMS speed proxy are scored separately. The error maps use mean-vector
