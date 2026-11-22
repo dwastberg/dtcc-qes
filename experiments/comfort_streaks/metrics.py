@@ -88,6 +88,39 @@ def load(folder):
     return meta, arrays
 
 
+def buffered_edges(folder, capture_meta, assessment):
+    meta = json.loads((folder / "edges.json").read_text())
+    path = folder / "edges.npz"
+    for key in ("wake_blend", "native_sha256", "input_hashes"):
+        if meta[key] != capture_meta[key]:
+            raise ValueError(f"Buffered field has different {key}")
+    expected = [r for r in capture_meta["directions"] if r["direction"] in (247.5, 270.)]
+    for actual, run in zip(meta["directions"], expected, strict=True):
+        for key in ("direction", "solver", "model", "diagnostics"):
+            if actual[key] != run[key]:
+                raise ValueError(f"Buffered field has different {key}")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != meta["planes_sha256"]:
+        raise ValueError("Buffered field hash mismatch")
+    with np.load(path) as archive:
+        edge = dict(archive)
+    if not np.array_equal(edge["directions"], [247.5, 270.]):
+        raise ValueError("Incorrect buffered field directions")
+    ix, iy = (np.searchsorted(edge[key], assessment[key]) for key in ("x", "y"))
+    crop = np.ix_(iy, ix)
+    if not (np.array_equal(edge["x"][ix], assessment["x"]) and np.array_equal(edge["y"][iy], assessment["y"])):
+        raise ValueError("Buffered field coordinates differ from assessment")
+    for k, d in enumerate(edge["directions"]):
+        i = DIRECTIONS.index(d)
+        if not np.array_equal(edge["flags"][k][crop], assessment["flags"][i]):
+            raise ValueError("Different buffered/cropped flags")
+        valid = assessment["valid"][i]
+        # Full-domain hypot follows the investigation on native float32 vectors.
+        if not np.allclose(edge["horizontal_speed"][k][crop][valid], assessment["horizontal_speed"][i][valid],
+                           rtol=2e-7, atol=0.):
+            raise ValueError("Different buffered/cropped horizontal speeds")
+    return edge
+
+
 def check_aligned(base, candidate):
     for key in ("x", "y", "directions", "footprint_distance", "assessed", "valid", "stress_valid"):
         if not np.array_equal(base[key], candidate[key]):
@@ -128,15 +161,27 @@ def compare(base_paths, candidate_paths):
             raise ValueError("Different frozen inputs or effective solver/model settings")
         check_aligned(base, cand)
     b, c = bases[0][1], candidates[0][1]
+    be = buffered_edges(base_paths[0], bases[0][0], b)
+    ce = buffered_edges(candidate_paths[0], candidates[0][0], c)
+    for key in ("x", "y", "directions"):
+        if not np.array_equal(be[key], ce[key]):
+            raise ValueError(f"Different buffered {key}")
+    if not np.array_equal(np.isin(be["flags"], (0, 2)), np.isin(ce["flags"], (0, 2))):
+        raise ValueError("Different buffered occupancy")
     step, ridges = {}, {}
     for k, direction in enumerate(DIRECTIONS):
         fluid = b["valid"][k] & c["valid"][k] & ~np.isin(b["flags"][k], (0, 2))
         for a in (b, c):
             fluid &= np.isfinite(a["horizontal_speed"][k])
         if direction in (247.5, 270.):
-            old, new = [step_pairs(a["horizontal_speed"][k], a["flags"][k], b["flags"][k], fluid) for a in (b, c)]
+            crop = [step_pairs(a["horizontal_speed"][k], a["flags"][k], b["flags"][k], fluid) for a in (b, c)]
+            i = [247.5, 270.].index(direction)
+            full_fluid = ~np.isin(be["flags"][i], (0, 2))
+            for a in (be, ce):
+                full_fluid &= np.isfinite(a["horizontal_speed"][i])
+            old, new = [step_pairs(a["horizontal_speed"][i], a["flags"][i], be["flags"][i], full_fluid) for a in (be, ce)]
             value = reduction(old["frozen"], new["frozen"])
-            step[direction] = dict(baseline=old, candidate=new, reduction=value,
+            step[direction] = dict(baseline=old, candidate=new, reduction=value, assessment_crop=crop,
                                    meets=None if value is None else value >= .8 and new["all"][0] <= old["all"][0])
         valid = fluid & b["stress_valid"][k] & c["stress_valid"][k] & np.isfinite(b["sigma"][k]) & np.isfinite(c["sigma"][k])
         centres = b["assessed"] & (b["footprint_distance"] >= 10.)

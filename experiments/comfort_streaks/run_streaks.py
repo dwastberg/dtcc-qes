@@ -66,11 +66,17 @@ def timed_run(original, model, profile, timings):
     return result
 
 
-def capture(resolution, blend, out, inputs, timing_only=False):
+class EdgesComplete(Exception):
+    """The two requested buffered-domain planes have been captured."""
+
+
+def capture(resolution, blend, out, inputs, timing_only=False, edges_only=False):
     args = request(resolution)
     native_hash = digest(Path(_qes.__file__))
     manifest, city, climate = offline(inputs, args)
-    directions = list(map(float, cd.DIRECTIONS))
+    directions = [247.5, 270.] if edges_only else list(map(float, cd.DIRECTIONS))
+    edge_flags, edge_speeds = [], []
+    edge_axes = {}
     planes = {k: [] for k in ("flags", "valid", "stress_valid", "horizontal_speed", "sigma")}
     footprint_rings = []
     records, phase_timings = [], {}
@@ -95,6 +101,16 @@ def capture(resolution, blend, out, inputs, timing_only=False):
             raise ValueError(f"Direction {profile.direction:g} failed to converge")
         records.append(dict(direction=profile.direction, model=effective, diagnostics=asdict(result.diagnostics),
                             solver=result.solver["spec"], timings=result.metadata["timings"]))
+        if resolution == 1 and not timing_only and profile.direction in (247.5, 270.):
+            k = int(np.argmin(abs(result.z.astype(float) - 1.5)))
+            if result.z[k] != 1.5:
+                raise ValueError("Unexpected full-field pedestrian level")
+            v = result.velocity[k]
+            edge_speeds.append(np.hypot(v[..., 0], v[..., 1]))
+            edge_flags.append(result.cell_flags[k].copy())
+            edge_axes.update(x=result.x.astype(float) + result.origin[0], y=result.y.astype(float) + result.origin[1])
+            if edges_only and len(edge_flags) == 2:
+                raise EdgesComplete
         return result
 
     def pedestrian_plane(result, height, **kwargs):
@@ -129,14 +145,29 @@ def capture(resolution, blend, out, inputs, timing_only=False):
                                 (cd, "_buffered_city", lambda *a: (city, manifest["fetch_bounds"], manifest["buffer_m"])),
                                 (cd, "plan_footprint_domain", with_settings), (cd.wind.PreparedWindModel, "run", solve)):
             stack.enter_context(patch.object(obj, name, func))
-        if not timing_only:
+        if edges_only:
+            stack.enter_context(patch.object(cd, "DIRECTIONS", directions))
+        if not timing_only and not edges_only:
             stack.enter_context(patch.object(WindResult, "sample", pedestrian_plane))
             stack.enter_context(patch.object(cd.comfort, "assess", with_mean_only))
         started = perf_counter()
-        result = cd.QESWindComfortDataset().build(args)
+        try:
+            result = cd.QESWindComfortDataset().build(args)
+        except EdgesComplete:
+            if not edges_only:
+                raise
         elapsed = perf_counter() - started
     if [r["direction"] for r in records] != directions:
         raise ValueError("Unexpected meteorological directions")
+    if edge_flags:
+        np.savez_compressed(out / "edges.npz", **edge_axes, flags=edge_flags, horizontal_speed=edge_speeds,
+                            directions=[247.5, 270.])
+        edge_meta = dict(input_hashes=manifest["sha256"], wake_blend=blend, native_sha256=native_hash,
+                         directions=[r for r in records if r["direction"] in (247.5, 270.)],
+                         planes_sha256=digest(out / "edges.npz"))
+        (out / "edges.json").write_text(json.dumps(edge_meta, indent=2) + "\n")
+    if edges_only:
+        return
     processing = result.dataset_context.provenance.processing_steps[-1]
     metadata = dict(schema=1, resolution=resolution, wake_blend=blend, input_hashes=manifest["sha256"],
                     native_sha256=native_hash, args=args.model_dump(mode="json"), platform=platform.platform(),
@@ -167,6 +198,10 @@ if __name__ == "__main__":
     parser.add_argument("--wake-blend", type=float, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--inputs", type=Path, default=HERE / "inputs")
-    parser.add_argument("--timing-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--timing-only", action="store_true")
+    mode.add_argument("--edges-only", action="store_true", help="Capture 247.5° and 270° over the full 1 m buffered domain")
     args = parser.parse_args()
-    capture(args.resolution, args.wake_blend, args.out, args.inputs, args.timing_only)
+    if args.edges_only and args.resolution != 1:
+        parser.error("--edges-only requires 1 m resolution")
+    capture(args.resolution, args.wake_blend, args.out, args.inputs, args.timing_only, args.edges_only)
