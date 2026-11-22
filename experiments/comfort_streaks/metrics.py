@@ -24,10 +24,10 @@ def ridge_share(sigma, valid, centres):
 
 def original_ridge(sigma, valid):
     region = valid & np.isfinite(sigma)
-    if not region.any():
-        return (0, 0)
-    filled = np.where(region, sigma, np.median(sigma[region]))
-    return int(((sigma - median_filter(filled, size=5) > .5) & region).sum()), int(region.sum())
+    # The investigation's ridge count zero-filled missing neighbours and
+    # divided by all 62,500 map cells, including buildings.
+    filled = np.where(region, sigma, 0.)
+    return int(((sigma - median_filter(filled, size=5) > .5) & region).sum()), int(region.size)
 
 
 def step_pairs(speed, flags, frozen_flags, fluid):

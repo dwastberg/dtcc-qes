@@ -8,12 +8,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
-from matplotlib.ticker import ScalarFormatter
 import numpy as np
 
 if __package__:
+    from .freeze_inputs import BOUNDS
     from .metrics import compare, load
 else:
+    from freeze_inputs import BOUNDS
     from metrics import compare, load
 
 
@@ -25,15 +26,15 @@ def figures(captures, output):
     for i, c in enumerate((0., .072)):
         for j, h in enumerate((1, 2)):
             _, a = load(captures / f"c{c:g}-r{h}")
-            extent = (a["x"][0]-h/2, a["x"][-1]+h/2, a["y"][0]-h/2, a["y"][-1]+h/2)
+            x, y = a["x"] - BOUNDS[0], a["y"] - BOUNDS[1]
+            extent = (x[0]-h/2, x[-1]+h/2, y[0]-h/2, y[-1]+h/2)
             ax = axes[i, j]
             ax.imshow(a["comfort"], origin="lower", extent=extent, cmap=cmap,
                       norm=BoundaryNorm(np.arange(-1.5, 5.5), cmap.N), interpolation="nearest")
             ax.set_title(f"c = {c:g}, {h} m grid")
-            ax.xaxis.set_major_formatter(ScalarFormatter(useOffset=True))
-            ax.yaxis.set_major_formatter(ScalarFormatter(useOffset=True))
-    fig.supxlabel("Easting (EPSG:3006, m)")
-    fig.supylabel("Northing (EPSG:3006, m)")
+    for ax in axes[-1]:
+        ax.set_xlabel("Easting − 319845 m")
+    fig.supylabel("Northing − 6397785 m")
     fig.legend(handles=[Patch(color=c, label=l) for c, l in zip(colors, labels)], loc="outside lower center", ncol=3)
     fig.savefig(output / "comfort.png", dpi=160)
     plt.close(fig)
@@ -43,12 +44,12 @@ def figures(captures, output):
         for j, d in enumerate((247.5, 270., 180.)):
             k = list(a["directions"]).index(d)
             sigma = np.where(a["valid"][k] & a["stress_valid"][k], a["sigma"][k], np.nan)
-            x, y = a["x"][120:250], a["y"][120:250]
+            x, y = a["x"][120:250] - BOUNDS[0], a["y"][120:250] - BOUNDS[1]
             im = axes[i,j].imshow(sigma[120:250, 120:250], origin="lower", interpolation="nearest", vmin=0,
                                   vmax=1.5, extent=(x[0]-.5,x[-1]+.5,y[0]-.5,y[-1]+.5))
             axes[i,j].set_title(f"c = {c:g}, wind from {d:g}°")
-    fig.supxlabel("Easting (EPSG:3006, m)")
-    fig.supylabel("Northing (EPSG:3006, m)")
+    fig.supxlabel("Easting − 319845 m")
+    fig.supylabel("Northing − 6397785 m")
     fig.colorbar(im, ax=axes, shrink=.7, label="Streamwise standard deviation (m/s)", extend="max")
     fig.savefig(output / "sigma_zoom.png", dpi=160)
     plt.close(fig)

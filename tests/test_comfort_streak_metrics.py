@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from experiments.comfort_streaks.metrics import check_aligned, check_capture, reduction, ridge_share, step_pairs
+from experiments.comfort_streaks.metrics import check_aligned, check_capture, original_ridge, reduction, ridge_share, step_pairs
 
 
 def test_ridge_uses_complete_windows_and_masked_holes():
@@ -12,6 +12,12 @@ def test_ridge_uses_complete_windows_and_masked_holes():
     valid[6, 10] = False
     assert ridge_share(a, valid, np.ones_like(valid)) == (22, 215)
     assert ridge_share(a[:4], valid[:4], valid[:4]) == (0, 0)
+
+
+def test_original_full_plane_includes_unassessed_cells_in_denominator():
+    a = np.full((7, 7), np.nan)
+    a[3, 3] = 1.
+    assert original_ridge(a, np.isfinite(a)) == (1, 49)
 
 
 def test_frozen_endpoint_mask_and_attribution_are_independent():
