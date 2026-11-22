@@ -70,9 +70,29 @@ void taper_and_mixing()
 }
 }
 
+#include "check_wake_blend_geometry.h"
+
 int main() try {
   lattice_blur_conserves_row_integral();
   lattice_identity_and_independence();
   lattice_barriers_and_sampling();
   taper_and_mixing();
+  bool failed=false;
+  auto run=[&](const char *name,void (*test)()) {
+    try { test(); std::cout << "PASS " << name << std::endl; }
+    catch(const std::exception &e) {
+      std::cerr << "FAIL " << name << " " << e.what() << std::endl;
+      failed=true;
+    }
+  };
+  run("blend_off_is_code_two",blend_off_is_code_two);
+  run("lateral_step_bounded_and_converges",lateral_step_bounded_and_converges);
+  run("profiles",physical_profiles);
+  run("domain_edge",domain_edge);
+  run("courtyard_and_notch",courtyard_and_notch);
+  run("tall_block_and_low_pass_over",tall_block_and_low_pass_over);
+  run("rotated_wind_no_stripes",rotated_wind_no_stripes);
+  run("tall_cavity_w_continuous",tall_cavity_w_continuous);
+  run("thread_count_invariant",thread_count_invariant);
+  return failed;
 } catch(const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

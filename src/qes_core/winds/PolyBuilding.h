@@ -199,6 +199,7 @@ public:
    * spreading=true (wake code 3) it writes the cavity only, records the faces
    * it wrote in WGD->wakeCavity, and sets no far-wake value, w0 or flag.
    */
+  void applyBlendedWake(WINDSGeneralData *WGD, int building_id, const WakePreamble &wake);
   void applyWake(WINDSGeneralData *WGD, int building_id, const WakePreamble &wake, bool spreading = false);
 
   /**

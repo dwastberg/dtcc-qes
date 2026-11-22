@@ -54,7 +54,10 @@ void PolyBuilding::polygonWake(WINDSGeneralData *WGD, int building_id)
 {
   WakePreamble wake;
   prepareWake(WGD, wake);
-  applyWake(WGD, building_id, wake);
+  if (WGD->parameterizations.wakeBlend > 0)
+    applyBlendedWake(WGD, building_id, wake);
+  else
+    applyWake(WGD, building_id, wake);
 }
 
 void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)

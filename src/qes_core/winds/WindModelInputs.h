@@ -39,12 +39,18 @@ struct BuildingParameterizations
   int tallBuildingsFlag = 0; /**< 0 off, 1 root-sum-of-squares shelter and the tall-building zone (needs wakeFlag 3) */
   float angleFade = 0; /**< half-width (degrees) of the ramp replacing the 10 degree switch of the sidewall and upwind cavity; 0 keeps the switch */
 
+  double wakeBlend = 0; /**< shear-layer growth for the code-2 wake */
+
   void validateWakeDependencies() const
   {
     // These models consume width_eff / Lr computed by polygonWake. Upwind
     // cavity is independent and remains available with wake disabled.
     if (wakeFlag == 0 && (rooftopFlag != 0 || streetCanyonFlag != 0 || sidewallFlag != 0))
       throw std::invalid_argument("wake_flag must be nonzero when rooftop_flag, street_canyon_flag or sidewall_flag is enabled");
+    if (!(wakeBlend >= 0 && wakeBlend <= .5f))
+      throw std::invalid_argument("wake_blend must be finite and in [0, 0.5]");
+    if (wakeBlend > 0 && wakeFlag != 2)
+      throw std::invalid_argument("wake_blend requires wake=2");
     if (tallBuildingsFlag != 0 && wakeFlag != 3)
       throw std::invalid_argument("tall_buildings_flag requires wake_flag 3");
   }
