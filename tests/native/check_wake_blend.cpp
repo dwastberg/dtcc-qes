@@ -1,0 +1,78 @@
+#include "winds/BlendedWake.h"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void check(bool passed, const char *message)
+{
+  if (!passed) throw std::runtime_error(message);
+}
+constexpr auto X = WakeField::CavityWeight;
+void lattice_blur_conserves_row_integral()
+{
+  for (double scale : {.125, .25, .49999, .5, .50001, .99, 1., 1.01, 2., 4., 8.}) {
+    WakeLattice grid(19.875, -12.5, .25, 1, 100);
+    for (int t = 40; t < 60; ++t) grid.at(X, 0, t) = 1;
+    const double sigma = .25 * scale;
+    grid.blurAcross(sigma / 20, 0);
+    double sum = 0;
+    for (int t = 0; t < grid.strips(); ++t) {
+      const double y = grid.stripY(t);
+      const double exact = .5 * (std::erf((y+2.5)/(std::sqrt(2.)*sigma)) -
+                                 std::erf((y-2.5)/(std::sqrt(2.)*sigma)));
+      check(std::abs(exact-grid.at(X, 0, t)) < 1e-6, "Gaussian bin integral");
+      sum += grid.at(X, 0, t);
+    }
+    check(std::abs(sum-20) < 1e-5, "Row integral");
+  }
+}
+
+void lattice_identity_and_independence()
+{
+  WakeLattice pair(0, 0, 1, 2, 12);
+  for (int n = 0; n < 2; ++n)
+    for (int t = 0; t < 12; ++t) pair.at(X, n, t) = float(n+t);
+  pair.blurAcross(1, .5);
+  for (int n = 0; n < 2; ++n) {
+    WakeLattice single(n, 0, 1, 1, 12);
+    for (int t = 0; t < 12; ++t) single.at(X, 0, t) = float(n+t);
+    single.blurAcross(1, .5);
+    for (int t = 0; t < 12; ++t) {
+      check(single.at(X, 0, t) == pair.at(X, n, t), "Row independence");
+      if (!n) check(pair.at(X, n, t) == t, "Zero sigma");
+    }
+  }
+}
+void lattice_barriers_and_sampling()
+{
+  WakeLattice grid(0, 0, 1, 2, 12);
+  for (int n = 0; n < 2; ++n) {
+    for (int t = 0; t < 6; ++t) grid.at(X, n, t) = n + t;
+    grid.setEligible(n, 5, false);
+  }
+  check(grid.sample(X, .5, 2.5) == 2 && grid.sample(X, 1., 3.) == 3 &&
+        grid.sample(X, -1, 2.) == 0, "Bilinear sampling");
+  grid.blurAcross(2, -1);
+  for (int n = 0; n < 2; ++n)
+    for (int t = 5; t < 12; ++t) check(grid.at(X, n, t) == 0, "Barrier leakage");
+}
+void taper_and_mixing()
+{
+  check(blendedTaper(2.5)==1 && blendedTaper(3)==.5 && blendedTaper(3.5)==0, "Taper endpoints");
+  for(int t=1;t<=400;++t) check(blendedTaper(.01*t)<=blendedTaper(.01*(t-1)), "Taper monotonicity");
+  WakeValues f{.5f,-.15f,.5f,.4f,.2f};
+  check(std::abs(f.horizontal(1, 3)-.15)<1e-6 && std::abs(f.vertical(2)-.2)<1e-6, "Weighted mix");
+  for (double ratio : {2.5, 2.75, 3., 3.25, 3.5}) {
+    WakeValues far{0, 0, float(blendedTaper(ratio)), 0, 0};
+    check(std::abs(far.vertical(2) - 2*(1-blendedTaper(ratio)))<1e-6, "Vertical recovery");
+  }
+}
+}
+
+int main() try {
+  lattice_blur_conserves_row_integral();
+  lattice_identity_and_independence();
+  lattice_barriers_and_sampling();
+  taper_and_mixing();
+} catch(const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

@@ -15,6 +15,14 @@ struct SpreadingWakeModel
   static constexpr double layer_cut = 6.0; // a column's layers end at z > z_c + 6 sigma(x), where Fz < 1e-9
 };
 
+// Fixed discretisation and support of the opt-in code-2 shear layer.
+struct BlendedWakeModel
+{
+  static constexpr double lattice_step = 0.5;
+  static constexpr double taper_from = 2.5, taper_to = 3.5;
+  static constexpr double flag_threshold = 0.5, skip = 1e-4, gaussian_cutoff = 6;
+};
+
 // Constants of the tall-building option (Parameterizations.tall_buildings; validation/ACCURACY_RESULTS.md,
 // sections 2, 5 and 6). Named here for the kernel; not user settings.
 struct TallBuildingModel
