@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-12. Follows [`WAKE_UPDATE_V2.md`](WAKE_UPDATE_V2.md) (called "the wake plan" below) and its results, [`experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`](experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md) ("the results").
 - **Goal:** decide on evidence whether pedestrian comfort assessments should default to `Parameterizations(wake=3)` with `comfort.assess_results(..., speed="scalar")`, and make the switch if they should.
-- **Status:** C1 implemented; M2 fails C4 on the stored development cases. C2/C3 diagnostics are partly complete; the switch waits for tower-remedy work and independent data. See [execution report](experiments/validation/docs/WAKE_COMFORT_RESULTS.md). Today both are opt-in; the defaults are `wake=2` and `speed="vector"`. Reviewed 2026-11-12 in [`WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md`](WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md) ("the review"). The candidate M2 is registered in section 10.
+- **Status:** C1 implemented; M2 fails C4 on the stored development cases. E1 (2026-11-22) repeated C1 on the current build: `wake=3`, with or without `tall_buildings=1`, vector or scalar, fails C4; `wake=2` stays the default (section 9). C2/C3 diagnostics are partly complete; the switch waits for tower-remedy work and independent data. See [execution report](experiments/validation/docs/WAKE_COMFORT_RESULTS.md). Today both are opt-in; the defaults are `wake=2` and `speed="vector"`. Reviewed 2026-11-12 in [`WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md`](WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md) ("the review"). The candidate M2 is registered in section 10.
 
 ## 1. Why the switch is not made yet
 
@@ -234,6 +234,43 @@ Each step's outcome, in order.
 
 - **Execution (2026-11-13):** C1 now runs through `comfort.assess`, including M2 and a Gaussian mean sensitivity estimate. Discrete climate levels match D3. M2 fails D7 at four of six levels and fails safety at Case E after 7.75 m/s. The E2 cavity stratum overlaps 15 of 135 windy pairs. Full results and the remaining C2–C7 dependencies are in [the execution report](experiments/validation/docs/WAKE_COMFORT_RESULTS.md). The following review entries remain the historical pre-C1 record.
 
+- **E1, C1 rerun on the current build (2026-11-22). Decision: `wake=2` stays the default.**
+  - **Why:** the 2026-11-13 rejection used the W4 runs. Those came before the 0.1.0b5 physics fixes and the stagnation stop, and before `tall_buildings` existed. E1 repeats C1 and the C4 windy-tail gate with no gate, climate, seed or weight changed.
+  - **Build:** branch `p1b-inflow-turbulence`, with P1b off and bit-identical to the defaults. Extension sha256 `34a53648…`; run fingerprint `e9dce2e2…`.
+  - **Runs:** 105 fixed-work runs at 2 m (Cases D and E, turbulence on), for `wake=2`, `wake=3` and `wake=3, tall_buildings=1`.
+  - **Script and evidence:** `experiments/validation/run_wake_default_check.py`. Summary and a copy of the script are in `docs/data/wake-comfort/e1-*` (git-ignored, so they need `git add -f`).
+  - **The old results reproduce.** `wake=2` vector at the windiest tenth: D −41.6 %, E before +27.5 %, E after −11.8 % with 27 % of points more than 20 % too slow. `wake=3` scalar in E after: −24.6 %, 64 % too slow, 15 of 20 danger probes missed. These match section 1 to within one point, so the physics fixes did not change the picture.
+  - **Every candidate fails C4:**
+
+    | Candidate | Failed conditions | Missed danger, E after 7.75 m/s (`wake=2`: 2/20) | Windiest tenth E after: mean / share >20 % slow (`wake=2`: −11.8 % / 27 %) |
+    |---|---|---|---|
+    | `wake=3` vector | 13 | 20/20 | −39.2 % / 76 % |
+    | `wake=3` scalar | 11 | 15/20 | −24.6 % / 64 % |
+    | `wake=3, tall_buildings=1` vector (the product form) | 14 | 9/20; also 7/7 against 4/7 at 6.5 m/s, and 1/1 against 0/1 in E before at 9.25 m/s | −27.0 % / 50 % |
+    | `wake=3, tall_buildings=1` scalar | 9 | 3/20; also 1/1 against 0/1 in E before at 9.25 m/s | −5.7 % / 31 % |
+
+  - **Where `wake=3` wins:** exact class agreement is higher and the mean absolute class error lower at every level (for example E before at 6.75 m/s: 1 % → 32–48 % exact). With a_opt = 3 the extra optimistic classes outweigh that in E after: the worst-rotation cost difference is positive at 6.5 and 7.75 m/s for every candidate.
+  - **One gate condition is strict for an accurate candidate.** In E before, `wake=2` is too fast at the windiest tenth (+27.5 %). Any candidate below the measured mean there fails the "windy-tail mean" condition, even `wake=3` vector at −2.7 %. This does not change the outcome: every candidate also fails safety or cost in E after.
+  - **Product warning:** `Parameterizations(wake=3)` combined with the default `speed="vector"` comfort assessment is the worst combination for safety. It misses 20 of 20 danger probes.
+  - **Next:** a default switch still needs a tower remedy that passes the E after safety gate, then C5. The envelope M1 (section 11) is the only design that passes safety by construction.
+- **E1 follow-up: can part of `wake=3` move into `wake=2`? (2026-11-22, exploratory, no new solves.)**
+  - **Method:** the E1 fields of Case E, split by whether `wake=2` speeds the flow above the approach speed K₀ (0.75), the same split M2 uses.
+  - **Mean error** (model − measured), split by that condition:
+
+    | State | Points | Measured | `wake=2` | `wake=3` vector | `wake=3, tall_buildings=1` vector |
+    |---|---|---|---|---|---|
+    | before | accelerated by `wake=2` (10 %) | 0.452 | +0.343 | +0.152 | +0.045 |
+    | before | the rest | 0.319 | +0.158 | +0.027 | −0.075 |
+    | after | accelerated by `wake=2` (17 %; 67 % of the windiest tenth) | 0.646 | +0.185 | −0.057 | −0.034 |
+    | after | the rest | 0.385 | **+0.034** | −0.106 | −0.164 |
+
+  - **Reading:** `wake=2` is nearly right in E after only because of compensating errors. Its excess speed, 0.16 too fast in E before, stands in for the tower effect it does not model (+0.07 at these points). Any extra shelter, wherever it is applied, removes that compensation.
+  - **Hybrid tested:** `wake=2` where it accelerates, `wake=3` elsewhere, the vector version of M2. It was designed after seeing these cases, so it is not registered.
+    - Safety is almost recovered: 3 of 20 missed against 2 of 20, and 4 of 7 equal.
+    - The E after cost is still positive at 6.5 and 7.75 m/s, so it fails C4.
+  - **Conclusion:** the part of `wake=3` that improves comfort (the lateral spreading, which adds shelter) is the part that removes this compensation. No part of it raises comfort scores on `wake=2` and also passes C4 until the tower effect is modelled.
+  - **Safe to merge, but no score gain:** continuity fixes (the far-wake step, `angle_fade`). Untested: the wake turbulence k_w as σ for GEM on a `wake=2` mean field.
+  - **Script:** `docs/data/wake-comfort/e1-strata.py`, run on the E1 run records.
 - **Review (2026-11-12).**
   - `WAKE3_COMFORT_DEFAULT_PLAN_REVIEW.md`, from the stored W4 runs; no new runs.
   - Decided:
