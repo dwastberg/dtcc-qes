@@ -28,6 +28,7 @@ sdist.include = [
     "/src/**", "/tests/**", "/tools/**", "/research/unified_v2/**", "/examples/**", "/demo/**", "/docs/**", "/CMakeLists.txt",
     "/README.md", "/CHANGELOG.md", "/DYNAMIC_VERTICAL_GRID.md", "/SOLVER_CONTROL_REFACTOR.md", "/WIND_PROFILES.md", "/LICENSE", "/NOTICE",
     "/validation/aij/*.py", "/validation/tests/*.py", "/validation/*.py", "/validation/*.md",
+    "/experiments/comfort_streaks/metrics.py",
     "!**/__pycache__/**", "!**/*.pyc", "!/docs/data/**",
 ]
 # The QES-Public submodule is reference-only; the build uses src/qes_core.
