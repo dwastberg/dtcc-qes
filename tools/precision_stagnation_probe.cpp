@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <iomanip>
+#include <sstream>
 using namespace dtcc_qes;
 using namespace dtcc_qes::solver;
 template<class T> void read(std::istream &in,std::vector<T> &v) { size_t n; in>>n;v.resize(n);for(auto &x:v)in>>x; }
@@ -24,9 +25,20 @@ template<class A,class B> double error(const WINDSGeneralData &w,const PoissonOp
 int main(int argc,char **argv) {
  if(argc!=3)return 2;std::ifstream in(argv[1]);GridConfig g;ModelSettings m;BuildingArrays b;WindCondition c;
  in>>g.nx>>g.ny>>g.nz>>g.cell_size;g.max_cells=200000000;read(in,g.dz_layers);
- in>>m.roughness_length>>m.sensor_x>>m.sensor_y>>m.exposed_faces>>m.wall_roughness
+ std::string model_line;
+ if (!std::getline(in >> std::ws, model_line)) throw std::runtime_error("Missing probe model");
+ std::istringstream row(model_line);
+ row>>m.roughness_length>>m.sensor_x>>m.sensor_y>>m.exposed_faces>>m.wall_roughness
    >>m.rooftop_flag>>m.upwind_cavity_flag>>m.street_canyon_flag>>m.street_intersection_flag
-   >>m.wake_flag>>m.high_rise_flag>>m.sidewall_flag>>m.tall_buildings_flag>>m.angle_fade>>m.wake_blend;
+   >>m.wake_flag>>m.high_rise_flag>>m.sidewall_flag>>m.tall_buildings_flag>>m.angle_fade;
+ if (!row) throw std::runtime_error("Invalid probe model");
+ // The original one-line model had fourteen fields. The optional fifteenth is wake_blend.
+ row >> std::ws;
+ if (!row.eof()) {
+   if (!(row >> m.wake_blend)) throw std::runtime_error("Invalid probe wake_blend");
+   row >> std::ws;
+   if (!row.eof()) throw std::runtime_error("Unexpected probe model fields");
+ }
  read(in,b.vertices);read(in,b.offsets);read(in,b.ids);read(in,b.heights);read(in,b.base_heights);read(in,b.ring_offsets);
  in>>c.speed>>c.direction>>c.reference_height;read(in,c.layer_u);read(in,c.layer_v);c.profile_kind=c.layer_u.empty()?ProfileKind::Log:ProfileKind::LayerTable;
  if(!in)throw std::runtime_error("Invalid probe input");
