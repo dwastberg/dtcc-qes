@@ -23,6 +23,22 @@ CMake/ctest, `uv`.
 **Spec:** [`COMFORT_STREAK_INVESTIGATION.md`](COMFORT_STREAK_INVESTIGATION.md), fix direction 1
 and the section "Where the steps come from".
 
+## Implementation record
+
+The geometry pass lives in `src/qes_core/winds/PolygonBlendedWake.cpp`. Code 2 dispatches
+to it only when the coefficient is positive. The public model and the native
+parameterizations keep the coefficient in double precision. The new public fields are
+trailing fields to preserve positional calls and aggregate initialization. The precision
+probe reads both archived and extended rows.
+
+The production Gaussian and batched obstacle traversals were compared to the scalar
+reference across all 16 directions of the frozen 1 m city. A displaced-wall test also
+checks visibility of each bilinear donor from an eligible target. The city experiment
+uses the buffered domain from the original speed-step investigation for S1 and the
+published 250 m × 250 m map for the remaining comfort gates.
+Checked steps record execution. The results report identifies the passing and failing
+criteria under their original thresholds. [Measured gate results](WAKE_EDGE_BLEND_RESULTS.md)
+
 ## Global Constraints
 
 - `wake_blend` default `0.0`. With 0, every native and Python numerical field, flag and solver decision must be **bitwise
@@ -146,7 +162,7 @@ belong to the implementation tasks below.
   double blendedTaper(double ratio);   // xu/dn -> 1 for <= 2.5, smoothstep down to 0 at 3.5
   ```
 
-- [ ] **Step 1: Write the failing unit checks** in `check_wake_blend.cpp`, functions called from `main`:
+- [x] **Step 1: Write the failing unit checks** in `check_wake_blend.cpp`, functions called from `main`:
   - `lattice_blur_conserves_row_integral`: one row, strips with value 1 on t ∈ [40, 60) of 100,
     h = 0.25, spread 0.1, `x_origin` 0, row x = 20 (σ = 2). After `blurAcross`, the sum of
     the row's values is 20 within 1e-5. The max |difference| from the analytic box ⊗ Gaussian
@@ -161,9 +177,9 @@ belong to the implementation tasks below.
     midway returns the mean within 1e-6; outside returns 0.
   - `taper_shape`: `blendedTaper(2.5)==1`, `blendedTaper(3.5)==0`, `blendedTaper(3.0)==0.5`;
     monotone non-increasing on a 0.01 grid over [0, 4].
-- [ ] **Step 2: Run and see them fail.** `cmake --build build/extension --target check_wake_blend`
+- [x] **Step 2: Run and see them fail.** `cmake --build build/extension --target check_wake_blend`
   should fail to compile (`BlendedWake.h` is missing).
-- [ ] **Step 3: Implement the reference Gaussian.** At each row centre take σ =
+- [x] **Step 3: Implement the reference Gaussian.** At each row centre take σ =
   spread·max(x−x_origin, 0). Treat each strip as piecewise constant. At integer offset j
   integrate its bin using K[j] = Φ((j+0.5)h/σ) − Φ((j−0.5)h/σ), with Φ the standard
   normal CDF. Use offsets −ceil(6σ/h) through +ceil(6σ/h), normalize these kernel weights
@@ -174,9 +190,9 @@ belong to the implementation tasks below.
   Test a narrow barrier with nonzero donors on one side only. Port the reference test
   for the 50/50 face update and recovery of nonzero background w at the downstream end.
   Optimize only against this reference and the cost gate in Task 4.
-- [ ] **Step 4: Run** `ctest --test-dir build/extension -R wake_blend --output-on-failure`.
+- [x] **Step 4: Run** `ctest --test-dir build/extension -R wake_blend --output-on-failure`.
   Expected: PASS.
-- [ ] **Step 5: Commit.** `git commit -m "Add blended wake lattice kernel"`
+- [x] **Step 5: Commit.** `git commit -m "Add blended wake lattice kernel"`
 
 ### Task 2: `applyBlendedWake` in the wake pass
 
@@ -266,7 +282,7 @@ comparison checks reproducibility; review the read/write sets independently for 
    - On eligible fluid centres give flag 4 to X ≥ 0.5, otherwise 5 to F ≥ 0.5;
      preserve 7 and 8. Across buildings the pass uses velocities from the preceding building.
 
-- [ ] **Step 1: Write the failing integration checks** (single 20 × 30 × 20 m building, 200 ×
+- [x] **Step 1: Write the failing integration checks** (single 20 × 30 × 20 m building, 200 ×
   200 × 60 m domain, wind along +x unless stated; read `u0` after `applyParametrizations`):
   - `blend_off_is_code_two`: `wakeBlend = 0` gives `u0`, `v0`, `w0` and `icellflag` bitwise
     equal to a run without the field set.
@@ -313,13 +329,13 @@ comparison checks reproducibility; review the read/write sets independently for 
     already changes strip ownership, resampling and taper. Investigate changes in the
     legacy interior before exposing the option. Run these prototype checks at both
     resolutions before Task 3.
-- [ ] **Step 2: Run and see them fail.** Run `ctest -R wake_blend`. Expected: FAIL on the first
+- [x] **Step 2: Run and see them fail.** Run `ctest -R wake_blend`. Expected: FAIL on the first
   blended check (dispatch absent).
-- [ ] **Step 3: Implement** the dispatch, `BuildingParameterizations::wakeBlend`, the dependency check
+- [x] **Step 3: Implement** the dispatch, `BuildingParameterizations::wakeBlend`, the dependency check
   and `applyBlendedWake` as specified above.
-- [ ] **Step 4: Run.** `ctest --test-dir build/extension --output-on-failure` should pass
+- [x] **Step 4: Run.** `ctest --test-dir build/extension --output-on-failure` should pass
   completely, including `spreading_wake`, `wake_obstacles` and `check_facade_runs`.
-- [ ] **Step 5: Commit.** `git commit -m "Blend code-2 cavity and far-wake edges over a shear layer"`
+- [x] **Step 5: Commit.** `git commit -m "Blend code-2 cavity and far-wake edges over a shear layer"`
 
 ### Task 3: Option, bridge, policy and metadata
 
@@ -340,7 +356,7 @@ comparison checks reproducibility; review the read/write sets independently for 
 - Produces: `Parameterizations.wake_blend: float = 0.0`, `_qes.ModelSettings.wake_blend`,
   `metadata["model"]["wake_blend"]` and `metadata["model"]["parameterizations"]["wake_blend"]`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_wake_blend.py`, modelled on
+- [x] **Step 1: Write the failing tests** in `tests/test_wake_blend.py`, modelled on
   `tests/test_angle_fade.py`:
   - `test_default_and_round_trip`: `Parameterizations().wake_blend == 0.0`;
     `_qes.ModelSettings().wake_blend == 0.0`; `from_dict(to_dict())` keeps 0.072.
@@ -365,17 +381,17 @@ comparison checks reproducibility; review the read/write sets independently for 
     ratio ≤ 1.25 with c = 0.072 and ≥ 1.6 with true code 2. Also require a smaller
     fine-grid peak than the baseline. Report the original wider window separately.
   - Update `tests/test_parameterizations.py:25` so the expected dict includes `wake_blend=0.0`.
-- [ ] **Step 2: Run** `.venv/bin/python -m pytest tests/test_wake_blend.py tests/test_parameterizations.py -q`.
+- [x] **Step 2: Run** `.venv/bin/python -m pytest tests/test_wake_blend.py tests/test_parameterizations.py -q`.
   Expected: FAIL (`unexpected keyword argument 'wake_blend'`).
-- [ ] **Step 3: Implement** the plumbing. The `Parameterizations` docstring gets one paragraph
+- [x] **Step 3: Implement** the plumbing. The `Parameterizations` docstring gets one paragraph
   in the style of `angle_fade`: what it does, `0` keeps QES's sharp zones, 0.072 is the
   primary experimental value motivated by a plane mixing layer (Brown & Roshko 1974), and the option requires `wake=2`. Add the same to the
   README parameterization section (around line 185).
-- [ ] **Step 4: Rebuild and run.** `uv sync --frozen --all-groups --reinstall-package dtcc-qes`,
+- [x] **Step 4: Rebuild and run.** `uv sync --frozen --all-groups --reinstall-package dtcc-qes`,
   then `.venv/bin/python -m pytest tests -q -x --ignore=tests/test_openmp_benchmark.py`.
   Expected: PASS, apart from the 4 known openmp preflight failures on the 14-core Mac (memory:
   release readiness). Report those and do not fix them.
-- [ ] **Step 5: Commit.** `git commit -m "Expose wake_blend as an opt-in parameterization"`
+- [x] **Step 5: Commit.** `git commit -m "Expose wake_blend as an opt-in parameterization"`
 
 ### Task 4: Default identity and cost
 
@@ -386,17 +402,17 @@ comparison checks reproducibility; review the read/write sets independently for 
 **Interfaces:**
 - Consumes: the built extension from Task 3.
 
-- [ ] **Step 1:** Run the native build comparison used for W1c (`tools/compare_native_builds.py`
+- [x] **Step 1:** Run the native build comparison used for W1c (`tools/compare_native_builds.py`
   between `main` 82fa233 and this branch, both backends) with `wake_blend = 0`. Expected: every
   case bitwise identical. Record the case count. W1c used 509 cases; a different count must
   be explained.
-- [ ] **Step 2:** After the Task 5 harness exists, time the total offline 16-direction demo
+- [x] **Step 2:** After the Task 5 harness exists, time the total offline 16-direction demo
   at 1 m using the same cached inputs, hardware and thread count. Compare median wall
   time across three alternating baseline/candidate pairs. Also record parameterization
   timings for 247.5° and 270° to localize cost. **Gate P1:** total time rises by ≤ 10 %. If not, optimise the
   way W1d did (field tolerances max |Δu0| ≤ 0.005·U_ref against the unoptimised build; the
   largest adjacent step must not grow).
-- [ ] **Step 3: Commit.** `git commit -m "Record wake_blend identity and cost"`
+- [x] **Step 3: Commit.** `git commit -m "Record wake_blend identity and cost"`
 
 ### Task 5: Comfort-map experiment (the user's symptom)
 
@@ -442,7 +458,7 @@ original full-plane ridge share alongside it. The 50% target is a predeclared ac
 choice for the observed symptom. Record a zero baseline event count or empty region
 as inconclusive for a relative-reduction gate. Candidate flags are descriptive only.
 
-- [ ] **Step 1:** Write `metrics.py` with a test `tests/test_comfort_streak_metrics.py`.
+- [x] **Step 1:** Write `metrics.py` with a test `tests/test_comfort_streak_metrics.py`.
   - `ridge_share` on a synthetic plane with one 2-cell ridge of height 1 returns that ridge's
     cell share.
   - `step_pairs` on a plane with a single step of 2 m/s between flags 5 and 1 returns
@@ -453,13 +469,13 @@ as inconclusive for a relative-reduction gate. Candidate flags are descriptive o
     zero reference counts and rejection of misaligned grids. Compare fresh and cached
     captures for matching effective settings and convergence.
   - Run the tests before and after implementing the metrics.
-- [ ] **Step 2:** Run c ∈ {0, 0.036, 0.072, 0.144, 0.2} at 1 m and 2 m with separate output directories.
-- [ ] **Step 3:** Fill section 1 of `WAKE_EDGE_BLEND_RESULTS.md`: the S1–S4 table for every
+- [x] **Step 2:** Run c ∈ {0, 0.036, 0.072, 0.144, 0.2} at 1 m and 2 m with separate output directories.
+- [x] **Step 3:** Fill section 1 of `WAKE_EDGE_BLEND_RESULTS.md`: the S1–S4 table for every
   variant (gates on 0.072 only), plus figures (comfort at 1 m and 2 m for c = 0 and 0.072; a σ_u
   zoom like the investigation's `r1_zoom.png`). Add the residual step attribution by flag pair
   after blending: this decides whether canyon and sidewall need the same treatment
   (Phase 2 below).
-- [ ] **Step 4: Commit.** `git commit -m "Measure wake_blend on the comfort streak case"`
+- [x] **Step 4: Commit.** `git commit -m "Measure wake_blend on the comfort streak case"`
 
 ### Task 6: AIJ validation against wake=2
 
@@ -478,13 +494,13 @@ as inconclusive for a relative-reduction gate. Candidate flags are descriptive o
 | V3 | D, E windy tail (first condition of C4 in `WAKE3_COMFORT_DEFAULT_PLAN.md` §6) | no worse than c = 0 |
 | V4 | Cases A and B, 4 m, 2 m, 1 m, 0.5 m | reported: q and R against spacing for both values of c (grid convergence) |
 
-- [ ] **Step 1:** Add a validated `--wake-blend C` (default 0) to the full runner.
+- [x] **Step 1:** Add a validated `--wake-blend C` (default 0) to the full runner.
   Feed C into **every** baseline factory or replace every selected spec before hashing,
   execution, loading and reporting. Verify resolved wake=2, C, turbulence and distinct
   keys for each positive-C treatment. Require identical keys for omitted and explicit 0.
   Preserve the existing fast/full coverage (22 / 92 distinct specs per setting).
   Include the effective settings in `--list` and the report.
-- [ ] **Step 2:** Run the following commands after Task 3 and the runner change:
+- [x] **Step 2:** Run the following commands after Task 3 and the runner change:
   ```sh
   for c in 0 0.072 0.036 0.144 0.2; do
     uv run --group validate python validation/run_full_validation.py --fast --wake-blend "$c" --output-root "validation/output/wake-blend/$c"
@@ -500,9 +516,9 @@ as inconclusive for a relative-reduction gate. Candidate flags are descriptive o
   direction, resolution and probe IDs. Missing records, missing metadata, unequal
   coverage or a settings mismatch invalidate the comparison. Test a deliberately
   mislabeled baseline record. Run V3 on the full 2 m D/E wind directions.
-- [ ] **Step 3:** Fill section 2 of the results file: all variants, held-out and development
+- [x] **Step 3:** Fill section 2 of the results file: all variants, held-out and development
   blocks separate, gates applied to 0.072 only.
-- [ ] **Step 4: Commit.** `git commit -m "Validate wake_blend on the AIJ cases"`
+- [x] **Step 4: Commit.** `git commit -m "Validate wake_blend on the AIJ cases"`
 
 ### Task 7: Re-qualification, changelog, decision
 
@@ -510,16 +526,16 @@ as inconclusive for a relative-reduction gate. Candidate flags are descriptive o
 - Modify: `CHANGELOG.md` (Unreleased: experimental `wake_blend`), `WAKE_EDGE_BLEND_RESULTS.md`
   (section 3, decision)
 
-- [ ] **Step 1:** Follow `docs/solver-control-requalification.md`, including the isolated
+- [x] **Step 1:** Follow `docs/solver-control-requalification.md`, including the isolated
   qualified builds and the serial, OpenMP and fresh output directory arguments to
   `tools/check_policy_compatibility.py`. Record
   the new identity and whether `pedestrian-v1` re-qualifies with `wake_blend = 0`. Do not use
   `validate_solver_release.py`.
-- [ ] **Step 2:** Write the decision. If the native/reference checks, default identity and qualification, S1–S4, V1–V3 and P1 all pass, recommend `wake_blend`
+- [x] **Step 2:** Write the decision. If the native/reference checks, default identity and qualification, S1–S4, V1–V3 and P1 all pass, recommend `wake_blend`
   as the comfort-dataset setting. A default switch for `wind.run` is a separate decision for
   the user, as with `wake=3`. If any gate fails: keep the option opt-in, record the failure,
   change no constant.
-- [ ] **Step 3: Commit.** `git commit -m "Record wake_blend decision"`
+- [x] **Step 3: Commit.** `git commit -m "Record wake_blend decision"`
 
 ---
 

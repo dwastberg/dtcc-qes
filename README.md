@@ -201,10 +201,11 @@ anemometer reads. The inflow turbulence defaults to 5.5 u*², with u* fitted to
 the profile; pass `inflow_tke=` to override it. `sample` and `sample_points`
 carry the same fields. See [the spreading wake](docs/spreading-wake.md).
 
-`wake_blend` (experimental, range 0–0.5, requires `wake=2`) spreads the cavity
-and far-wake edges across the wind and tapers their downstream transitions.
-Zero preserves the original code-2 field. The primary experimental value 0.072
-comes from a plane mixing-layer estimate. See [the comfort validation results](WAKE_EDGE_BLEND_RESULTS.md).
+`wake_blend` (experimental, range 0–0.5) spreads the cavity and far-wake edges
+across the wind and tapers their downstream transitions. Positive values require
+`wake=2`. The primary experimental value 0.072 comes from a plane mixing-layer
+estimate. It missed the prespecified comfort-map and wind-tunnel accuracy gates.
+Use the default `wake_blend=0` for comfort maps. [Validation results](WAKE_EDGE_BLEND_RESULTS.md)
 
 `angle_fade` (degrees; experimental, opt-in; default 0) replaces the on/off
 test of the sidewall zone and the upwind cavity at 10° from alignment by a

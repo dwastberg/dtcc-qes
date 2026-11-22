@@ -11,8 +11,9 @@ Native identity `a9bf08ab3142a3403fb932a95c3301d7738a9de16df4e8d1b5c2ab6466933d3
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
 - **Experimental code-2 wake edges.** `Parameterizations(wake_blend=c)` applies a
-  Gaussian lateral spread and smooth downstream transitions. Zero preserves the
-  original wake. See [the validation results](WAKE_EDGE_BLEND_RESULTS.md).
+  Gaussian lateral spread and smooth downstream transitions. The primary setting
+  of 0.072 missed the city comfort and AIJ accuracy gates. Use the default of
+  zero for comfort maps. See [the validation results](WAKE_EDGE_BLEND_RESULTS.md).
 
 - **Consistent turbulence energy cap.**
   - When raw TKE exceeds `20 u*²`, eddy viscosity is now scaled by the same factor as TKE before the
