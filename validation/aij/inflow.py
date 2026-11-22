@@ -171,6 +171,27 @@ def profile(inflow: Inflow, kind: str, direction: float, **options):
     return builders[kind](inflow, direction, **options)
 
 
+# P1b inflow-consistent turbulence (TRANSPORT_FIELD_PLAN.md P1b; constants fixed 2026-11-21 before any run):
+# the Blackadar bound is Escudier's outer-layer mixing length 0.09 delta (Pope 2000, 10.4), with delta the
+# lowest table height where U reaches 99 % of the table's maximum (the table top when U still grows there).
+ESCUDIER_FRACTION = 0.09
+DELTA_FRACTION = 0.99
+
+
+def boundary_layer_depth(inflow: Inflow) -> float:
+    speeds = np.asarray(inflow.speeds, dtype=np.float64)
+    return float(np.asarray(inflow.heights, dtype=np.float64)[np.flatnonzero(speeds >= DELTA_FRACTION * speeds.max())[0]])
+
+
+def turbulence_options(inflow: Inflow) -> dict:
+    """wind.Turbulence options for an inflow-consistent k: the table's k as the ambient floor and the bound."""
+    k = np.asarray(inflow.k, dtype=np.float64)
+    if not np.isfinite(k).all():
+        raise ValueError(f"Case {inflow.case} has no inflow k table")
+    return dict(mixing_length_bound=ESCUDIER_FRACTION * boundary_layer_depth(inflow),
+                inflow_tke=(tuple(map(float, inflow.heights)), tuple(map(float, k))))
+
+
 def reference_speed(profile, height: float | None = None) -> float:
     """Horizontal speed of ``profile`` at ``height`` (default: its reference height)."""
     height = profile.reference_height if height is None else height

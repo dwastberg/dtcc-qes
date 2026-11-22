@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from copy import deepcopy
+from numbers import Real
 from typing import Literal
 
 import numpy as np
@@ -19,12 +20,45 @@ class Turbulence:
     Both methods passed native safety/correctness checks. See the numerical
     benchmark report for measured costs and sensitivity. Pedestrian-gust
     validation against observations remains outstanding.
+
+    Two options make the approach-flow turbulence consistent with the inflow
+    (experimental; ``TRANSPORT_FIELD_PLAN.md`` P1b). Both are off by default, and
+    the defaults are bit-identical to earlier releases. Without them, QES-Turb's
+    k comes only from local shear with the mixing length κ d: in wind-tunnel
+    approach flows it is 0.2-0.3 of the inflow k near the ground (validation
+    P1a, AIJ Cases D and E), and for a non-log profile it grows with height (16
+    times the inflow k at 90 m in AIJ Case A; ``OPENFOAM_RESULTS_PLAN.md``).
+
+    ``mixing_length_bound`` (λ, metres) bounds the local mixing length in the
+    Blackadar (1962) form κ d / (1 + κ d / λ), so it saturates at λ away from
+    walls. For a boundary layer of depth δ the outer-layer value is λ ≈ 0.09 δ
+    (Escudier 1966; Pope 2000, §10.4).
+
+    ``inflow_tke`` is the ambient turbulence the approach flow brings in, in
+    m²/s² at this run's inflow speed (it scales with speed squared like the rest
+    of the result): a constant, or ``(heights, values)`` with heights in metres
+    above flat ground, strictly increasing, interpolated linearly in log height
+    and held constant beyond the ends. QES-Turb's k is floored so that the
+    half-trace of the stress is at least this k where the strain's diagonal is
+    small; the eddy viscosity follows the model's own k-ν_T relation, and the
+    energy cap still applies. Locally produced k above the floor is unchanged.
+    A measured profile's k table is the natural value; for a neutral surface
+    layer, about 5.5 u*² (the ``wake=3`` convention).
     """
     mixing_length: Literal["height", "wall_distance"] = "height"
+    mixing_length_bound: float | None = None
+    inflow_tke: float | tuple | None = None
 
     def __post_init__(self):
         if not isinstance(self.mixing_length, str) or self.mixing_length not in ("height", "wall_distance"):
             raise ValueError("mixing_length must be 'height' or 'wall_distance'")
+        bound = self.mixing_length_bound
+        if bound is not None:
+            if isinstance(bound, (bool, np.bool_)) or not isinstance(bound, Real) or not np.isfinite(bound) \
+                    or bound <= 0:
+                raise ValueError("mixing_length_bound must be None or a finite positive length in metres")
+            object.__setattr__(self, "mixing_length_bound", float(bound))
+        object.__setattr__(self, "inflow_tke", _inflow_tke_spec(self.inflow_tke))
 
     @property
     def qes_method(self):
@@ -32,7 +66,21 @@ class Turbulence:
         return 0 if self.mixing_length == "height" else 1
 
     def to_dict(self):
-        return dict(schema_version=1, mixing_length=self.mixing_length)
+        out = dict(schema_version=1, mixing_length=self.mixing_length)
+        if self.mixing_length_bound is not None:
+            out["mixing_length_bound"] = self.mixing_length_bound
+        if self.inflow_tke is not None:
+            out["inflow_tke"] = (self.inflow_tke if isinstance(self.inflow_tke, float)
+                                 else [list(self.inflow_tke[0]), list(self.inflow_tke[1])])
+        return out
+
+    def _native_table(self):
+        """(heights, values) for the native floor; empty lists when there is none."""
+        if self.inflow_tke is None:
+            return [], []
+        if isinstance(self.inflow_tke, float):
+            return [1.0], [self.inflow_tke]  # constant beyond the ends: constant everywhere
+        return list(self.inflow_tke[0]), list(self.inflow_tke[1])
 
     @classmethod
     def from_dict(cls, payload):
@@ -41,6 +89,31 @@ class Turbulence:
             return cls(**args)
         except TypeError as error:
             raise ValueError(f"Invalid turbulence fields: {error}") from error
+
+
+def _inflow_tke_spec(value):
+    """None, a float, or ((heights...), (values...)) as validated float tuples."""
+    if value is None:
+        return None
+    if isinstance(value, Real) and not isinstance(value, (bool, np.bool_)):
+        if not np.isfinite(value) or value < 0:
+            raise ValueError("inflow_tke must be finite and nonnegative (m²/s²)")
+        return float(value)
+    if isinstance(value, str) or not hasattr(value, "__len__") or len(value) != 2:
+        raise ValueError("inflow_tke must be None, a number, or (heights, values)")
+    try:
+        heights, values = (np.asarray(a, dtype=np.float64).ravel() for a in value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("inflow_tke must be None, a number, or (heights, values)") from error
+    if len(heights) != len(values) or not len(heights):
+        raise ValueError("inflow_tke heights and values must be nonempty and of the same length")
+    if not np.isfinite(heights).all() or (heights <= 0).any():
+        raise ValueError("inflow_tke heights must be finite and positive")
+    if (np.diff(heights) <= 0).any():
+        raise ValueError("inflow_tke heights must be strictly increasing")
+    if not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError("inflow_tke values must be finite and nonnegative")
+    return tuple(map(float, heights)), tuple(map(float, values))
 
 
 def _resolve_turbulence(value):
@@ -62,7 +135,18 @@ def _turbulence_metadata(spec, native, domain_top, velocity, has_buildings):
     if spec.qes_method == 1:
         fixes += ["bounded_exposed_voxel_face_distances", "minimum_distance_preservation",
                   "physical_3H_to_3.6H_transition"]
-    return dict(model="QES-Turb algebraic mixing-length model",mixing_length=spec.mixing_length,caveats=[],
+    caveats = []
+    if spec.inflow_tke is None:
+        caveats.append("Approach-flow k comes only from local shear; near the ground it is 0.2-0.3 of a "
+                       "wind-tunnel inflow k (validation P1a). Set Turbulence(inflow_tke=...) for an inflow floor")
+    if spec.mixing_length_bound is None:
+        caveats.append("The mixing length kappa d is unbounded, so k grows with height for non-log profiles "
+                       "(up to 16 times the inflow k at 90 m in AIJ Case A). Set Turbulence(mixing_length_bound=...)")
+    consistency = dict(mixing_length_bound=spec.mixing_length_bound,
+                       inflow_tke=spec.to_dict().get("inflow_tke"),
+                       ambient_floor_cells=int(native.get("ambient_floor_cells", 0)))
+    return dict(model="QES-Turb algebraic mixing-length model",mixing_length=spec.mixing_length,caveats=caveats,
+        inflow_consistency=consistency,
         qes_method=spec.qes_method,numerics_version=NUMERICS_VERSION,audited_fixes=fixes,
         upstream_parity="Audited embedded physics; rotation, wall distances, spectral bound and ground derivatives differ from pristine QES",
         stress_components=("txx","txy","txz","tyy","tyz","tzz"),

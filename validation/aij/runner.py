@@ -35,6 +35,10 @@ XLS = {"A": CASE_A_XLS, "B": CASE_B_XLS, "C": CASE_C_XLS, "D": CASE_D_XLS, "E": 
 # lengths (the lowest wake points of the vertical sections), and the spacing of those samples.
 CENTRELINE_HEIGHTS = {"A": (2.0,), "B": (0.8, 2.0)}
 CENTRELINE_STEP = 0.25
+# Cases D and E: heights [m] of the extra k planes for the approach-turbulence profile check (P1b's height
+# check, OPENFOAM_RESULTS_PLAN.md B1); the 2 m probe plane is the first level. Linear in z.
+K_PROFILE_HEIGHTS = (5.0, 10.0, 20.0, 40.0)
+K_PROFILE_CASES = ("D", "E")
 
 
 def _sha256_files(paths) -> str:
@@ -139,7 +143,8 @@ def inputs(spec: RunSpec) -> dict:
         run=dict(resolution=spec.resolution, bounds=grids.horizontal_bounds(spec.case, polygons, spec.padding,
                                                                             spec.downstream),
                  vertical_grid=wind.VerticalGrid.from_faces(faces), solver=wind.Solver(**solver),
-                 turbulence=wind.Turbulence() if spec.turbulence else None,
+                 turbulence=(wind.Turbulence(**inflow.turbulence_options(data)) if spec.turbulence_inflow
+                             else wind.Turbulence() if spec.turbulence else None),
                  parameterizations=spec.parameterization_spec(),
                  footprints=None if spec.min_detail is None else wind.Footprints(
                      min_detail=spec.min_detail, exposed_faces=True, fallback="error"),
@@ -207,6 +212,24 @@ def _wake_scalar(sample, heights, table, rule_k, uref) -> dict:
     for name, inflow in (("K_scalar_wake", table_k), ("K_scalar_wake_rule", rule_k)):
         out[name] = np.sqrt(speed2 + 2 * (inflow * (1 - deficit) ** 2 + wake_tke)) / uref
     return out
+
+
+def _k_profile(result, plane) -> dict:
+    """k = ½ tr(stress) on horizontal planes at ``K_PROFILE_HEIGHTS``, on the probe plane's x/y centres.
+
+    Cells whose sample or stress is invalid are NaN; ``k_profile_valid`` keeps the sample validity.
+    """
+    layers, valid = [], []
+    for height in K_PROFILE_HEIGHTS:
+        layer = result.sample(height, "linear")
+        if layer.stress is None or layer.velocity.shape[:2] != plane.velocity.shape[:2]:
+            raise ValueError(f"The k plane at {height:g} m does not match the probe plane")
+        ok = layer.valid & np.asarray(layer.stress_valid, dtype=bool)
+        k = 0.5 * (layer.stress[..., 0] + layer.stress[..., 3] + layer.stress[..., 5])
+        layers.append(np.where(ok, k, np.nan).astype(np.float32))
+        valid.append(ok)
+    return dict(k_profile_heights=np.array(K_PROFILE_HEIGHTS, dtype=np.float64), k_profile=np.stack(layers),
+                k_profile_valid=np.stack(valid))
 
 
 def _peak_rss() -> int:
@@ -280,6 +303,8 @@ def run(spec: RunSpec, *, geometry_diagnostics=False) -> tuple[dict, dict]:
     if plane.stress is not None:
         stress = plane.stress
         arrays["k"] = (0.5 * (stress[..., 0] + stress[..., 3] + stress[..., 5])).astype(np.float32)
+        if spec.case in K_PROFILE_CASES:
+            arrays.update(_k_profile(result, plane))
     if spec.case in ("A", "B"):
         record["centreline"], extra = _isolated_fields(result, spec.case, uref)
         arrays.update(extra)

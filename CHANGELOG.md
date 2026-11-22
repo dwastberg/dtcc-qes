@@ -6,6 +6,20 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
+- **Inflow-consistent turbulence (experimental, opt-in; TRANSPORT_FIELD_PLAN.md P1b).**
+  - `Turbulence(mixing_length_bound=λ)` bounds QES-Turb's mixing length as κd/(1 + κd/λ) (Blackadar).
+  - `Turbulence(inflow_tke=k or (heights, values))` floors k so that ½ tr(stress) is at least the inflow
+    k. ν_T follows the model's k–ν_T relation, and the energy cap still applies.
+  - Both are off by default. Default wind and turbulence outputs are bitwise unchanged, checked by
+    `tools/compare_native_builds.py` against the previous commit (`docs/data/inflow-turbulence/`).
+  - The turbulence metadata gains `inflow_consistency` (options and floored cell count) and two
+    `caveats`, present only when the options are unset. They say that default approach-flow k is too
+    low near the ground and unbounded aloft (OPENFOAM_RESULTS_PLAN.md).
+  - The validation stores k planes at 5–40 m for Cases D and E and reports the approach k ratio by
+    height. `run_full_validation.py --turbulence-inflow` runs the P1b variant.
+  - This is a native edit, so the source identity changes. `pedestrian-v1` stays unqualified, as since
+    0.1.0b5.
+
 - Add `PreparedWindModel.mixing_length()` and `MixingLengthField`: a separate,
   lazy geometry export covering all physical fluid cells, including lateral
   strips and the highest layer. Both height and wall-distance methods work

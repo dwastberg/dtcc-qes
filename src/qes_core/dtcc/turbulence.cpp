@@ -76,6 +76,22 @@ void configure_turbulence(TurbulenceConfig &params, const TurbulenceSettings &se
   params.buildingWallFlag = params.terrainWallFlag = 2;
   params.turbUpperBound = 20;
   params.backgroundMixing = 0;
+  // Opt-in inflow consistency (P1b). Validated here so that the solver never sees an invalid table.
+  const float bound = settings.mixing_length_bound;
+  if (!std::isfinite(bound) || bound < 0)
+    throw std::invalid_argument("Turbulence mixing_length_bound must be finite and nonnegative (0: unbounded)");
+  params.mixingLengthBound = bound;
+  const auto &heights = settings.inflow_tke_heights, &values = settings.inflow_tke_values;
+  if (heights.size() != values.size())
+    throw std::invalid_argument("Turbulence inflow_tke heights and values differ in length");
+  for (std::size_t n = 0; n < heights.size(); ++n) {
+    if (!std::isfinite(heights[n]) || heights[n] <= 0 || (n && !(heights[n] > heights[n-1])))
+      throw std::invalid_argument("Turbulence inflow_tke heights must be finite, positive and strictly increasing");
+    if (!std::isfinite(values[n]) || values[n] < 0)
+      throw std::invalid_argument("Turbulence inflow_tke values must be finite and nonnegative");
+  }
+  params.inflowTkeHeights = heights;
+  params.inflowTkeValues = values;
 }
 
 void check_turbulence_margin(const ModelInputs &inputs, const WINDSGeneralData &wind,
@@ -139,6 +155,8 @@ TurbulenceData turbulence_fields(const TURBGeneralData &turb, const GridConfig &
   result.displacement_height = turb.getDisplacementHeight();
   result.upper_bound = turb.getUpperBound();
   result.rotation_fallback_columns = turb.getRotationFallbackColumns();
+  result.ambient_floor_cells = turb.getAmbientFloorCells();
+  result.mixing_length_bound = turb.getMixingLengthBound();
   // Match QES's float32 operation order. Zero bound in calm wind is not a cap.
   const float bound = turb.getUpperBound() * turb.getFrictionVelocity() * turb.getFrictionVelocity();
   for (int source : turb.icellfluid) {

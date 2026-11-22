@@ -155,6 +155,22 @@ stress tensors are retained. Vertical sampling interpolates the six stress
 components before streamwise projection and preserves invalid contributors.
 See [model and numerical evidence](QES_TURBULENCE.md).
 
+By default the approach-flow k comes only from local shear. It is too low near the ground for wind-tunnel
+inflows, and it grows without bound aloft for non-log profiles; `metadata["turbulence"]["caveats"]` says
+so. Two experimental options make it consistent with the inflow. Both are off by default, so default
+results are unchanged:
+
+```python
+consistent = wind.Turbulence(mixing_length_bound=36.0,           # λ in metres, e.g. 0.09 δ
+                             inflow_tke=([2, 10, 40], [0.53, 0.70, 0.74]))  # m and m²/s²; or one number
+```
+
+- `mixing_length_bound` bounds the mixing length as κd/(1 + κd/λ) (Blackadar).
+- `inflow_tke` floors QES-Turb's k so that ½ tr(stress) is at least the inflow k at that height. The table
+  is interpolated linearly in log height. Give it at the run's inflow speed: it scales with speed squared.
+- `metadata["turbulence"]["inflow_consistency"]` records both options and the number of floored cells.
+- Background and validation are in `TRANSPORT_FIELD_PLAN.md` (P1b).
+
 ## Building parameterizations
 
 ```python

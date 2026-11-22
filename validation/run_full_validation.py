@@ -25,6 +25,7 @@ from the full set's own scores, so compare a fast run with an earlier fast run.
 
 import argparse
 import subprocess
+from dataclasses import replace
 import sys
 import time
 import warnings
@@ -86,8 +87,10 @@ FETCH_POOLS = (("D thermistor |U|", "D", ("D-thermistor-K",)),
 MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
-def specs(resolution: float, fast: bool = False) -> list:
+def specs(resolution: float, fast: bool = False, turbulence_inflow: bool = False) -> list:
     every = campaigns.ab_baseline(resolution) + campaigns.c_baseline(resolution) + campaigns.baseline(resolution)
+    if turbulence_inflow:  # P1b variant; Case C has no inflow k table and keeps its baseline runs
+        every = [spec if spec.case == "C" else replace(spec, turbulence_inflow=True) for spec in every]
     return [spec for spec in every if not fast or spec.case != "E" or spec.label in FAST_E_LABELS]
 
 
@@ -267,6 +270,7 @@ def score_table(comps: dict) -> list[str]:
 def feature_lines(by_resolution: dict, comps: dict) -> list[str]:
     lines = ["Flow features"]
     lines += turbulence_check.report_lines(by_resolution, RUNS)
+    lines += turbulence_check.profile_report_lines(by_resolution, RUNS)
     for case in ("A", "B"):
         b = case_ab.b(case)
         in_b = lambda v: "none" if v is None else f"{v / b:.2f}"
@@ -777,11 +781,14 @@ def main(argv=None):
                         help=f"only the 22 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
                              f"figures and summary in {FAST_OUTPUT}")
     parser.add_argument("--list", action="store_true", help="list the selected configurations without solving")
+    parser.add_argument("--turbulence-inflow", action="store_true",
+                        help="P1b variant: QES-Turb with the inflow k floor and the 0.09 delta mixing-length bound "
+                             "(A, B, D, E); use with its own --output-root")
     args = parser.parse_args(argv)
     RUNS = args.output_root / "runs"
     output = args.output_root / ("fast" if args.fast else "full")
     resolutions = FAST_RESOLUTIONS if args.fast else RESOLUTIONS
-    plan = {resolution: specs(resolution, args.fast) for resolution in resolutions}
+    plan = {resolution: specs(resolution, args.fast, args.turbulence_inflow) for resolution in resolutions}
     if args.list:
         for resolution_specs in plan.values():
             for spec in resolution_specs:

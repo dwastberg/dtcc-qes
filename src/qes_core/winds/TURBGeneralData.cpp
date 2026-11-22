@@ -96,6 +96,9 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   }
 
   backgroundMixing = config.backgroundMixing;
+  mixingLengthBound = config.mixingLengthBound;
+  ambientHeights = config.inflowTkeHeights;
+  ambientTke = config.inflowTkeValues;
 
   /*
      vector containing cell id of fluid cell
@@ -142,6 +145,8 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   // (need to be reset at each time instances)
   for (int cellId : icellfluid) {
     Lm[cellId] = vonKar * m_WGD->mixingLengths[cellId];
+    // Blackadar (1962): the mixing length saturates at lambda away from walls instead of growing as kappa d.
+    if (mixingLengthBound > 0) Lm[cellId] = Lm[cellId] / (1.0f + Lm[cellId] / mixingLengthBound);
   }
 
   auto mlEndTime = std::chrono::high_resolution_clock::now();
@@ -428,9 +433,24 @@ void TURBGeneralData::derivativeVelocity()
   // qes::log::info()<<"\t\t Wall BC done."<<std::endl;
 }
 
+float TURBGeneralData::ambientTkeAt(float height) const
+{
+  // Linear in log height between table points, constant beyond the ends.
+  if (height <= ambientHeights.front()) return ambientTke.front();
+  if (height >= ambientHeights.back()) return ambientTke.back();
+  const auto upper = std::upper_bound(ambientHeights.begin(), ambientHeights.end(), height) - ambientHeights.begin();
+  const auto lower = upper - 1;
+  const float t = std::log(height / ambientHeights[lower]) / std::log(ambientHeights[upper] / ambientHeights[lower]);
+  return ambientTke[lower] + t * (ambientTke[upper] - ambientTke[lower]);
+}
+
 void TURBGeneralData::getTurbulentViscosity()
 {
   float tkeBound = turbUpperBound * uStar * uStar;
+  // The stress's half-trace is (sigU + sigV + sigW)Const / 3 times the internal k where the strain's
+  // diagonal is small (stressTensor), so this internal floor gives half-trace = the ambient k.
+  const float ambientScale = 3.0f / (sigUConst + sigVConst + sigWConst);
+  ambientFloorCells = 0;
 
   for (int cellID : icellfluid) {
 
@@ -460,6 +480,19 @@ void TURBGeneralData::getTurbulentViscosity()
       // The uncapped mixing-length relation no longer holds after limiting.
       NU_T *= tkeBound / TKE;
       TKE = tkeBound;
+    }
+    if (!ambientTke.empty()) {
+      // Ambient (advected inflow) turbulence is a floor on the locally produced k; the eddy viscosity
+      // follows the model's own relation k = (nu_T / (cPope Lm))^2. The cap still bounds the floor.
+      auto [i, j, k] = domain.getCellIdx(cellID);
+      const float height = domain.z[k] - m_WGD->terrain[domain.cell2d(i, j)];
+      const float ambient = std::min(ambientScale * ambientTkeAt(height),
+                                     tkeBound > 0 ? tkeBound : std::numeric_limits<float>::infinity());
+      if (TKE < ambient) {
+        TKE = ambient;
+        NU_T = cPope * LM * std::sqrt(TKE);
+        ++ambientFloorCells;
+      }
     }
 
     nuT[cellID] = NU_T;

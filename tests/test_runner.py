@@ -77,8 +77,10 @@ def test_turbulence_arrays_masks_metadata_and_ownership(method, precision):
     arrays_names = (*float_arrays, "state", "stress_valid")
     scalars = ("friction_velocity", "reference_speed", "reference_height", "roughness_length",
                "displacement_height", "upper_bound", "computed_cells", "capped_cells",
-               "invalid_stress_cells", "rotation_fallback_columns", "spectral_limited_cells", "energy_capped_cells")
+               "invalid_stress_cells", "rotation_fallback_columns", "spectral_limited_cells", "energy_capped_cells",
+               "ambient_floor_cells", "mixing_length_bound")
     assert set(turb) == set((*arrays_names, *scalars, "reference_sampling"))
+    assert turb["ambient_floor_cells"] == 0 and turb["mixing_length_bound"] == 0  # P1b options off by default
     shape = (grid.nz, grid.ny, grid.nx)
     for name in arrays_names:
         array = turb[name]

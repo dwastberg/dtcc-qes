@@ -82,6 +82,8 @@ public:
   float getDisplacementHeight() const noexcept { return d0d; }
   float getUpperBound() const noexcept { return turbUpperBound; }
   std::size_t getRotationFallbackColumns() const noexcept { return rotationFallbackColumns; }
+  std::size_t getAmbientFloorCells() const noexcept { return ambientFloorCells; }
+  float getMixingLengthBound() const noexcept { return mixingLengthBound; }
 
   void divergenceStress();
   void derivativeVelocity();
@@ -224,6 +226,11 @@ private:
   void allocateMemory();
   std::array<double, 2> rotationDirection(int i, int j);
   std::size_t rotationFallbackColumns = 0;
+  // Opt-in inflow consistency (P1b): Blackadar bound and ambient k(z) floor; defaults leave both off.
+  float mixingLengthBound = 0;
+  std::vector<float> ambientHeights, ambientTke;
+  std::size_t ambientFloorCells = 0;
+  float ambientTkeAt(float height) const;
   // store the wall classes
   std::vector<std::unique_ptr<TURBWall>> wallVec;
 

@@ -74,4 +74,6 @@ struct TurbulenceConfig
   float backgroundMixing = 0.0;
   int verticalStretching = 0; /**< 1 selects the nonuniform vertical derivatives */
   float site_z0 = 0.1; /**< reference roughness when there are no buildings (m) */
+  float mixingLengthBound = 0; /**< Blackadar lambda (m); 0 keeps the unbounded kappa d */
+  std::vector<float> inflowTkeHeights, inflowTkeValues; /**< ambient k(z) floor; empty: none */
 };

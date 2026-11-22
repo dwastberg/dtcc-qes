@@ -245,6 +245,8 @@ nb::dict python_result(const WindData &data)
     fields["energy_capped_cells"] = t.energy_capped_cells;
     fields["invalid_stress_cells"] = t.invalid_stress_cells;
     fields["rotation_fallback_columns"] = t.rotation_fallback_columns;
+    fields["ambient_floor_cells"] = t.ambient_floor_cells;
+    fields["mixing_length_bound"] = t.mixing_length_bound;
     result["turbulence"] = fields;
   }
   if (data.control) {
@@ -341,7 +343,10 @@ NB_MODULE(_qes, m)
     .def_rw("velocity_tolerance", &SolverOptions::velocity_tolerance);
   nb::class_<TurbulenceSettings>(m, "TurbulenceSettings")
     .def(nb::init<>()).def_rw("enabled", &TurbulenceSettings::enabled)
-    .def_rw("mixing_length_method", &TurbulenceSettings::mixing_length_method);
+    .def_rw("mixing_length_method", &TurbulenceSettings::mixing_length_method)
+    .def_rw("mixing_length_bound", &TurbulenceSettings::mixing_length_bound)
+    .def_rw("inflow_tke_heights", &TurbulenceSettings::inflow_tke_heights)
+    .def_rw("inflow_tke_values", &TurbulenceSettings::inflow_tke_values);
   m.def("_turbulence_reference", [](std::vector<float> heights,float roughness) {
     const auto value=turbulence_reference(std::move(heights),roughness);
     nb::dict out;out["mean_height"]=value.mean_height;out["maximum_height"]=value.maximum_height;

@@ -84,6 +84,13 @@ struct BuildingArrays {
 struct TurbulenceSettings {
   bool enabled = false;
   int mixing_length_method = 0; // 0: height; 1: qualified serial wall distance.
+  // Opt-in inflow consistency (TRANSPORT_FIELD_PLAN P1b). The defaults keep the audited model bit-identical.
+  // Blackadar bound lambda (m) on the local mixing length, kappa d / (1 + kappa d / lambda); 0: unbounded.
+  float mixing_length_bound = 0;
+  // Ambient (inflow) k(z) table, m^2/s^2 at heights (m) above flat ground, strictly increasing; linear in
+  // log height, constant beyond its ends. QES-Turb's half-trace of the stress is floored at this k.
+  // Empty: no ambient floor.
+  std::vector<float> inflow_tke_heights, inflow_tke_values;
 };
 
 struct TurbulenceData {
@@ -98,6 +105,8 @@ struct TurbulenceData {
   std::size_t computed_cells = 0, capped_cells = 0, invalid_stress_cells = 0;
   std::size_t spectral_limited_cells = 0, energy_capped_cells = 0;
   std::size_t rotation_fallback_columns = 0;
+  std::size_t ambient_floor_cells = 0; // computed cells raised to the inflow k (opt-in P1b floor)
+  float mixing_length_bound = 0;       // the Blackadar lambda applied (0: unbounded)
 
 };
 

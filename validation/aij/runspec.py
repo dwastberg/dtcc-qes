@@ -23,7 +23,8 @@ MAX_ASPECT = 4.0  # stretched layers grow to at most this multiple of the probe-
 CITIES = ("exact", "qes_ready", "slabs_filled")
 INFLOWS = ("measured", "power_law", "log", "canopy")
 LATER_FIELDS = dict(parameterizations=(), canopy_roughness=None, blending_height=None, ground_roughness=None,
-                    downstream=None, relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3)
+                    downstream=None, relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3,
+                    turbulence_inflow=False)
 STOPS = ("multiplier_change", "velocity", "fixed")
 
 
@@ -91,6 +92,9 @@ class RunSpec:
     relaxation: float | str | None = None  # a number, "grid" (2 - 16/N, decision D7) or None
     stop: str = "multiplier_change"
     velocity_tolerance: float = 1e-3
+    # P1b (TRANSPORT_FIELD_PLAN.md): QES-Turb with the inflow table's k as an ambient floor and the
+    # Blackadar bound 0.09 delta (``inflow.turbulence_options``). Cases with an inflow k table only.
+    turbulence_inflow: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, "parameterizations", parameterization_changes(dict(self.parameterizations)))
@@ -110,6 +114,9 @@ class RunSpec:
             raise ValueError("downstream is required for Cases A and B, and only for them")
         if self.stop not in STOPS:
             raise ValueError(f"stop must be one of {STOPS}")
+        if self.turbulence_inflow and (not self.turbulence or self.case == "C" or self.inflow != "measured"):
+            raise ValueError("turbulence_inflow needs turbulence, a measured inflow and a case with an inflow k "
+                             "table (A, B, D or E)")
 
     def parameterization_spec(self) -> "wind.Parameterizations":
         return wind.Parameterizations(**dict(self.parameterizations))
@@ -151,7 +158,8 @@ class RunSpec:
         parts += [f"{name}{value:g}" for name, value in self.parameterizations]
         parts += [None if self.relaxation is None else
                   f"w{self.relaxation}" if isinstance(self.relaxation, str) else f"w{self.relaxation:g}",
-                  {"multiplier_change": None, "fixed": "fixed"}.get(self.stop, f"velocity{self.velocity_tolerance:.0e}")]
+                  {"multiplier_change": None, "fixed": "fixed"}.get(self.stop, f"velocity{self.velocity_tolerance:.0e}"),
+                  "turbinflow" if self.turbulence_inflow else None]
         return "-".join(p for p in parts if p)
 
     @classmethod

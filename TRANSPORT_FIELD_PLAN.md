@@ -494,6 +494,87 @@ python tools/make_reference.py --embedded-physics --check
 
 Then bump the version, and batch the re-qualification with any other native change, such as P2's M5.
 
+**P1b revision, 2026-11-21 (agreed and implemented on branch `p1b-inflow-turbulence`).**
+`OPENFOAM_RESULTS_PLAN.md` §1–4 showed that the 2 m ratio is not enough. 90 m upstream of AIJ Case A,
+QES-Turb's k is 5 times too small at 1.5 m and 16 times too large at 90 m, because the mixing length
+κ d is unbounded. A ground roughness alone cannot fix both. The revision replaces the separate ground
+roughness with a bounded mixing length:
+
+- **API** (experimental; both options off by default, so default results are bit-identical):
+  `Turbulence(mixing_length_bound=λ, inflow_tke=k or (heights, values))`.
+  - Blackadar (1962): l = κ d / (1 + κ d / λ).
+  - Ambient floor: the internal k is raised so that the stress half-trace equals the inflow k where the
+    strain's diagonal is small. ν_T follows k = (ν_T / (c_Pope l))², and the 20 u*² cap still applies.
+  - Locally produced k above the floor is unchanged. Velocity is untouched.
+- **Constants, fixed before any run:**
+  - λ = 0.09 δ, Escudier's outer-layer mixing length (Pope 2000, §10.4).
+  - δ is the lowest inflow-table height where U reaches 99 % of the table maximum: A 110 m, D 400 m,
+    B 160 m and E 250 m (B and E: the table top, since U still grows there).
+  - The validation variant (`RunSpec.turbulence_inflow`,
+    `run_full_validation.py --turbulence-inflow`) uses the inflow table's k as the floor. Case C has no
+    k table and keeps its baseline runs.
+- **Acceptance (the variant, Cases D and E, both grids):**
+  - The P1a ratio at 2 m is within 0.8–1.25 (unchanged).
+  - The profile ratio at 5, 10, 20 and 40 m is within 0.67–1.5. This is the height check, reported by
+    `turbulence_check.profile_report_lines`.
+  - Velocity is bit-identical to the baseline runs.
+  - These are consistency gates: the floor makes the undisturbed ratio at least about 1 by construction,
+    so passing shows the implementation and the bound work. It is not accuracy evidence.
+  - The K_T and split-fibre k scores are reported before and after, with no accuracy gate, as before.
+- **Defaults** stay unchanged under decision 6 / G9 until independent data support a switch.
+- **Results (2026-11-22; evidence in `docs/data/inflow-turbulence/`, campaigns `p1b-default` and
+  `p1b-variant` at 51c1bc3+dirty):**
+  - **Parity.** The default settings are bit-identical before and after the native edit:
+    - velocity and every stored k (probes, planes, k profile) over all 92 runs (`default-vs-before.txt`);
+    - plus `compare_native_builds`, CTest, the audited fixtures and pytest (`parity-review.txt`).
+  - **Velocity in the variant** is bit-identical to the baseline in all 74 paired runs, A, B, D and E
+    (`variant-vs-default.txt`).
+  - **Acceptance passes** on both grids. Median QES-Turb / inflow-table k over undisturbed approach cells:
+
+    | case | grid | 2 m | 5 m | 10 m | 20 m | 40 m |
+    |---|---|---|---|---|---|---|
+    | D baseline | 1 m | 0.306 | 0.136 | 0.230 | 0.681 | 1.815 |
+    | D variant | 1 m | 1.001 | 1.002 | 1.003 | 1.004 | 1.038 |
+    | D variant | 2 m | 1.001 | 0.999 | 1.003 | 1.005 | 1.040 |
+    | E before, baseline | 1 m | 0.188 | 0.205 | 0.821 | 1.171 | 2.035 |
+    | E before/after, variant | 1 m and 2 m | 1.000 | 1.000 | 1.000 | 1.001 | 1.000 |
+
+    - At 2–20 m the floor binds, so these ratios are close to tautological, as stated above.
+    - At 40 m the floor cannot lower k, so the drop from 1.8–2.0 to 1.0 is the Blackadar bound. With the
+      constant fixed before any run, the bound removes the over-prediction aloft.
+  - **Per-probe k change** (`variant-vs-default.txt`):
+    - The median ratio is 1.0–3.0.
+    - In E, p10 is exactly 0.933 in every run. That is the Blackadar factor (1 + κ z/λ)⁻² at z = 2 m with
+      λ = 22.5 m: probes where local strain sets k above the floor.
+    - p90 is 2.5–8. These are low-strain probes the floor lifts to the inflow k.
+  - **Scores, development cases** (2 m grid / 1 m grid; no gate):
+
+    | comparison | q | R | FAC2 | FB |
+    |---|---|---|---|---|
+    | D thermistor √(\|U\|²+2k), baseline | 0.25 / 0.27 | 0.40 / 0.41 | 0.67 / 0.65 | +0.29 / +0.28 |
+    | D thermistor √(\|U\|²+2k), variant | 0.31 / 0.32 | 0.39 / 0.40 | 0.74 / 0.74 | +0.23 / +0.22 |
+    | E before √(\|U\|²+2k), baseline | 0.08 / 0.08 | 0.35 / 0.28 | 0.54 / 0.51 | −0.63 / −0.65 |
+    | E before √(\|U\|²+2k), variant | 0.08 / 0.07 | 0.39 / 0.32 | 0.52 / 0.50 | −0.65 / −0.67 |
+    | E after √(\|U\|²+2k), baseline | 0.26 / 0.25 | 0.34 / 0.31 | 0.70 / 0.68 | −0.37 / −0.40 |
+    | E after √(\|U\|²+2k), variant | 0.27 / 0.24 | 0.37 / 0.34 | 0.70 / 0.68 | −0.39 / −0.42 |
+
+    - D improves (q, FAC2, FB).
+    - E is mixed: R rises, but the bias, already too fast in E, grows by 0.02, since the floor only adds k.
+    - The D direction biases of √(|U|²+2k) move by +0.02 to +0.03 (0°: −0.00 → +0.02).
+  - **Held out: A and B, k/U_H²**, reported only because the constants were fixed beforehand; nothing
+    was chosen on them:
+    - A: q 0.08 → 0.27, FB −1.24 → −1.00.
+    - B: q 0.03 → 0.10, FB −0.99 → −0.71.
+    - Both still over-predict mean k (FB < 0) through a few large values (slope 0.02–0.05). The cause is
+      near-building k, not inflow k, so P1b does not address it.
+  - **Decision.** The options stay experimental and off by default (decision 6 / G9). The evidence is
+    consistent, not independent:
+    - the 40 m correction and the held-out k gains support the bound;
+    - the floor's score effect is small and has opposite signs in D and E.
+
+    Revisit the default only with independent profile data, for example the 05 follow-up case's
+    upstream k profile.
+
 **Not covered by P1:** `ACCURACY_CLOSEOUT_PLAN.md` D7. In Case C, the `wake=3` rule k = 5.5 u*² gives
 1.3–2 times the measured σ_u². That is a validation-setup question for Case C and stays with that plan.
 
