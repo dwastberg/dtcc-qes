@@ -216,3 +216,12 @@ def test_native_consolidation_does_not_hide_clock_shapes_or_other_build_flags(tm
     b=save(tmp_path/'b.npz',**right)
     with pytest.raises(ValueError,match="timing addition"):
         harness.compare_results(a,b,native_consolidation=True,identity_pair=("baseline","candidate"))
+
+
+@pytest.mark.parametrize("value, allowed", [("0.0", True), ("0.072", False), ("false", False)])
+def test_blend_metadata_migration_is_limited_to_the_zero_default(tmp_path, value, allowed):
+    key = "public/case/metadata/model/parameterizations/scalars"
+    baseline = save(tmp_path / "old.npz", **{key: np.array('{"wake": 2}')})
+    candidate = save(tmp_path / "new.npz", **{key: np.array('{"wake": 2, "wake_blend": ' + value + '}')})
+    assert bool(harness.compare_results(baseline, candidate)[0])
+    assert (not harness.compare_results(baseline, candidate, allow_added_wake_blend=True)[0]) == allowed

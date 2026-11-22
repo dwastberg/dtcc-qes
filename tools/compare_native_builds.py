@@ -184,7 +184,7 @@ def _native_consolidation_metadata(left,right,identity_pair):
 
 
 def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,
-                    native_consolidation=False, identity_pair=None):
+                    native_consolidation=False, identity_pair=None, allow_added_wake_blend=False):
     """Return the keys whose values differ; arrays must match dtype, shape and bytes."""
     with np.load(a) as raw_a, np.load(b) as raw_b:
         x,y=({key:archive[key] for key in archive.files} for archive in (raw_a,raw_b))
@@ -195,6 +195,12 @@ def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,
         problems = [f"only in one result: {k}" for k in sorted(keys ^ other)]
         for key in sorted(keys & other):
             u, v = x[key], y[key]
+            if allow_added_wake_blend and key.endswith(("/metadata/model/scalars",
+                                                         "/metadata/model/parameterizations/scalars")):
+                left, right = json.loads(str(u)), json.loads(str(v))
+                if "wake_blend" not in left and type(right.get("wake_blend")) is float and right["wake_blend"] == 0.0:
+                    right.pop("wake_blend")
+                    v = np.array(json.dumps(right, sort_keys=True))
             if key.endswith(("/metadata/versions/native_build/scalars",
                              "/metadata/solver/environment/native_build/scalars")):
                 left, right = json.loads(str(u)), json.loads(str(v))
@@ -485,6 +491,8 @@ def main():
     ap.add_argument("--backend-pair", action="store_true", help="report candidate serial/OpenMP differences (expected before S2)")
     ap.add_argument("--require-backend-parity", action="store_true", help="also fail if the backend pair differs (S2 gate)")
     ap.add_argument("--serial-red-black-migration", action="store_true", help="S2 only: require serial to match the unchanged OpenMP oracle and the exact expected serial change set")
+    ap.add_argument("--allow-added-wake-blend", action="store_true",
+                    help="allow only the new default wake_blend=0.0 model metadata in revision comparisons")
     ap.add_argument("--allow-added-contraction", action="store_true", help="S0 only: allow the new fp_contract provenance field against the old baseline")
     ap.add_argument("--native-consolidation",action="store_true",help="Phase 9 only: declared legacy timings and build-qualification metadata additions")
     ap.add_argument("--identity-pair",nargs=2,help="Exact baseline/candidate native identities required for Phase 9 metadata migration")
@@ -542,7 +550,8 @@ def main():
         for threads, result in built["candidate"][2].items():
             diffs, records = compare_results(built["baseline"][2][threads], result,
                                             allow_added_contraction=args.allow_added_contraction,
-                                            native_consolidation=args.native_consolidation,identity_pair=args.identity_pair)
+                                            native_consolidation=args.native_consolidation,identity_pair=args.identity_pair,
+                                            allow_added_wake_blend=args.allow_added_wake_blend)
             report["comparisons"].append(dict(kind="revision", backend=backend, threads=threads,
                 cases=cases, records=records, differences=diffs,
                 required=not (args.serial_red_black_migration and backend == "serial")))
