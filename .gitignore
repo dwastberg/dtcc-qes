@@ -273,3 +273,6 @@ __marimo__/
 !/docs/data/covariance-mixing-release/
 !/docs/data/covariance-mixing-release/**
 /research/
+
+# macOS
+.DS_Store
