@@ -1,0 +1,91 @@
+{
+  "baseline": "07b8d9dff59e955702f7eefa70c3850e70e5c675b0a3ca9cde7883c3bb470f5f",
+  "candidate": "e1b8a2aa8d0b5fcade522b647dade219b77d22a7ec4d2e32f55f082340c92ead",
+  "cases_per_comparison": 509,
+  "comparisons": [
+    {
+      "comparison": "revision",
+      "backend": "openmp",
+      "threads": 1,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "backend",
+      "backend": "openmp",
+      "threads": 1,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "revision",
+      "backend": "openmp",
+      "threads": 2,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "backend",
+      "backend": "openmp",
+      "threads": 2,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "thread count",
+      "backend": "openmp",
+      "threads": 2,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "revision",
+      "backend": "openmp",
+      "threads": 4,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "backend",
+      "backend": "openmp",
+      "threads": 4,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "thread count",
+      "backend": "openmp",
+      "threads": 4,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "revision",
+      "backend": "openmp",
+      "threads": 8,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "backend",
+      "backend": "openmp",
+      "threads": 8,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "thread count",
+      "backend": "openmp",
+      "threads": 8,
+      "records": 5508,
+      "differences": []
+    },
+    {
+      "comparison": "revision",
+      "backend": "serial",
+      "threads": 1,
+      "records": 5508,
+      "differences": []
+    }
+  ]
+}

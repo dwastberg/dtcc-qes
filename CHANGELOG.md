@@ -6,10 +6,13 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `07b8d9dff59e955702f7eefa70c3850e70e5c675b0a3ca9cde7883c3bb470f5f`
+Native identity `e1b8a2aa8d0b5fcade522b647dade219b77d22a7ec4d2e32f55f082340c92ead`
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
-energy-capped cells. Mean wind, solver stopping and every other output are unchanged. `pedestrian-v1`
-remains unqualified, as since 0.1.0b5.
+energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
+
+- **Experimental code-2 wake edges.** `Parameterizations(wake_blend=c)` applies a
+  Gaussian lateral spread and smooth downstream transitions. Zero preserves the
+  original wake. See [the validation results](WAKE_EDGE_BLEND_RESULTS.md).
 
 - **Consistent turbulence energy cap.**
   - When raw TKE exceeds `20 u*²`, eddy viscosity is now scaled by the same factor as TKE before the
