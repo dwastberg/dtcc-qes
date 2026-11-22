@@ -307,6 +307,16 @@ void PolyBuilding::applyBlendedWake(WINDSGeneralData *wind, int building_id, con
       const auto &slice=slices[group+s];
       int k0=std::max(bottom,slice.k0), k1=std::min(top,slice.k1);
       if(k1<k0) continue;
+      // The segment to a donor can cross a closed corner even when both
+      // endpoints are fluid. Most receivers have four open side neighbours,
+      // so their interpolation needs no physical corner tests.
+      std::vector<unsigned char> near_solid(box.size());
+      for (int j=std::max(1,box.j0+1);j<std::min(ny-2,box.j1);++j)
+        for (int i=std::max(1,box.i0+1);i<std::min(nx-2,box.i1);++i) {
+          const auto &mask=slice.occupancy;
+          near_solid[box.index(i,j)]=(mask[box.index(i-1,j)] | mask[box.index(i+1,j)] |
+              mask[box.index(i,j-1)] | mask[box.index(i,j+1)]) & Solid;
+        }
       const auto &nstop=stops[s];
       auto stop=[&](size_t q) { return nstop[q]==INT_MAX ? infinity : rays[q].lee+nstop[q]*h; };
       // Each iteration owns its layer's fields and labels. All cross-layer
@@ -360,7 +370,18 @@ void PolyBuilding::applyBlendedWake(WINDSGeneralData *wind, int building_id, con
             if (slice.occupancy[pos]&Solid) continue;
             if (p.component==0 && (slice.occupancy[box.index(p.i-1,p.j)]&Solid)) continue;
             if (p.component==1 && (slice.occupancy[box.index(p.i,p.j-1)]&Solid)) continue;
-            const auto f=grid.sample(p.x,rays[p.ray].y);
+            const double yr=rays[p.ray].y;
+            WakeValues f;
+            if (near_solid[pos]) {
+              const double tx=p.i+(p.component==0 ? 0. : .5);
+              const double ty=p.j+(p.component==1 ? 0. : .5);
+              auto solid=[&](int i,int j) { return (slice.occupancy[box.index(i,j)]&Solid)!=0; };
+              f=grid.sampleVisible(p.x,yr,[&](double x,double y) {
+                return wakeDonorVisible(tx,ty,frame.gx(x,y)/dx,frame.gy(x,y)/dy,solid);
+              });
+            } else {
+              f=grid.sample(p.x,yr);
+            }
             if (std::max(f[0],f[2])<Model::skip) continue;
             auto face=domain.face(p.i,p.j,k);
             if (p.component==0) wind->u0[face]=f.horizontal(u0_h,wind->u0[face]);

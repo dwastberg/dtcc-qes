@@ -57,6 +57,35 @@ void lattice_barriers_and_sampling()
   for (int n = 0; n < 2; ++n)
     for (int t = 5; t < 12; ++t) check(grid.at(X, n, t) == 0, "Barrier leakage");
 }
+void displaced_barriers()
+{
+  // With a wall at y=1.15 the target at 1.1 is on the fluid side. Its
+  // nearest node (1.5) is solid. The donor at .5 retains its 0.4 weight.
+  WakeLattice wall(0,0,1,1,2);
+  wall.at(X,0,0)=1;
+  wall.setEligible(0,1,false);
+  check(std::abs(wall.sample(X,.5,1.1)-.4)<1e-6,"Lost donor on fluid side of wall");
+
+  WakeLattice diagonal(0,0,1,2,2);
+  diagonal.at(X,1,1)=1;
+  diagonal.setEligible(0,1,false);
+  diagonal.setEligible(1,0,false);
+  check(diagonal.sample(X,.9,.9)==0,"Donor crosses closed lattice corner");
+  diagonal.setEligible(1,0,true);
+  check(std::abs(diagonal.sample(X,.9,.9)-.16)<1e-6,"Open path to diagonal donor");
+
+  // A real Cartesian solid can cut the diagonal segment even when its two
+  // endpoints, and the wind-frame donors bracketing the target, are fluid.
+  auto east=[](int i,int j){return i==1 && j==0;};
+  auto north=[](int i,int j){return i==0 && j==1;};
+  auto both=[&](int i,int j){return east(i,j) || north(i,j);};
+  check(!wakeDonorVisible(.85,.80,1.25,1.10,east),"Donor crosses solid east cell");
+  check(wakeDonorVisible(.85,.80,1.25,1.10,north),"Obstructed wrong diagonal");
+  check(!wakeDonorVisible(.75,.75,1.25,1.25,both),"Closed physical corner");
+  check(wakeDonorVisible(.75,.75,1.25,1.25,east),"Open physical corner");
+  check(diagonal.sampleVisible(.9,.9,[](double,double){return false;})[0]==0,
+        "Invisible physical donor");
+}
 void taper_and_mixing()
 {
   check(blendedTaper(2.5)==1 && blendedTaper(3)==.5 && blendedTaper(3.5)==0, "Taper endpoints");
@@ -76,6 +105,7 @@ int main() try {
   lattice_blur_conserves_row_integral();
   lattice_identity_and_independence();
   lattice_barriers_and_sampling();
+  displaced_barriers();
   taper_and_mixing();
   bool failed=false;
   auto run=[&](const char *name,void (*test)()) {

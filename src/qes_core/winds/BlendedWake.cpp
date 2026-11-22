@@ -72,29 +72,3 @@ void WakeLattice::blurAcross(double spread, double x_origin)
     std::copy(filtered.begin(), filtered.end(), row);
   }
 }
-
-WakeValues WakeLattice::sample(double x, double y) const
-{
-  double rn = (x-x0_)/h_, rt = (y-y0_)/h_;
-  if (rn < 0 || rn >= rows_ || rt < 0 || rt >= strips_) return {};
-  int containing_n = int(rn), containing_t = int(rt);
-  if (!eligible_[index(containing_n,containing_t)]) return {};
-  rn -= .5;
-  rt -= .5;
-  int n = int(std::floor(rn)), t = int(std::floor(rt));
-  double a = rn-n, b = rt-t;
-  WakeValues result{};
-  for (int i = 0; i <= 1; ++i) {
-    if (n+i < 0 || n+i >= rows_) continue;
-    for (int j = 0; j <= 1; ++j) {
-      if (t+j < 0 || t+j >= strips_) continue;
-      auto pos = index(n+i,t+j);
-      if (!eligible_[pos]) continue;
-      // A diagonal donor cannot pass between two touching blocked bins.
-      if (!eligible_[index(containing_n,t+j)] && !eligible_[index(n+i,containing_t)]) continue;
-      double weight = (i ? a : 1-a)*(j ? b : 1-b);
-      for (int f = 0; f < 5; ++f) result[f] += weight*data_[pos][f];
-    }
-  }
-  return result;
-}
