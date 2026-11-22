@@ -57,10 +57,21 @@ def figures(captures, output):
 def main(captures, output):
     output.mkdir(parents=True, exist_ok=True)
     baseline = [captures / f"c0-r{h}" for h in (1, 2)]
-    records = []
+    records, captures_used = [], []
     for c in (0., .036, .072, .144, .2):
         metrics = compare(baseline, [captures / f"c{c:g}-r{h}" for h in (1, 2)])
         records.append(metrics)
+        for h in (1, 2):
+            folder = captures / f"c{c:g}-r{h}"
+            meta = json.loads((folder / "capture.json").read_text())
+            row = {key: meta[key] for key in ("resolution", "wake_blend", "native_sha256", "input_hashes",
+                                              "omp_num_threads", "platform", "planes_sha256")}
+            row["runs"] = [dict(direction=r["direction"], effective_blend=r["model"]["wake_blend"],
+                                effective_wake=r["model"]["wake_flag"], **r["diagnostics"]) for r in meta["directions"]]
+            if h == 1:
+                row["buffered_planes_sha256"] = json.loads((folder / "edges.json").read_text())["planes_sha256"]
+            captures_used.append(row)
+    (output / "capture_provenance.json").write_text(json.dumps(captures_used, indent=2) + "\n")
     (output / "metrics.json").write_text(json.dumps(records, indent=2) + "\n")
     figures(captures, output)
 

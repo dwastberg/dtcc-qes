@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import numpy as np
 import shapely
+from dtcc_core import datasets
 from dtcc_core.model import City
 from dtcc_qes import _qes, comfort_dataset as cd
 from dtcc_qes._comfort_weather import WindClimate
@@ -71,6 +72,7 @@ class EdgesComplete(Exception):
 
 
 def capture(resolution, blend, out, inputs, timing_only=False, edges_only=False):
+    started = perf_counter()
     args = request(resolution)
     native_hash = digest(Path(_qes.__file__))
     manifest, city, climate = offline(inputs, args)
@@ -150,13 +152,14 @@ def capture(resolution, blend, out, inputs, timing_only=False, edges_only=False)
         if not timing_only and not edges_only:
             stack.enter_context(patch.object(WindResult, "sample", pedestrian_plane))
             stack.enter_context(patch.object(cd.comfort, "assess", with_mean_only))
-        started = perf_counter()
+        build_started = perf_counter()
         try:
-            result = cd.QESWindComfortDataset().build(args)
+            result = datasets.qes_wind_comfort(**args.model_dump())
         except EdgesComplete:
             if not edges_only:
                 raise
-        elapsed = perf_counter() - started
+        finished = perf_counter()
+        elapsed = finished - started if timing_only else finished - build_started
     if [r["direction"] for r in records] != directions:
         raise ValueError("Unexpected meteorological directions")
     if edge_flags:
