@@ -20,6 +20,7 @@ void WakeLattice::blurAcross(double spread, double x_origin)
 {
   std::vector<double> kernel;
   std::vector<WakeValues> filtered(strips_);
+  std::vector<double> accumulation(strips_);
   for (int n = 0; n < rows_; ++n) {
     const double scale = spread * std::max(0., rowX(n) - x_origin) / h_;
     const int radius = int(std::ceil(BlendedWakeModel::gaussian_cutoff * scale));
@@ -52,13 +53,18 @@ void WakeLattice::blurAcross(double spread, double x_origin)
       while (first < last && row[first] == WakeValues{}) ++first;
       while (first < last && row[last-1] == WakeValues{}) --last;
       if (first < last) {
-        for (int t = std::max(begin,first-radius); t < std::min(end,last+radius); ++t) {
-          std::array<double,5> sum{};
-          for (int j = std::max(first,t-radius); j < std::min(last,t+radius+1); ++j) {
-            double weight = kernel[radius+j-t];
-            for (int f = 0; f < 5; ++f) sum[f] += weight * row[j][f];
+        const int lo=std::max(begin,first-radius), hi=std::min(end,last+radius);
+        for (int f=0; f<5; ++f) {
+          std::fill(accumulation.begin()+lo,accumulation.begin()+hi,0.);
+          for (int j=first; j<last; ++j) {
+            const double value=row[j][f];
+            if (value==0.) continue;
+            const int left=std::max(begin,j-radius),right=std::min(end,j+radius+1);
+            const double *weights=kernel.data()+(radius+left-j);
+            for (int t=left;t<right;++t)
+              accumulation[t]+=value*weights[t-left];
           }
-          for (int f = 0; f < 5; ++f) filtered[t][f] = float(sum[f]);
+          for (int t=lo;t<hi;++t) filtered[t][f]=float(accumulation[t]);
         }
       }
       begin = end;

@@ -3,6 +3,8 @@
 #include "PolyBuilding.h"
 #include "WINDSGeneralData.h"
 #include <limits>
+#include <cstdint>
+#include <climits>
 #include <unordered_map>
 
 namespace {
@@ -22,6 +24,7 @@ struct Ray
 {
   double y, lee, length=0, canyon=1;
   int edge=-1;
+  double query_end=-infinity;
 };
 struct CellBox
 {
@@ -217,7 +220,10 @@ void PolyBuilding::applyBlendedWake(WINDSGeneralData *wind, int building_id, con
     return it->second;
   };
   std::vector<int> strip_ray(strips);
-  for (int t=0;t<strips;++t) strip_ray[t]=getRay(left+(t+.5)*h);
+  for (int t=0;t<strips;++t) {
+    strip_ray[t]=getRay(left+(t+.5)*h);
+    rays[strip_ray[t]].query_end=reach;
+  }
   std::vector<Receiver> receivers;
   for (int j=std::max(box.j0+1,1);j<=std::min(box.j1,ny-3);++j)
     for (int i=std::max(box.i0+1,1);i<=std::min(box.i1,nx-3);++i)
@@ -228,104 +234,144 @@ void PolyBuilding::applyBlendedWake(WINDSGeneralData *wind, int building_id, con
         const double radius=Model::gaussian_cutoff*spread*(x-x1)+2*h;
         if (y<y1-radius || y>y2+radius) continue;
         int ray=getRay(y);
-        if (x>rays[ray].lee) receivers.push_back({i,j,component,ray,x});
+        if (x>rays[ray].lee) {
+          rays[ray].query_end=std::max(rays[ray].query_end,x);
+          receivers.push_back({i,j,component,ray,x});
+        }
       }
 
-  for (const auto &slice : slices) {
-    int k0=std::max(bottom,slice.k0), k1=std::min(top,slice.k1);
-    if (k1<k0) continue;
-    std::vector<double> stop(rays.size(),infinity);
-    for (std::size_t q=0;q<rays.size();++q) {
-      const auto &r=rays[q];
-      if (r.edge>=0 && (!(r.length>0) ||
-          !faceExposed(wind,r.edge,frame.gx(r.lee,r.y),frame.gy(r.lee,r.y),k0))) {
-        stop[q]=r.lee;
-        continue;
-      }
-      const double last=std::min(reach,slice.last_obstacle[bin(r.y)]);
-      bool seen_fluid=false, entered=false;
-      for (int n=1; r.lee+n*h<=last; ++n) {
-        const double x=r.lee+n*h;
-        int pos=cellAt(x,r.y);
-        if (pos<0) {
-          if (entered || r.edge>=0) { stop[q]=x; break; }
-          continue;
-        }
-        entered=true;
-        int mask=slice.occupancy[pos];
-        if (exposed && !seen_fluid && inside[pos]) continue;
-        if (!(mask&Solid)) { seen_fluid=true; continue; }
-        bool blocked=r.canyon<1. || (upper.occupancy[pos]&Solid);
-        if (exposed && (!seen_fluid || blocked)) { stop[q]=x; break; }
-        if (seen_fluid) {
-          if (mask&Own) seen_fluid=false;
-          else if (blocked) { stop[q]=x; break; }
-        }
+  // The sampling points on an exact ray do not depend on layer. Walk once
+  // for up to 32 distinct obstacle slices, tracking the legacy state for
+  // each slice as its own bit. Integer stop distances preserve wall ties.
+  for (size_t group=0;group<slices.size();group+=32) {
+    const size_t count=std::min(size_t(32),slices.size()-group);
+    using Bits=uint32_t;
+    std::vector<Bits> solid(box.size()), owned(box.size());
+    std::vector<std::vector<int>> stops(count,std::vector<int>(rays.size(),INT_MAX));
+    for(size_t s=0;s<count;++s) {
+      const Bits bit=Bits(1)<<s;
+      const auto &mask=slices[group+s].occupancy;
+      for(int pos=0;pos<box.size();++pos) {
+        if(mask[pos]&Solid) solid[pos]|=bit;
+        if(mask[pos]&Own) owned[pos]|=bit;
       }
     }
-
-    // Each iteration owns its layer's fields and labels. All cross-layer
-    // queries above and below use the immutable occupancy slices.
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if(rays.size()>2048)
+#endif
+    for(size_t q=0;q<rays.size();++q) {
+      const auto &r=rays[q];
+      if (r.query_end<=r.lee) continue;
+      const int t=bin(r.y);
+      Bits active=0;
+      double last=-infinity;
+      for(size_t s=0;s<count;++s) {
+        const auto &slice=slices[group+s];
+        int k0=std::max(bottom,slice.k0);
+        if(std::min(top,slice.k1)<k0) continue;
+        if (r.edge>=0 && (!(r.length>0) ||
+            !faceExposed(wind,r.edge,frame.gx(r.lee,r.y),frame.gy(r.lee,r.y),k0))) {
+          stops[s][q]=0;
+        } else {
+          active|=Bits(1)<<s;
+          last=std::max(last,slice.last_obstacle[t]);
+        }
+      }
+      last=std::min(last,r.query_end);
+      Bits seen=0;
+      bool entered=false;
+      for(int n=1;active && r.lee+n*h<=last;++n) {
+        const double x=r.lee+n*h;
+        const int pos=cellAt(x,r.y);
+        if (pos<0) {
+          if (!entered && r.edge<0) continue;
+          for (size_t s=0;s<count;++s)
+            if ((active & (Bits(1)<<s)) && x<=slices[group+s].last_obstacle[t]) stops[s][q]=n;
+          break;
+        }
+        entered=true;
+        // An exposed seed can leave its own raster cells before entering
+        // fluid. Each bit follows the same transitions as one scalar ray.
+        const Bits consider=exposed && inside[pos] ? active&seen : active;
+        const Bits occupied=consider&solid[pos];
+        const bool blocked=r.canyon<1. || (upper.occupancy[pos]&Solid);
+        Bits terminated=exposed ? occupied&(~seen | (blocked ? ~Bits(0) : 0)) : 0;
+        if (blocked) terminated|=occupied&seen&~owned[pos];
+        seen=(seen | (consider&~occupied)) & ~(occupied&owned[pos]);
+        for (Bits dead=terminated, s=0;dead;dead>>=1, ++s)
+          if (dead & 1) stops[s][q]=n;
+        active&=~terminated;
+      }
+    }
+    for(size_t s=0;s<count;++s) {
+      const auto &slice=slices[group+s];
+      int k0=std::max(bottom,slice.k0), k1=std::min(top,slice.k1);
+      if(k1<k0) continue;
+      const auto &nstop=stops[s];
+      auto stop=[&](size_t q) { return nstop[q]==INT_MAX ? infinity : rays[q].lee+nstop[q]*h; };
+      // Each iteration owns its layer's fields and labels. All cross-layer
+      // queries above and below use the immutable occupancy slices.
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) if(k1>k0)
 #endif
-    for (int k=k0;k<=k1;++k) {
-      const double z=domain.z[k]-base_height;
-      const bool separate=wake.tall_flag && (z<=wake.z_s || k<wake.k_s);
-      for (int pass=0;pass<(separate ? 2 : 1);++pass) {
-        std::vector<double> dn(strips), lateral_speed(strips);
-        double max_dn=0, max_lee=-infinity;
-        for (int t=0;t<strips;++t) {
-          const int q=strip_ray[t];
-          const auto &r=rays[q];
-          if (r.edge<0 || stop[q]<=r.lee) continue;
-          const double yn=std::abs(r.y/(r.y>=0 ? y2 : y1));
-          const double lateral=std::sqrt(std::max(0.,1.-yn*yn));
-          lateral_speed[t]=std::sqrt(std::max(0.,1.-yn));
-          dn[t]=cavityLength(r,lateral,z,k,wake,pass==1);
-          if (dn[t]>0) { max_dn=std::max(max_dn,dn[t]); max_lee=std::max(max_lee,r.lee); }
-        }
-        if (!(max_dn>0)) continue;
-        const double end=std::min(reach,max_lee+Model::taper_to*max_dn);
-        const double pad=Model::gaussian_cutoff*spread*(end-x1)+h;
-        const int t0=bin(y1-pad), t1=bin(y2+pad);
-        WakeLattice grid(x1,left+t0*h,h,int(std::ceil((end-x1)/h))+1,t1-t0+1);
-        for (int n=0;n<grid.rows();++n) {
-          const double x=grid.rowX(n);
-          const double sigma=spread*(x-x1);
-          for (int t=t0;t<=t1;++t) {
-            int q=strip_ray[t];
+      for (int k=k0;k<=k1;++k) {
+        const double z=domain.z[k]-base_height;
+        const bool separate=wake.tall_flag && (z<=wake.z_s || k<wake.k_s);
+        for (int pass=0;pass<(separate ? 2 : 1);++pass) {
+          std::vector<double> dn(strips), lateral_speed(strips);
+          double max_dn=0, max_lee=-infinity;
+          for (int t=0;t<strips;++t) {
+            const int q=strip_ray[t];
             const auto &r=rays[q];
-            int pos=cellAt(x,r.y);
-            if (x<=r.lee || x>=stop[q] || pos<0 || (slice.occupancy[pos]&Solid)) {
-              grid.setEligible(n,t-t0,false);
-              continue;
-            }
-            const double xu=x-r.lee;
-            if (dn[t]>0 && xu<=Model::taper_to*dn[t])
-              grid.values(n,t-t0)=sharpValues(xu,dn[t],sigma,lateral_speed[t],r.canyon,
-                      wind->cavity_factor,wind->wake_factor,u0_h,v0_h,z,wake);
+            if (r.edge<0 || stop(q)<=r.lee) continue;
+            const double yn=std::abs(r.y/(r.y>=0 ? y2 : y1));
+            const double lateral=std::sqrt(std::max(0.,1.-yn*yn));
+            lateral_speed[t]=std::sqrt(std::max(0.,1.-yn));
+            dn[t]=cavityLength(r,lateral,z,k,wake,pass==1);
+            if (dn[t]>0) { max_dn=std::max(max_dn,dn[t]); max_lee=std::max(max_lee,r.lee); }
           }
-        }
-        grid.blurAcross(spread,x1);
-        for (const Receiver &p : receivers) {
-          if (separate && ((p.component==2)!=(pass==1))) continue;
-          if (p.x>=stop[p.ray] || p.x>end+h) continue;
-          const auto pos=box.index(p.i,p.j);
-          if (slice.occupancy[pos]&Solid) continue;
-          if (p.component==0 && (slice.occupancy[box.index(p.i-1,p.j)]&Solid)) continue;
-          if (p.component==1 && (slice.occupancy[box.index(p.i,p.j-1)]&Solid)) continue;
-          const auto f=grid.sample(p.x,rays[p.ray].y);
-          if (std::max(f[0],f[2])<Model::skip) continue;
-          auto face=domain.face(p.i,p.j,k);
-          if (p.component==0) wind->u0[face]=f.horizontal(u0_h,wind->u0[face]);
-          else if (p.component==1) wind->v0[face]=f.horizontal(v0_h,wind->v0[face]);
-          else {
-            if (!(slices[slice_at[k-1]].occupancy[pos]&Solid)) wind->w0[face]=f.vertical(wind->w0[face]);
-            auto &flag=wind->icellflag[domain.cell(p.i,p.j,k)];
-            if (flag!=7 && flag!=8) {
-              if (f[0]>=Model::flag_threshold) flag=4;
-              else if (f[2]>=Model::flag_threshold) flag=5;
+          if (!(max_dn>0)) continue;
+          const double end=std::min(reach,max_lee+Model::taper_to*max_dn);
+          const double pad=Model::gaussian_cutoff*spread*(end-x1)+h;
+          const int t0=bin(y1-pad), t1=bin(y2+pad);
+          WakeLattice grid(x1,left+t0*h,h,int(std::ceil((end-x1)/h))+1,t1-t0+1);
+          for (int n=0;n<grid.rows();++n) {
+            const double x=grid.rowX(n);
+            const double sigma=spread*(x-x1);
+            for (int t=t0;t<=t1;++t) {
+              int q=strip_ray[t];
+              const auto &r=rays[q];
+              int pos=cellAt(x,r.y);
+              if (x<=r.lee || x>=stop(q) || pos<0 || (slice.occupancy[pos]&Solid)) {
+                grid.setEligible(n,t-t0,false);
+                continue;
+              }
+              const double xu=x-r.lee;
+              if (dn[t]>0 && xu<=Model::taper_to*dn[t])
+                grid.values(n,t-t0)=sharpValues(xu,dn[t],sigma,lateral_speed[t],r.canyon,
+                        wind->cavity_factor,wind->wake_factor,u0_h,v0_h,z,wake);
+            }
+          }
+          grid.blurAcross(spread,x1);
+          for (const Receiver &p : receivers) {
+            if (separate && ((p.component==2)!=(pass==1))) continue;
+            if (p.x>=stop(p.ray) || p.x>end+h) continue;
+            const auto pos=box.index(p.i,p.j);
+            if (slice.occupancy[pos]&Solid) continue;
+            if (p.component==0 && (slice.occupancy[box.index(p.i-1,p.j)]&Solid)) continue;
+            if (p.component==1 && (slice.occupancy[box.index(p.i,p.j-1)]&Solid)) continue;
+            const auto f=grid.sample(p.x,rays[p.ray].y);
+            if (std::max(f[0],f[2])<Model::skip) continue;
+            auto face=domain.face(p.i,p.j,k);
+            if (p.component==0) wind->u0[face]=f.horizontal(u0_h,wind->u0[face]);
+            else if (p.component==1) wind->v0[face]=f.horizontal(v0_h,wind->v0[face]);
+            else {
+              if (!(slices[slice_at[k-1]].occupancy[pos]&Solid)) wind->w0[face]=f.vertical(wind->w0[face]);
+              auto &flag=wind->icellflag[domain.cell(p.i,p.j,k)];
+              if (flag!=7 && flag!=8) {
+                if (f[0]>=Model::flag_threshold) flag=4;
+                else if (f[2]>=Model::flag_threshold) flag=5;
+              }
             }
           }
         }
