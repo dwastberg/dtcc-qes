@@ -1,6 +1,7 @@
 #include "building_fixtures.h"
 #include "solver/solver.h"
 #include "winds/WINDSGeneralData.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -24,8 +25,78 @@ static std::array<double,3> run(bool exposed,double obstacle_height,double x=150
   }
   return values;
 }
+// Isolate the upstream building's wake before projection or the blocker's own wake.
+static void check_source_shadow(double blocker_height)
+{
+  GridConfig grid;
+  grid.nx = 200;
+  grid.ny = 100;
+  grid.nz = 61;
+  grid.dz_layers.assign(grid.nz, 2.0);
+  grid.dz_layers[0] = grid.dz_layers[1] = 1.0;
+  ModelSettings settings;
+  settings.exposed_faces = true;
+  auto buildings = test_fixture::rectangle(100, 90, 20, 20, 60);
+  test_fixture::append(buildings, {150,97, 150,103, 156,103, 156,97, 150,97}, blocker_height);
+  ModelInputs input(grid, settings, buildings);
+  input.set_condition({5, 270, 10});
+  WINDSGeneralData wind(make_domain(input), input.buildings, input.parameterizations, input.inflow.site_z0);
+  wind.applyWindProfile(input.inflow);
+  auto *source = wind.allBuildingsV.front();
+  source->resetConditionState();
+  const auto roof = wind.domain.face(source->i_building_cent, source->j_building_cent, source->k_end);
+  source->incident_u = wind.u0[roof];
+  source->incident_v = wind.v0[roof];
+  source->incident_dir = std::atan2(source->incident_v, source->incident_u);
+
+  // u-face centres (166, 101, 1.5) and (166, 105, 1.5) lie behind and beside the blocker.
+  const auto shadow = wind.domain.face(83, 50, 2);
+  const auto open = wind.domain.face(83, 52, 2);
+  const float before_shadow = wind.u0[shadow], before_open = wind.u0[open];
+  source->polygonWake(&wind, source->ID);
+  const float deficit = before_shadow - wind.u0[shadow];
+  if (before_open - wind.u0[open] <= 1e-4 * before_open)
+    throw std::runtime_error("Open strip does not see the source wake");
+  if (blocker_height == 48 && deficit != 0)
+    throw std::runtime_error("Tall blocker lets the source wake enter its shadow");
+  if (blocker_height == 4 && deficit <= 1e-4 * before_shadow)
+    throw std::runtime_error("Low blocker terminates the source wake");
+}
+
+// Same transect and vertical faces as the solved-field Python reference.
+static double sharp_lateral_gradient(double spacing)
+{
+  GridConfig grid;
+  grid.cell_size = spacing;
+  grid.nx = grid.ny = static_cast<int>(200 / spacing);
+  grid.nz = 42;
+  grid.max_cells = 12000000;
+  grid.dz_layers.assign(24, 1.0);
+  grid.dz_layers.insert(grid.dz_layers.end(), 18, 2.0);
+  ModelInputs input(grid, ModelSettings{}, test_fixture::rectangle(90, 85, 20, 30, 20));
+  input.set_condition({5, 270, 10});
+  WINDSGeneralData wind(make_domain(input), input.buildings, input.parameterizations, input.inflow.site_z0);
+  wind.applyWindProfile(input.inflow);
+  wind.applyParametrizations();
+  double peak = 0;
+  for (int i = static_cast<int>(150 / spacing); i * spacing <= 170; ++i) {
+    for (int j = 1; j < grid.ny - 2; ++j) {
+      auto a = wind.domain.face(i, j, 2);
+      auto b = wind.domain.face(i, j + 1, 2);
+      peak = std::max(peak, std::abs(wind.u0[b] - wind.u0[a]) / spacing);
+    }
+  }
+  return peak;
+}
+
 int main(int argc,char**) try {
   bool enforce=argc==1;
+  const double coarse = sharp_lateral_gradient(1.0);
+  const double fine = sharp_lateral_gradient(0.5);
+  if (!(coarse > 0 && fine / coarse >= 1.6))
+    throw std::runtime_error("Sharp wake fixture lost its grid-dependent gradient");
+  check_source_shadow(48);
+  check_source_shadow(4);
   for(auto scenario:{std::array<double,2>{4,150},{48,150},{4,120}}) {
     auto strict=run(false,scenario[0],scenario[1]),exposed=run(true,scenario[0],scenario[1]);
     std::cout<<"height "<<scenario[0]<<" x "<<scenario[1];
