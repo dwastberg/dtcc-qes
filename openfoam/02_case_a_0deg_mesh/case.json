@@ -1,0 +1,138 @@
+{
+  "case_id": "02_case_a_0deg_mesh",
+  "title": "AIJ Case A (16 x 16 x 32 m) at 0 degrees, realizable k-epsilon on three meshes",
+  "kind": "building",
+  "parallel": true,
+  "budget_hours": 2.5,
+  "geometry": {
+    "building": {
+      "x": [
+        -8.0,
+        8.0
+      ],
+      "y": [
+        -8.0,
+        8.0
+      ],
+      "height": 32.0
+    }
+  },
+  "domain": {
+    "x": [
+      -168.0,
+      488.0
+    ],
+    "y": [
+      -168.0,
+      168.0
+    ],
+    "z_top": 192.0,
+    "note": "5H upstream of the front face, 15H behind the rear face, 5H to each side, top at 6H (COST 732 / AIJ guideline); covers the dtcc-qes Case A domain (3H, 8H, 3H, top 5H)"
+  },
+  "core": {
+    "x": [
+      -24.0,
+      56.0
+    ],
+    "y": [
+      -32.0,
+      32.0
+    ],
+    "z_top": 48.0,
+    "note": "uniform cells covering every AIJ measurement point (x -12..52, y -32..0) and the roof shear layer"
+  },
+  "flow_angle_deg": 0.0,
+  "patches": {
+    "inflow": [
+      "west"
+    ],
+    "outflow": [
+      "east"
+    ],
+    "slip": [
+      "south",
+      "north",
+      "top"
+    ]
+  },
+  "inflow": "aij_a",
+  "levels": {
+    "L2": {
+      "delta": 2.0,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 8.0,
+      "min_iterations": 1500,
+      "note": "2 m cells near the building: the dtcc-qes resolution (8 cells across b)"
+    },
+    "L1": {
+      "delta": 1.0,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 8.0,
+      "min_iterations": 1500,
+      "note": "1 m: 16 cells across b, 32 across H (above the AIJ guideline minimum of 10 per side)"
+    },
+    "L067": {
+      "delta": 0.6666666666666666,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 8.0,
+      "min_iterations": 2000,
+      "note": "2/3 m: 24 cells across b, 48 across H; refinement ratio 1.5 from L1"
+    },
+    "smoke": {
+      "delta": 4.0,
+      "ratio": 1.15,
+      "delta_max_h": 32.0,
+      "delta_max_z": 16.0,
+      "min_iterations": 20,
+      "note": "toolchain check only; results are meaningless"
+    }
+  },
+  "iterations": {
+    "L2": 3000,
+    "L1": 3000,
+    "L067": 4000,
+    "smoke": 40
+  },
+  "average_window": {
+    "L2": 1000,
+    "L1": 1000,
+    "L067": 1000,
+    "smoke": 20
+  },
+  "write_interval": {
+    "L2": 500,
+    "L1": 500,
+    "L067": 500,
+    "smoke": 20
+  },
+  "closure": "realizableKE",
+  "purpose": [
+    "OpenFOAM against the AIJ wind-tunnel data on the same geometry: how far the reference itself is from the measurement",
+    "Mesh sensitivity (2, 1, 2/3 m; ratios 2 and 1.5) for a GCI-style uncertainty band on every compared quantity",
+    "RANS at the dtcc-qes resolution (L2) to separate resolution effects from model effects",
+    "Speed-up, shelter, recirculation, roof flow and k in the wake for the dtcc-qes Case A comparison; full fields for the domain-size (boundary-treatment) comparison"
+  ],
+  "runs": [
+    {
+      "name": "realizableKE_L2",
+      "level": "L2"
+    },
+    {
+      "name": "realizableKE_L1",
+      "level": "L1"
+    },
+    {
+      "name": "realizableKE_L067",
+      "level": "L067"
+    }
+  ],
+  "smoke_runs": [
+    {
+      "name": "smoke_realizableKE",
+      "level": "smoke"
+    }
+  ]
+}

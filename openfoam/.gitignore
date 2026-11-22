@@ -1,0 +1,6 @@
+# Generated on the run machine
+*/runs/
+*/results/
+*/SAVE_THIS/
+__pycache__/
+analysis/output/
