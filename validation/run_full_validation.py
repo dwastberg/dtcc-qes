@@ -87,8 +87,10 @@ FETCH_POOLS = (("D thermistor |U|", "D", ("D-thermistor-K",)),
 MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
-def specs(resolution: float, fast: bool = False, turbulence_inflow: bool = False) -> list:
-    every = campaigns.ab_baseline(resolution) + campaigns.c_baseline(resolution) + campaigns.baseline(resolution)
+def specs(resolution: float, fast: bool = False, turbulence_inflow: bool = False, wake_blend: float = 0.0) -> list:
+    options = dict(parameterizations={"wake": 2, "wake_blend": wake_blend})
+    every = (campaigns.ab_baseline(resolution, **options) + campaigns.c_baseline(resolution, **options)
+             + campaigns.baseline(resolution, **options))
     if turbulence_inflow:  # P1b variant; Case C has no inflow k table and keeps its baseline runs
         every = [spec if spec.case == "C" else replace(spec, turbulence_inflow=True) for spec in every]
     return [spec for spec in every if not fast or spec.case != "E" or spec.label in FAST_E_LABELS]
@@ -110,9 +112,37 @@ def run_all(plan: dict, fingerprint: str) -> tuple[set, list]:
 
 
 def load(resolution_specs: list, fingerprint: str) -> dict:
-    """The current records of the specs, keyed (case, state, label); stale and failed runs are left out."""
-    records = compare.load_records(RUNS, resolution_specs)
-    return {key: record for key, record in records.items() if record["fingerprint"] == fingerprint}
+    """Require the same identity checks for a newly solved run and a cache hit."""
+    records = {}
+    for spec in resolution_specs:
+        record = runner.load(RUNS / spec.case, spec.key)
+        verify_record(record, spec, fingerprint)
+        records[spec.case, spec.state, spec.label] = record
+    return records
+
+
+def verify_record(record, spec, fingerprint):
+    if record is None or any(record.get(key) != wanted for key, wanted in (
+            ("key", spec.key), ("spec", spec.to_dict()), ("fingerprint", fingerprint))):
+        raise ValueError(f"{spec.name}: missing record or incorrect key, spec or fingerprint")
+    model = record.get("provenance", {}).get("model", {})
+    effective = model.get("parameterizations", {})
+    c = spec.parameterization_spec().wake_blend
+    for settings in (model, effective):
+        value = settings.get("wake_blend")
+        if not isinstance(value, (float, int)) or not np.isclose(value, c, rtol=0, atol=1e-7):
+            raise ValueError(f"{spec.name}: effective wake_blend {value!r}, expected {c:g}")
+    if model.get("wake_flag") != 2 or effective.get("wake") != 2:
+        raise ValueError(f"{spec.name}: expected effective wake=2")
+    if not spec.turbulence or "k" not in record.get("probes", {}):
+        raise ValueError(f"{spec.name}: missing requested turbulence")
+
+
+def _wake_blend(value):
+    value = float(value)
+    if not 0 <= value <= 0.5:
+        raise argparse.ArgumentTypeError("wake-blend must be finite and in [0, 0.5]")
+    return value
 
 
 def comparisons(records: dict) -> dict:
@@ -781,6 +811,8 @@ def main(argv=None):
                         help=f"only the 22 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
                              f"figures and summary in {FAST_OUTPUT}")
     parser.add_argument("--list", action="store_true", help="list the selected configurations without solving")
+    parser.add_argument("--wake-blend", type=_wake_blend, default=0.0, metavar="C",
+                        help="code-2 wake spread in [0, 0.5] (default 0)")
     parser.add_argument("--turbulence-inflow", action="store_true",
                         help="P1b variant: QES-Turb with the inflow k floor and the 0.09 delta mixing-length bound "
                              "(A, B, D, E); use with its own --output-root")
@@ -788,17 +820,21 @@ def main(argv=None):
     RUNS = args.output_root / "runs"
     output = args.output_root / ("fast" if args.fast else "full")
     resolutions = FAST_RESOLUTIONS if args.fast else RESOLUTIONS
-    plan = {resolution: specs(resolution, args.fast, args.turbulence_inflow) for resolution in resolutions}
+    plan = {resolution: specs(resolution, args.fast, args.turbulence_inflow, args.wake_blend)
+            for resolution in resolutions}
+    settings = f"wake=2 wake_blend={args.wake_blend:g} turbulence=on"
     if args.list:
         for resolution_specs in plan.values():
             for spec in resolution_specs:
-                print(f"{spec.key} {spec.name}")
+                print(f"{spec.key} {spec.name} {settings}")
         print(f"{sum(map(len, plan.values()))} configurations")
         return
     revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=VALIDATION, text=True).strip()
     started = time.perf_counter()
     fingerprint = runner.fingerprint()
     fresh, failed = run_all(plan, fingerprint)
+    if failed:
+        sys.exit(f"{len(failed)} failed runs: {', '.join(spec.name for spec in failed)}")
     solved = time.perf_counter() - started
     # Location classes without points and probes without valid values give NaN scores; that is intended.
     warnings.simplefilter("ignore", RuntimeWarning)
@@ -807,19 +843,16 @@ def main(argv=None):
     locations = location_scores(comps)
     output.mkdir(parents=True, exist_ok=True)
     figures = plot_all(by_resolution, comps, locations, output)
-    lines = header(fingerprint, args.fast)
+    lines = header(fingerprint, args.fast) + [settings]
     for block in (timing_table(by_resolution, fresh), score_table(comps), feature_lines(by_resolution, comps),
                   fetch_lines(comps), weakest_lines(locations, min(by_resolution)),
                   [f"Figures in {output}:"] + [f"  {path.name}" for path in figures]):
         lines += [""] + block
-    lines += ["", f"{len(fresh)} runs solved now in {solved:.0f} s, {len(failed)} failed"
-                  + (f" ({', '.join(spec.name for spec in failed)})" if failed else "")
+    lines += ["", f"{len(fresh)} runs solved now in {solved:.0f} s, 0 failed"
                   + f"; {time.perf_counter() - started:.0f} s in total"]
     text = "\n".join(lines)
     print("\n" + text)
     (output / "summary.txt").write_text(text + "\n")
-    if failed:
-        sys.exit(1)
     if args.archive:
         records = [(case, record["key"]) for by_key in by_resolution.values()
                    for (case, _, _), record in by_key.items()]

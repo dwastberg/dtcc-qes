@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import run_full_validation as full
+import wake_blend_comparison as blend
 from aij import compare
 from aij.conventions import C_STATES
 
@@ -24,6 +25,83 @@ def test_every_case_and_c_height_direction_is_selected(fast, counts):
         c = [s for s in specs if s.case == "C" and s.resolution == r]
         assert {(s.state, s.label) for s in c} == {
             (state, label) for state in C_STATES for label in ("0 deg.", "22.5 deg.", "45 deg.")}
+
+
+@pytest.mark.parametrize("fast,count", [(True, 22), (False, 92)])
+def test_wake_blend_keys_and_resolved_settings(fast, count):
+    spacings = full.FAST_RESOLUTIONS if fast else full.RESOLUTIONS
+    defaults = [s for r in spacings for s in full.specs(r, fast)]
+    keys = set()
+    for c in (0, .036, .072, .144, .2):
+        specs = [s for r in spacings for s in full.specs(r, fast, wake_blend=c)]
+        group = {s.key for s in specs}
+        assert len(group) == count and keys.isdisjoint(group)
+        assert all(s.parameterization_spec().wake == 2 and s.parameterization_spec().wake_blend == c
+                   and s.turbulence for s in specs)
+        if c == 0:
+            assert specs == defaults
+        keys.update(group)
+
+
+def test_wake_blend_list_and_cli_validation(capsys):
+    full.main(["--list", "--fast", "--wake-blend", "0.072"])
+    listing = capsys.readouterr().out
+    assert listing.count("wake=2 wake_blend=0.072 turbulence=on") == 22
+    for c in ("nan", "inf", "0.51", "-0.01", "abc"):
+        with pytest.raises(SystemExit) as error:
+            full.main(["--list", "--wake-blend", c])
+        assert error.value.code == 2
+
+
+@pytest.mark.parametrize("bad", ["wake_flag", "wake", "wake_blend", "nested_wake_blend", "key", "spec",
+                                 "fingerprint", "turbulence", "missing_record"])
+def test_validation_rejects_misidentified_records(bad):
+    spec = full.campaigns.ab_baseline(4., parameterizations={"wake_blend": .072})[0]
+    model = dict(wake_flag=2, wake_blend=.072, parameterizations=dict(wake=2, wake_blend=.072))
+    record = dict(key=spec.key, spec=spec.to_dict(), fingerprint="current", provenance=dict(model=model),
+                  probes=dict(k=[1.]))
+    full.verify_record(record, spec, "current")
+    if bad in ("key", "spec", "fingerprint"):
+        record[bad] = "other"
+    elif bad == "wake":
+        model["parameterizations"]["wake"] = 3
+    elif bad == "nested_wake_blend":
+        model["parameterizations"]["wake_blend"] = 0.
+    elif bad == "turbulence":
+        del record["probes"]["k"]
+    elif bad == "missing_record":
+        record = None
+    else:
+        model[bad] = 0.
+    with pytest.raises(ValueError):
+        full.verify_record(record, spec, "current")
+
+
+def test_blend_pairing_rejects_different_ids_directions_and_finite_positions():
+    baseline = SimpleNamespace(labels=("W",), name="D-K", directions=np.array([270.]), ids=np.arange(3),
+                               measured=np.ones((3, 1)), simulated=np.array([[1.], [np.nan], [.5]]))
+    assert blend.matched(baseline, deepcopy(baseline)).sum() == 2
+    for field, value in (("ids", np.array([1, 2, 3])), ("labels", ("E",)),
+                         ("directions", np.array([90.])), ("simulated", np.array([[np.nan], [1.], [.5]]))):
+        candidate = deepcopy(baseline)
+        setattr(candidate, field, value)
+        with pytest.raises(ValueError, match="Unmatched|coverage"):
+            blend.matched(baseline, candidate)
+
+
+def test_blend_score_limits_use_bias_magnitude_and_distance_from_unit_slope():
+    base = dict(hit_rate=.5, r=.5, fac2=.5, bias=-.21, fb=.21, slope=.79)
+    at_limit = dict(hit_rate=.49, r=.49, fac2=.49, bias=.22, fb=-.22, slope=1.22)
+    assert blend.score_losses(base, at_limit, blend.SCORE_KEYS) == []
+    worse = dict(hit_rate=.489, r=.489, fac2=.489, bias=.221, fb=-.221, slope=1.221)
+    assert blend.score_losses(base, worse, blend.SCORE_KEYS) == list(blend.TITLES.values())
+
+
+def test_blend_tail_uses_measured_decile_including_ties():
+    measured = np.array([1.] * 8 + [2.] * 2)
+    simulated = np.array([3.] * 8 + [1., 2.])
+    row = SimpleNamespace(measured=measured, simulated=simulated)
+    assert blend.tail(row, np.ones(10, bool)) == (2, -.25, .5)
 
 
 @pytest.fixture
