@@ -1,0 +1,169 @@
+{
+  "metadata": {
+    "policy": "paired-hourly-v1",
+    "source": "open_meteo",
+    "location_id": "open_meteo:location",
+    "start": "2025-10-01T00:00:00.000000000",
+    "end_exclusive": "2026-10-01T00:00:00.000000000",
+    "expected_hours": 8760,
+    "valid_hours": 8760,
+    "missing_hours": 0,
+    "calm_hours": 0,
+    "coverage": 1.0,
+    "monthly_coverage": {
+      "2025-10": 1.0,
+      "2025-11": 1.0,
+      "2025-12": 1.0,
+      "2026-01": 1.0,
+      "2026-02": 1.0,
+      "2026-03": 1.0,
+      "2026-04": 1.0,
+      "2026-05": 1.0,
+      "2026-06": 1.0,
+      "2026-07": 1.0,
+      "2026-08": 1.0,
+      "2026-09": 1.0
+    },
+    "quality_policy": "SMHI G only; ERA5 has no quality flags",
+    "counts": {
+      "wind_speed": {
+        "quality_rejected": 0,
+        "invalid_values": 0,
+        "returned": 8760
+      },
+      "wind_direction": {
+        "quality_rejected": 0,
+        "invalid_values": 0,
+        "returned": 8760
+      }
+    },
+    "series": {
+      "wind_speed": {
+        "source": "open_meteo",
+        "data_kind": "reanalysis",
+        "model": "era5",
+        "model_requested": "era5",
+        "variable": "wind_speed_10m",
+        "source_unit": "m/s",
+        "height_above_ground_m": 10,
+        "temporal_semantics": "instantaneous",
+        "description": "ERA5 wind_speed_10m sampled through Open-Meteo",
+        "quality_available": false,
+        "endpoint": "https://archive-api.open-meteo.com/v1/archive",
+        "location_id": "open_meteo:location",
+        "requested_start": "2025-10-01T00:00:00.000000000",
+        "requested_end_exclusive": "2026-10-01T00:00:00.000000000",
+        "returned_start": "2025-10-01T00:00:00.000000000",
+        "returned_end": "2026-09-30T23:00:00.000000000",
+        "observation_count": 8760,
+        "missing_value_count": 0,
+        "expected_hourly_count": 8760,
+        "coverage_complete": true
+      },
+      "wind_direction": {
+        "source": "open_meteo",
+        "data_kind": "reanalysis",
+        "model": "era5",
+        "model_requested": "era5",
+        "variable": "wind_direction_10m",
+        "source_unit": "\u00b0",
+        "height_above_ground_m": 10,
+        "temporal_semantics": "instantaneous",
+        "description": "ERA5 wind_direction_10m sampled through Open-Meteo",
+        "quality_available": false,
+        "endpoint": "https://archive-api.open-meteo.com/v1/archive",
+        "location_id": "open_meteo:location",
+        "requested_start": "2025-10-01T00:00:00.000000000",
+        "requested_end_exclusive": "2026-10-01T00:00:00.000000000",
+        "returned_start": "2025-10-01T00:00:00.000000000",
+        "returned_end": "2026-09-30T23:00:00.000000000",
+        "observation_count": 8760,
+        "missing_value_count": 0,
+        "expected_hourly_count": 8760,
+        "coverage_complete": true
+      }
+    },
+    "selection": {
+      "kind": "model_sample",
+      "crs": "EPSG:3006",
+      "requested_point": {
+        "x": 319970.0,
+        "y": 6397910.0,
+        "z": 0.0,
+        "crs": "EPSG:3006"
+      },
+      "point": {
+        "x": 321473.29793817445,
+        "y": 6404831.63512344,
+        "z": 64.0,
+        "crs": "EPSG:3006"
+      },
+      "latitude": 57.75,
+      "longitude": 12.0,
+      "elevation": 64.0,
+      "requested_wgs84": {
+        "longitude": 11.979958047324537,
+        "latitude": 57.68731306991907
+      },
+      "elevation_policy": "provider_default_downscaling"
+    },
+    "retrieval_time": "2026-11-22T18:37:49.796503+00:00",
+    "identity": "87d45fc74b6fa0604c7f9cda6716f257c5a2b3608dd502c7a59cd3c6b57ca936",
+    "transfer": {
+      "from_height": 10,
+      "from_roughness": 0.03,
+      "from_law": "standard",
+      "to_height": 10.0,
+      "to_roughness": 0.03,
+      "to_law": "shifted",
+      "blending_height": 60.0,
+      "exposure": "open",
+      "height_assumed": false
+    },
+    "wind_rose": {
+      "directions": [
+        0.0,
+        22.5,
+        45.0,
+        67.5,
+        90.0,
+        112.5,
+        135.0,
+        157.5,
+        180.0,
+        202.5,
+        225.0,
+        247.5,
+        270.0,
+        292.5,
+        315.0,
+        337.5
+      ],
+      "counts": [
+        280,
+        274,
+        319,
+        413,
+        436,
+        445,
+        602,
+        555,
+        909,
+        815,
+        844,
+        940,
+        867,
+        422,
+        337,
+        302
+      ],
+      "calm_hours": 0,
+      "unit": "hours"
+    }
+  },
+  "warnings": [
+    "QES comfort is screening output; model accuracy and planning compliance are unqualified.",
+    "Historical hourly samples retain their native averaging semantics; they are not relabelled as hourly means.",
+    "Station/model exposure is assumed open (z0=0.03 m); neutral log-law transfer ignores stability and displacement."
+  ]
+}
