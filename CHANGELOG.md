@@ -6,44 +6,70 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-- **Inflow-consistent turbulence (experimental, opt-in; TRANSPORT_FIELD_PLAN.md P1b).**
+Native identity `07b8d9dff59e955702f7eefa70c3850e70e5c675b0a3ca9cde7883c3bb470f5f`
+(AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
+energy-capped cells. Mean wind, solver stopping and every other output are unchanged. `pedestrian-v1`
+remains unqualified, as since 0.1.0b5.
+
+- **Consistent turbulence energy cap.**
+  - When raw TKE exceeds `20 u*²`, eddy viscosity is now scaled by the same factor as TKE before the
+    stress tensor is built. The energy limiter therefore no longer creates negative covariance
+    eigenvalues.
+  - Raw invalid tensors stay visible and masked. The limiter is not a general covariance repair.
+  - Unchanged: mean wind, solver stopping, the internal capped TKE, dissipation, the mixing length and
+    the computed support.
+  - The turbulence identity is now `dtcc-qes-turbulence-v4`. Dataset requests with an older identity are
+    rejected.
+  - The trace keeps the uncapped viscosity for its diagnostic reconstruction.
+  - Production fixtures were audited independently against the previous arrays.
+  - Evidence: `docs/data/covariance-cap/` and `docs/data/covariance-mixing-release/`.
+- **Geometry mixing length without a wind solve:** `PreparedWindModel.mixing_length(method=...)` returns
+  a `MixingLengthField`.
+  - It covers every physical fluid cell, including the lateral strips and the highest layer.
+  - It works without a wind or turbulence solve and supports both the `height` and `wall_distance`
+    methods.
+  - It is lazy and caches the most recent method. The returned arrays are owned copies.
+  - Existing turbulence masks and closure values are unchanged.
+  - Evidence: `docs/data/mixing-length/`.
+- **Inflow-consistent turbulence** (experimental, opt-in; TRANSPORT_FIELD_PLAN.md P1b).
   - `Turbulence(mixing_length_bound=λ)` bounds QES-Turb's mixing length as κd/(1 + κd/λ) (Blackadar).
   - `Turbulence(inflow_tke=k or (heights, values))` floors k so that ½ tr(stress) is at least the inflow
-    k. ν_T follows the model's k–ν_T relation, and the energy cap still applies.
-  - Both are off by default. Default wind and turbulence outputs are bitwise unchanged, checked by
-    `tools/compare_native_builds.py` against the previous commit (`docs/data/inflow-turbulence/`).
-  - The turbulence metadata gains `inflow_consistency` (options and floored cell count) and two
-    `caveats`, present only when the options are unset. They say that default approach-flow k is too
-    low near the ground and unbounded aloft (OPENFOAM_RESULTS_PLAN.md).
-  - The validation stores k planes at 5–40 m for Cases D and E and reports the approach k ratio by
-    height. `run_full_validation.py --turbulence-inflow` runs the P1b variant.
-  - This is a native edit, so the source identity changes. `pedestrian-v1` stays unqualified, as since
-    0.1.0b5.
+    k at that height. ν_T follows the model's k–ν_T relation, and the energy cap still applies.
+  - Both options are off by default. Default wind and turbulence outputs are bitwise unchanged.
+  - The turbulence metadata gains `inflow_consistency`, with the options and the number of floored
+    cells.
+  - When the options are unset, the metadata also carries two `caveats`: default approach-flow k is too
+    low near the ground and unbounded aloft.
+  - Evidence and AIJ results: `docs/data/inflow-turbulence/`.
+- **`comfort.LAWSON_2019`** is an alias of `comfort.CITY_OF_LONDON`. The wind comfort Dataset accepts
+  `criterion="lawson_2019"`.
+- **Packaging.**
+  - New optional dependency group `momentum` (`pyamg`), for the research momentum prototype.
+  - The sdist no longer includes `validation/specifications/`, and it excludes `experiments/`.
+  - These superseded one-off tools were removed, with their tests:
+    - `check_canyon_archive.py`, `check_physics_archive.py`, `qualify_canyon.py`;
+    - `replay_precision_stagnation.py`, `run_canyon_integration.py`, `verify_covariance_v2.py`.
 
-- Add `PreparedWindModel.mixing_length()` and `MixingLengthField`: a separate,
-  lazy geometry export covering all physical fluid cells, including lateral
-  strips and the highest layer. Both height and wall-distance methods work
-  without a wind/turbulence solve, cache the most recent method, and return
-  independent owned coordinates, lengths, support and provenance. Shared
-  interior closure values and existing turbulence masks remain unchanged.
-
-- **Consistent turbulence energy cap:** when raw TKE exceeds `20 u*²`, scale
-  eddy viscosity by the same factor as TKE before constructing the stress
-  tensor. This prevents the energy limiter from introducing negative covariance
-  eigenvalues. Raw invalid tensors remain visible and masked; the limiter is not
-  a general covariance repair. Mean wind, solver stopping, internal capped TKE,
-  dissipation, mixing length and computed support are unchanged. Stress and
-  derived turbulence statistics can change in energy-capped cells.
-- Turbulence identity is `dtcc-qes-turbulence-v4`; dataset requests carrying an
-  older turbulence identity are rejected. The trace preserves uncapped viscosity
-  for its diagnostic reconstruction. Production fixtures are independently
-  audited against the previous arrays, retained in the parent Git revision.
-  Boundary conditions and adaptive qualification are unchanged.
-- Integration verification is recorded in `docs/data/covariance-cap/` and
-  `docs/data/mixing-length/`; the combined merge review and release checks are
-  recorded in `docs/data/covariance-mixing-release/`.
-  Frozen momentum v1, observation masks and original baseline records are
-  preserved. No replacement calibration or physical-accuracy claim is made.
+    Their evidence stays in `docs/data/`.
+- **Development and validation** (not part of the installed package):
+  - **New tools:**
+    - `tools/experiment_tools/` holds reusable utilities for evidence, experiment supervision, paired
+      scoring and field diagnostics, with tests in `tests/experiment_tools/`;
+    - `tools/check_covariance_cap_parity.py`, `qualify_covariance_cap.py` and `qualify_mixing_length.py`.
+  - **AIJ validation:**
+    - `run_full_validation.py` now reports the score table in development (D, E) and held-out (A, B, C)
+      blocks, with R, slope, bias and reference models;
+    - it adds the thermistor operator H(|U|) and an upwind-fetch stratum;
+    - it reports QES-Turb's approach k against the inflow table at 2–40 m;
+    - `--turbulence-inflow` runs the P1b variant.
+  - **OpenFOAM reference cases:** `openfoam/01`–`05` (AIJ Case A and an empty domain), with analysis in
+    `openfoam/analysis/`. Findings are in `OPENFOAM_RESULTS_PLAN.md`.
+  - **Plans:**
+    - `TRANSPORT_FIELD_PLAN.md` is the single plan for transported turbulence and the coarse momentum
+      correction.
+    - `WAKE3_COMFORT_DEFAULT_PLAN.md` records E1. `wake=3`, with or without `tall_buildings`, still
+      fails the C4 safety gate on this build, so `wake=2` stays the default.
+  - Recorded study write-ups moved from `validation/` to the Git-ignored `experiments/validation/docs/`.
 
 ## 0.1.0b7 (2026-11-16)
 
