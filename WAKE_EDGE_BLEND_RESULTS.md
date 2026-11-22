@@ -3,7 +3,9 @@
 The primary treatment is `wake=2, wake_blend=0.072`. The control is the default code-2 wake at
 `wake_blend=0`. Criteria and sensitivity coefficients were registered in the
 [implementation plan](WAKE_EDGE_BLEND_PLAN.md). Results below use the AppleClang 17 Release
-candidate, native identity `e1b8a2aa8d0b5fcade522b647dade219b77d22a7ec4d2e32f55f082340c92ead`.
+candidate, native identity `a9bf08ab3142a3403fb932a95c3301d7738a9de16df4e8d1b5c2ab6466933d3e`.
+Both campaigns use the same installed extension, SHA-256
+`4dad571d77809498d75b0488670cf70e712fe2826d264d48d7f4c25c699e32b8`.
 
 ## Native and solved-field controls
 
@@ -35,3 +37,19 @@ The default identity comparison permits the declared implementation hash and the
 model metadata. Numerical arrays, work and decisions compare bitwise. For the frozen policy comparison,
 only isolated copies were qualified with their own hash. All discrepancies are recorded per worker.
 [Default identity](docs/data/wake-edge-blend/default-identity.json) · [Policy results](docs/data/wake-edge-blend/policy.json)
+
+## Optimization and obstacle-edge verification
+
+The optimized kernel shares a ray walk across vertical layers and accumulates the Gaussian
+convolution in donor order. On the 116-building, 1 m city fixture, all three initial velocity
+arrays and all cell flags matched the corrected scalar reference byte for byte in every
+one of the 16 headings. The maximum velocity difference and the change in the largest
+adjacent step were both zero. Parameterization time across these isolated native runs
+fell from 179.99 to 37.98 seconds. P1 measures the complete offline comfort assessment.
+[Per-heading times and field hashes](docs/data/wake-edge-blend/corrected_optimization_equivalence.csv)
+
+A displaced-wall regression places a fluid receiver between an eligible donor and a blocked
+lattice centre. The receiver retains the donor's original interpolation weight of 0.4.
+The diagonal-corner tests and the rotated tall-building shadow also pass. This correction
+changed real-city fields, so the final science campaigns use fresh records from the corrected
+build.
