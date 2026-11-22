@@ -84,6 +84,8 @@ A ridge centre exceeds its original-plane 5 × 5 median by more than 0.5 m/s. Th
 
 [Exact counts, denominators and residual pairs for every variant](metrics.json) · [Directional convergence, effective settings and capture hashes](capture_provenance.json)
 
+The primary passed the 16-direction offline runtime gate. [Default identity and full timing results](identity_and_cost.md)
+
 ## Reproduction
 
 The measured archives are in `final-captures/`. To repeat the experiment in a separate folder, run the following commands from the repository root with the checked-in frozen inputs and six OpenMP threads.

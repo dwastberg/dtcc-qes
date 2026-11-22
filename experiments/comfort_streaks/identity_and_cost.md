@@ -2,7 +2,7 @@
 
 With the default blend disabled, all 509 comparison cases matched parent `82fa233` on each backend and team. The suite compared 5,508 records per comparison across serial and OpenMP builds, including OpenMP teams of 1, 2, 4 and 8. [Full identity matrix](../../docs/data/wake-edge-blend/default-identity.json)
 
-**P1 PASS.** The median offline 1 m evaluation took 291.020 s at c = 0 and 263.029 s at c = 0.072. The relative change was -9.62% against the maximum allowed increase of 10%.
+**P1 PASS.** The median offline 1 m evaluation took 291.020 s at c = 0 and 263.029 s at c = 0.072. The median fell 9.62%, meeting the 10% limit on an increase. The third pair, with zero sampled external worker load in both runs, fell 0.92% (264.908 to 262.473 s).
 
 Six independent Python processes ran three baseline/candidate pairs in alternating order on the same Apple Silicon host using six OpenMP threads. The project’s other campaign simulations were held during this measurement. Unrelated snappyHexMesh workers shared CPU resources with the benchmark. Runtime and variability apply to these host conditions. Each process loaded the same frozen city and weather, prepared the same geometry, solved 16 directions with turbulence and returned the published seasonal comfort map. The individual within-pair changes were -5.57%, -9.62%, -0.92%. Wall time starts before frozen-input loading and ends on return from the public dataset call. Imports and output serialization occur outside that interval. Each native parameterization duration comes from the difference between the parameterization and RHS phase start timestamps observed through native progress. [Frozen input hashes](inputs/manifest.json) · [Machine, extension hash and raw timings](p1.json)
 
@@ -17,7 +17,7 @@ The optimized and reference blended native kernels produced bitwise-identical in
 
 ## External CPU load
 
-Process samples taken approximately every 45 s recorded aggregate CPU usage of unrelated snappyHexMesh workers. A value of 100% corresponds to one CPU core. The first run was already in progress when sampling began. Each sample is matched to its run using its local timestamp and the measured start and finish. These observations contextualize the timing scatter and do not adjust the measured gate. [Sampled CPU load by run](p1-load.csv)
+Process samples taken approximately every 45 s recorded aggregate CPU usage of unrelated snappyHexMesh workers. A value of 100% corresponds to one CPU core. The first run was already in progress when sampling began. Each sample is matched to its run using its local timestamp and the measured start and finish. The workers stopped during the second baseline. The table reports their sampled CPU load alongside the unadjusted benchmark. [Sampled CPU load by run](p1-load.csv)
 
 | Run | Samples | Mean external CPU | Range |
 |---|---:|---:|---:|
