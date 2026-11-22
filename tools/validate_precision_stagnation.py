@@ -48,7 +48,7 @@ def export(prepared, profile, path):
     vector([] if prepared.dz_layers is None else prepared.dz_layers)
     names = ['roughness_length', 'sensor_x', 'sensor_y', 'exposed_faces', 'wall_roughness',
              'rooftop_flag', 'upwind_cavity_flag', 'street_canyon_flag', 'street_intersection_flag',
-             'wake_flag', 'high_rise_flag', 'sidewall_flag', 'tall_buildings_flag', 'angle_fade']
+             'wake_flag', 'high_rise_flag', 'sidewall_flag', 'tall_buildings_flag', 'angle_fade', 'wake_blend']
     values = [getattr(model, name) for name in names]
     lines.append(' '.join(str(int(value)) if isinstance(value, bool) else str(value) for value in values))
     for name in ['vertices', 'offsets', 'ids', 'heights', 'base_heights', 'ring_offsets']:

@@ -456,7 +456,7 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     profile_record = prepared.domain["profile"]
     record = native.get("control")
     model_names = ("wall_roughness", "rooftop_flag", "upwind_cavity_flag", "street_canyon_flag",
-                   "street_intersection_flag", "wake_flag", "high_rise_flag", "sidewall_flag", "angle_fade",
+                   "street_intersection_flag", "wake_flag", "high_rise_flag", "sidewall_flag", "angle_fade", "wake_blend",
                    "tall_buildings_flag")
     metadata = dict(
         divergence_diagnostic=dict(unit="s^-1", norm="volume-weighted RMS and maximum",

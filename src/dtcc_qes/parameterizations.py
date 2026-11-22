@@ -33,6 +33,11 @@ class Parameterizations:
     then carries ``result.wake`` (deficit and turbulence) and
     ``result.scalar_speed()``. It sets no far-wake cell flag (5).
 
+    ``wake_blend`` (experimental, requires ``wake=2``) gives cavity and far-wake
+    edges a Gaussian lateral spread per metre of downwind fetch. Zero keeps the
+    original zones. The primary experimental value 0.072 is motivated by the
+    plane mixing-layer growth measured by Brown and Roshko (1974).
+
     ``angle_fade`` (degrees, experimental) replaces the on/off test of the sidewall
     zone and the upwind cavity. QES applies both to a wall only within 10 degrees
     of its aligned direction, so a whole zone appears between two wind
@@ -62,6 +67,7 @@ class Parameterizations:
     wall_roughness: float = 0.001
     angle_fade: float = 0.0
     tall_buildings: int = 0
+    wake_blend: float = 0.0
 
     def __post_init__(self):
         for name, maximum in _FLAG_MAXIMA.items():
@@ -72,6 +78,12 @@ class Parameterizations:
         if fade > 10.0:
             raise ValueError("angle_fade must be at most 10 degrees")
         object.__setattr__(self, "angle_fade", fade)
+        blend = real(self.wake_blend, "wake_blend", nonnegative=True)
+        if blend > 0.5:
+            raise ValueError("wake_blend must be at most 0.5")
+        if blend > 0 and self.wake != 2:
+            raise ValueError("wake_blend requires wake=2")
+        object.__setattr__(self, "wake_blend", blend)
         if self.tall_buildings and self.wake != 3:
             raise ValueError("tall_buildings requires wake=3")
         if self.wake == 0 and (self.rooftop or self.street_canyon or self.sidewall):
@@ -94,9 +106,10 @@ class Parameterizations:
             setattr(model, f"{name}_flag", getattr(self, name))
         model.wall_roughness = self.wall_roughness
         model.angle_fade = self.angle_fade
+        model.wake_blend = self.wake_blend
 
     @classmethod
     def _from_model(cls, model):
         """The settings a native ModelSettings carries."""
         return cls(**{name: getattr(model, f"{name}_flag") for name in _FLAG_MAXIMA},
-                   wall_roughness=model.wall_roughness, angle_fade=model.angle_fade)
+                   wall_roughness=model.wall_roughness, angle_fade=model.angle_fade, wake_blend=model.wake_blend)

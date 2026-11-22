@@ -324,6 +324,7 @@ NB_MODULE(_qes, m)
     .def_rw("high_rise_flag", &ModelSettings::high_rise_flag)
     .def_rw("sidewall_flag", &ModelSettings::sidewall_flag)
     .def_rw("tall_buildings_flag", &ModelSettings::tall_buildings_flag)
+    .def_rw("wake_blend", &ModelSettings::wake_blend)
     .def_rw("angle_fade", &ModelSettings::angle_fade)
     .def_rw("exposed_faces", &ModelSettings::exposed_faces);
   nb::enum_<ProfileKind>(m, "ProfileKind")
