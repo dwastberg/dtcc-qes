@@ -130,7 +130,7 @@ def verify_record(record, spec, fingerprint):
     c = spec.parameterization_spec().wake_blend
     for settings in (model, effective):
         value = settings.get("wake_blend")
-        if not isinstance(value, (float, int)) or not np.isclose(value, c, rtol=0, atol=1e-7):
+        if type(value) not in (float, int) or not np.isclose(value, c, rtol=0, atol=1e-7):
             raise ValueError(f"{spec.name}: effective wake_blend {value!r}, expected {c:g}")
     if model.get("wake_flag") != 2 or effective.get("wake") != 2:
         raise ValueError(f"{spec.name}: expected effective wake=2")

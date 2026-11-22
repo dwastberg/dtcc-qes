@@ -108,7 +108,8 @@ def table(stage, coefficients, variants):
                 row = variants[c][resolution, name]
                 valid = matched(base, row)
                 losses = []
-                gated = c == PRIMARY and stage != "grid" and row.case != "C"
+                gated = (c == PRIMARY and row.case != "C"
+                         and (stage != "grid" or resolution in full.RESOLUTIONS))
                 if stage == "tail":
                     n, bias, share = tail(row, valid)
                     _, old_bias, old_share = tail(base, valid)
@@ -143,20 +144,23 @@ def main():
         parser.error("use run_full_validation.py to execute the fast and full campaigns")
     coefficients = COEFFICIENTS[:2] if args.primary_only or args.stage == "grid" else COEFFICIENTS
     fingerprint = runner.fingerprint()
+    plans = {c: select(args.stage, c) for c in coefficients}
+    if args.solve:
+        # Finish each matched spacing before starting the finer, more costly grid.
+        for resolution in plans[0.]:
+            for c, plan in plans.items():
+                directory = args.output_root / f"{c:g}" / "runs"
+                failed = execute(plan[resolution], directory, jobs=1)
+                if failed:
+                    raise SystemExit(f"Failed supplemental runs: {', '.join(s.name for s in failed)}")
     variants = {}
-    for c in coefficients:
+    for c, plan in plans.items():
         full.RUNS = args.output_root / f"{c:g}" / "runs"
-        plan = select(args.stage, c)
-        if args.solve:
-            failed = execute([s for group in plan.values() for s in group], full.RUNS, jobs=1)
-            if failed:
-                raise SystemExit(f"Failed supplemental runs: {', '.join(s.name for s in failed)}")
         variants[c] = rows(args.stage, plan, fingerprint)
     lines, failed = table(args.stage, coefficients, variants)
     print(f"## AIJ {args.stage} comparison\n\nCode fingerprint `{fingerprint}`.\n")
     print("\n".join(lines))
-    if args.stage != "grid":
-        print(f"Primary comparisons failing a criterion: {len(failed)}.")
+    print(f"Primary comparisons failing a criterion: {len(failed)}.")
 
 
 if __name__ == "__main__":

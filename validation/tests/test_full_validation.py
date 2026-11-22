@@ -89,6 +89,15 @@ def test_blend_pairing_rejects_different_ids_directions_and_finite_positions():
             blend.matched(baseline, candidate)
 
 
+def test_boolean_metadata_cannot_identify_the_zero_control():
+    spec = full.campaigns.ab_baseline(4.)[0]
+    model = dict(wake_flag=2, wake_blend=False, parameterizations=dict(wake=2, wake_blend=0.))
+    record = dict(key=spec.key, spec=spec.to_dict(), fingerprint="current",
+                  provenance=dict(model=model), probes=dict(k=[1.]))
+    with pytest.raises(ValueError, match="wake_blend"):
+        full.verify_record(record, spec, "current")
+
+
 def test_blend_score_limits_use_bias_magnitude_and_distance_from_unit_slope():
     base = dict(hit_rate=.5, r=.5, fac2=.5, bias=-.21, fb=.21, slope=.79)
     at_limit = dict(hit_rate=.49, r=.49, fac2=.49, bias=.22, fb=-.22, slope=1.22)
