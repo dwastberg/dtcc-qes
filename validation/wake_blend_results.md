@@ -2,13 +2,15 @@
 
 The primary setting fails V1 on Case B at 1 m. Its hit rate fell from 0.51339 to 0.49554 on 224 matched observations. At 2 m it passes V1 for both isolated buildings. It fails V2 on seven of eight development headline rows in the fast screen. For Case D the split-fibre correlation fell from 0.54625 to 0.53461. For Case E after construction the mean-vector hit rate fell from 0.34687 to 0.31562 on the four diagonal directions.
 
+V3 fails for Case D and Case E after construction. In Case E after construction, 41 of the 135 windiest matched observations were more than 20% too slow at the primary setting, compared with 36 at the control. In Case D the count rose from 16 to 18 out of 20. The primary passed both tail criteria for Case E before construction.
+
 All 242 distinct solves used the same Release OpenMP extension, four requested threads, wake code 2, turbulence enabled, and the published AIJ fixed-work solver settings. The native module SHA-256 was `4dad571d77809498d75b0488670cf70e712fe2826d264d48d7f4c25c699e32b8` and the execution fingerprint was `23afe5b08b1b8a27f45077dab875d62680c5f8a7ab955bf330d691d55944a4d7`. The fast screen covered 22 runs per coefficient. The all-direction tail comparison covered Case D at three directions and both Case E states at 16 directions each. The grid comparison covered both isolated buildings at four spacings for the control and primary setting.
 
 At each spacing the loader checked the canonical key, serialized spec, execution fingerprint, effective wake code, both recorded spread values, and turbulence output. Comparisons required the same probe IDs, measured values, directions and finite-pair masks. Cases A, B and C were held out. Only the predeclared primary coefficient 0.072 was gated. The control and all sensitivities appear alongside it.
 
 ## Fast screen at 2 m
 
-The primary failed seven of the eight development headline comparisons, so the conditional 92-run campaigns were skipped. Case E uses the four diagonal directions per state in this table. The full-direction results for its windy tail follow below. Case C is descriptive. For A and B, q and R may each fall by 0.01. For D and E, the tolerance is 0.01 for each loss in q, R or FAC2 and for each increase in absolute bias, absolute FB or absolute distance of slope from one. Decisions use unrounded scores.
+The primary failed seven of the eight development headline comparisons, so the conditional 92-run campaigns were skipped. Case E uses the four diagonal directions per state in this table. The full-direction results for its windy tail follow below. Case C is descriptive. For A and B, q and R may each fall by 0.01. For D and E, the tolerance is 0.01 for each loss in q, R or FAC2 and for each increase in absolute bias, absolute FB or absolute distance of slope from one. Decisions use unrounded scores. The hit rate q is the fraction of pairs with errors within 25% of the measurement or within 0.05 in normalized units. R is the Pearson correlation. FAC2 is the fraction of simulated values within a factor of two of positive measurements. Bias is simulated minus measured, FB is positive for underprediction, and slope regresses measured on simulated.
 
 ### Held out
 
@@ -100,7 +102,7 @@ The primary failed seven of the eight development headline comparisons, so the c
 | 2 | E-after-thermistor-K_scalar | 0.144 | 320 | 0.27187 | 0.39304 | 0.72813 | 0.17232 | -0.33042 | 0.40254 | — |
 | 2 | E-after-thermistor-K_scalar | 0.2 | 320 | 0.27187 | 0.38044 | 0.72500 | 0.17231 | -0.33040 | 0.39389 | — |
 
-Primary comparisons failing a criterion: 7.
+7 primary comparisons missed at least one criterion.
 
 ## Held-out grid study
 
@@ -127,7 +129,7 @@ V1 applies at 2 and 1 m. The 4 m and 0.5 m endpoints complete the V4 grid-spacin
 | 0.5 | B-K | 0 | 224 | 0.50446 | 0.72519 | — |
 | 0.5 | B-K | 0.072 | 224 | 0.49554 | 0.73221 | — |
 
-Primary comparisons failing a criterion: 1.
+1 primary comparison missed a criterion.
 
 ## Windy tail at 2 m
 
@@ -153,7 +155,7 @@ V3 selects observations at or above the 90th percentile of measured thermistor K
 | 2 | E-after-thermistor-K | 0.144 | 1280 | 135 | -0.13620 | 0.30370 | — |
 | 2 | E-after-thermistor-K | 0.2 | 1280 | 135 | -0.14278 | 0.33333 | — |
 
-Primary comparisons failing a criterion: 2.
+2 primary comparisons missed at least one criterion.
 
 ## Reproduction
 
