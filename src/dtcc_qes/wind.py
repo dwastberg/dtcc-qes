@@ -17,6 +17,7 @@ from . import _qes, _research
 from ._assembly import _calm_stop, _result_from_native
 from ._assembly import _dtcc_version, _timing_report, _wake_metadata  # noqa: F401  (private API of tools and tests)
 from ._city import extract_city, near_contacts, number, prepare_domain
+from ._grid import cell_centres, spacing_coefficient, uniform_centres
 from .result import (SamplingSupport, ConvergenceError, SolveDiagnostics, TurbulenceFields, WakeFields, MixingLengthField,
                      WindPointSample, WindResult, WindSample)
 from .turbulence import Turbulence, _resolve_turbulence
@@ -467,9 +468,7 @@ def preview_grid(city, profile: LogProfile | MeasuredProfile | PowerLawProfile |
     faces = np.asarray(prepared.domain["vertical_grid"]["effective_faces"], dtype=np.float32)
     solver_dz = (np.full(nz, spacing, dtype=np.float32) if prepared.dz_layers is None
                  else prepared.dz_layers.astype(np.float32))
-    return GridPreview((np.arange(nx, dtype=np.float32) + np.float32(0.5)) * spacing,
-                       (np.arange(ny, dtype=np.float32) + np.float32(0.5)) * spacing,
-                       np.float32(0.5) * (faces[:-1] + faces[1:]), faces, solver_dz,
+    return GridPreview(uniform_centres(nx, spacing), uniform_centres(ny, spacing), cell_centres(faces), faces, solver_dz,
                        prepared.origin, geometry.crs, prepared.resolution, prepared.domain, prepared.terrain,
                        None if solver is None else _preflight_eligibility(prepared,geometry,solver,turbulence_spec))
 
@@ -557,7 +556,7 @@ def _resolve_condition(speed, direction, profile, *, allow_unknown=False):
 
 def _layer_heights(prepared):
     faces = np.asarray(prepared.domain["vertical_grid"]["effective_faces"], dtype=np.float32)
-    return (np.float32(.5) * (faces[:-1] + faces[1:])).astype(np.float64)
+    return cell_centres(faces).astype(np.float64)
 
 
 def _native_condition(profile_record):
@@ -593,10 +592,7 @@ def _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, m
         raise ValueError("resolution cannot form finite float32 solver coefficients")
     # Near these limits, narrowing can cross the boundary. Check the actual
     # native operations so preview cannot accept a grid rejected by prepare.
-    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
-        spacing = np.float32(resolution)
-        squared = spacing * spacing
-        coefficient = np.float32(1) / squared
+    squared, coefficient = spacing_coefficient(resolution)
     if not np.isfinite(squared) or squared <= 0 or not np.isfinite(coefficient):
         raise ValueError("resolution cannot form finite float32 solver coefficients")
     if bounds is not None:

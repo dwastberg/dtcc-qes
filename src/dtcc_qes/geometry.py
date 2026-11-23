@@ -14,6 +14,7 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
+from ._grid import cell_centres, uniform_centres
 from ._validation import real
 
 
@@ -347,16 +348,15 @@ def check_geometry(city, grid, *, points=(), routes=(), heights=(1.5,), footprin
     roofs = bases+prepared.arrays['heights']
     ids = ([list(c.source_ids) for c in prepared.footprints.solids] if prepared.footprints else
            [[s] for s in geometry.source_ids])
-    expected_x = (np.arange(len(grid.x),dtype=np.float32)+np.float32(.5))*np.float32(grid.resolution)
-    expected_y = (np.arange(len(grid.y),dtype=np.float32)+np.float32(.5))*np.float32(grid.resolution)
+    expected_x = uniform_centres(len(grid.x), grid.resolution)
+    expected_y = uniform_centres(len(grid.y), grid.resolution)
     aligned = (np.array_equal(grid.x,expected_x) and np.array_equal(grid.y,expected_y) and
         np.array_equal(grid.origin,prepared.origin) and np.array_equal(faces,
             prepared.domain['vertical_grid']['effective_faces']) and
         tuple(domain.get('shape', (len(grid.z),len(grid.y),len(grid.x)))) ==
             (len(grid.z),len(grid.y),len(grid.x)))
     flags = grid.cell_flags if isinstance(grid,WindResult) else None
-    aligned = (aligned and np.array_equal(grid.z, np.float32(.5)*(np.asarray(faces[:-1],np.float32)+
-        np.asarray(faces[1:],np.float32))) and
+    aligned = (aligned and np.array_equal(grid.z, cell_centres(np.asarray(faces,np.float32))) and
         (flags is None or flags.shape == (len(grid.z),len(grid.y),len(grid.x))))
     slices=[]; limited=False
     for index,height in enumerate(heights):

@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 
+from ._grid import MAX_AXIS_CELLS as MAX_LAYERS, accumulation_tolerance, cell_centres
 from .vertical_grid import effective_faces
 
 _FLOAT_TOL = 8 * float(np.finfo(np.float32).eps)
@@ -49,8 +50,7 @@ def generate_auto_layers(settings, *, resolution, top, heights):
             upper_cap = r  # Record the effective adjustment after spacing narrowing.
         else:
             raise ValueError("upper_layer_cap must be at least resolution")
-    with np.errstate(over="ignore", under="ignore"):
-        native_heights = np.asarray(heights, dtype=np.float32).astype(np.float64)
+    native_heights = np.asarray(heights, dtype=np.float32).astype(np.float64)
     if not np.isfinite(native_heights).all() or np.any(native_heights <= 0):
         raise ValueError("Building heights must be positive and finite in float32")
     # Sorted heights let searchsorted release constraints without an O(nlayers *
@@ -74,18 +74,18 @@ def generate_auto_layers(settings, *, resolution, top, heights):
         raise ValueError("Automatic minimum thickness conflicts with the pedestrian/building limit; "
                          "reduce resolution, lower min_layer_thickness or increase max_aspect_ratio")
     target = min(hmax, max(hmin, preferred))
-    if length/hmax > 10000+1e-10:
-        raise ValueError("Automatic fine band exceeds 10000 layers; reduce fine_region_height or revise resolution")
+    if length/hmax > MAX_LAYERS+1e-10:
+        raise ValueError(f"Automatic fine band exceeds {MAX_LAYERS} layers; reduce fine_region_height or revise resolution")
     low = _integer_bound(length/hmax, upward=True)
-    # Counts beyond 10001 are only needed to reject an over-fine target; this
-    # bound avoids converting extreme but finite setting ratios to huge ints.
-    high = _integer_bound(min(length/hmin, 10001), upward=False)
-    if low > 10000:
-        raise ValueError("Automatic fine band exceeds 10000 layers; reduce fine_region_height or revise resolution")
+    # Counts beyond MAX_LAYERS + 1 are only needed to reject an over-fine target;
+    # this bound avoids converting extreme but finite setting ratios to huge ints.
+    high = _integer_bound(min(length/hmin, MAX_LAYERS+1), upward=False)
+    if low > MAX_LAYERS:
+        raise ValueError(f"Automatic fine band exceeds {MAX_LAYERS} layers; reduce fine_region_height or revise resolution")
     if low <= high:
         guess = length/target
-        if guess > 10001:
-            raise ValueError("Preferred automatic fine band exceeds 10000 layers; revise first_layer_thickness or fine_region_height")
+        if guess > MAX_LAYERS+1:
+            raise ValueError(f"Preferred automatic fine band exceeds {MAX_LAYERS} layers; revise first_layer_thickness or fine_region_height")
         choices = {max(low, min(high, math.floor(guess))), max(low, min(high, math.ceil(guess)))}
         best_error = min(abs(length/n-target) for n in choices)
         count = min(n for n in choices if abs(length/n-target) <= best_error+16*math.ulp(target))
@@ -94,8 +94,8 @@ def generate_auto_layers(settings, *, resolution, top, heights):
     else:
         count, fine_h = low, hmin
         fine_top = count*fine_h
-    if count > 10000:
-        raise ValueError("Automatic fine band exceeds 10000 layers; revise first_layer_thickness or fine_region_height")
+    if count > MAX_LAYERS:
+        raise ValueError(f"Automatic fine band exceeds {MAX_LAYERS} layers; revise first_layer_thickness or fine_region_height")
     tolerance64 = 32*math.ulp(max(top, fine_top))
     if fine_top > top+tolerance64:
         raise AutomaticGridFitError("Automatic fine band does not fit the domain; increase the domain top or reduce fine_region_height",
@@ -114,8 +114,8 @@ def generate_auto_layers(settings, *, resolution, top, heights):
     # and thickness are nondecreasing. It determines the minimum upper count.
     slots, z, actual_z, previous = 0, fine_top, fine_actual_top, fine_h
     while z < top-tolerance64:
-        if count+slots >= 10000:
-            raise ValueError("Automatic grid exceeds 10000 layers; revise bounds or vertical settings")
+        if count+slots >= MAX_LAYERS:
+            raise ValueError(f"Automatic grid exceeds {MAX_LAYERS} layers; revise bounds or vertical settings")
         h = advance(z, actual_z, previous)
         z += h
         actual_z = np.float32(actual_z+np.float32(h))
@@ -154,12 +154,11 @@ def generate_auto_layers(settings, *, resolution, top, heights):
         raise ValueError("Automatic float32 layers cross a building-region cap; revise vertical settings")
     if np.any(native[:count] > hmax*(1+_FLOAT_TOL)):
         raise ValueError("Automatic fine layers exceed the pedestrian limit after float32 conversion")
-    centres = np.float32(0.5)*(faces[:-1]+faces[1:])
+    centres = cell_centres(faces)
     if len(centres) < 3 or float(centres[2]) > zp or not float(centres[0]) <= zp <= float(centres[-1]):
         raise ValueError("Automatic grid must bracket pedestrian_height at the third centre or higher; "
                          "increase the domain top or revise fine-band settings")
-    unit_roundoff = float(np.finfo(np.float32).eps)/2
-    gamma = (len(layers)+1)*unit_roundoff/(1-(len(layers)+1)*unit_roundoff)
+    gamma = accumulation_tolerance(len(layers))
     endpoint_tolerance = gamma*top
     if abs(float(faces[-1])-top) > endpoint_tolerance or abs(float(planned_faces[-1])-top) > tolerance64:
         raise ValueError("Automatic endpoint cannot be represented within accumulation tolerance")

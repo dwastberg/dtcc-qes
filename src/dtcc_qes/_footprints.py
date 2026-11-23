@@ -4,7 +4,6 @@ from copy import copy, deepcopy
 from dataclasses import asdict, dataclass, replace
 from numbers import Integral
 
-import math
 import re
 
 import numpy as np
@@ -19,7 +18,11 @@ from dtcc_core import builder
 from dtcc_core.builder.cleaning.footprints import UnresolvedFootprintCleaningError
 from dtcc_core.model import Building, City, GeometryType, MultiSurface, Surface, Transform
 
-from ._city import extract_city, number, _frame, _resolve_frame, _validate_city_objects
+from . import _city
+from ._city import (BASE_TOLERANCE, CityGeometry, check_extent, check_polygon, extract_city, finite_vertices,
+                    flat_base, narrowed_inside, native_arrays, number, repeated_vertex, translate,
+                    _frame, _resolve_frame, _validate_city_objects)
+from ._grid import MAX_AXIS_CELLS, cell_centres, exceeds_index_limit, spacing_coefficient
 from .footprints import Footprints
 
 
@@ -123,26 +126,13 @@ def _resolved_surfaces(building, city_frame):
         rings = []
         for ring in [surface.vertices, *surface.holes]:
             values = np.asarray(ring)
-            if (
-                values.ndim != 2
-                or values.shape[1] != 3
-                or len(values) < 3
-                or values.dtype.kind not in "iuf"
-                or not np.isfinite(values).all()
-            ):
+            if not finite_vertices(values):
                 raise ValueError(f"{label}: footprint rings must be finite (N, 3) arrays")
-            translated = values.astype(np.float64) + offset
-            if not np.isfinite(translated).all():
-                raise ValueError(f"{label}: translated coordinates are not finite")
-            rings.append(translated)
+            rings.append(translate(values, offset, label))
         local_anchor = rings[0][0, :2]
         with np.errstate(over="ignore", invalid="ignore"):
-            extent = np.max(np.abs(rings[0][:, :2] - local_anchor))
-        if extent > 10000 * math.sqrt(float(np.finfo(np.float32).max)):
-            raise ValueError(f"{label}: footprint extent exceeds the native grid range")
-        polygon = Polygon(rings[0][:, :2] - local_anchor, [h[:, :2] - local_anchor for h in rings[1:]])
-        if not polygon.is_valid or polygon.is_empty or not np.isfinite(polygon.area) or polygon.area <= 0:
-            raise ValueError(f"{label}: invalid footprint ({explain_validity(polygon)})")
+            check_extent(np.max(np.abs(rings[0][:, :2] - local_anchor)), label)
+        check_polygon(Polygon(rings[0][:, :2] - local_anchor, [h[:, :2] - local_anchor for h in rings[1:]]), label)
         yield rings, crs
 
 
@@ -469,7 +459,7 @@ def merge_roof_cells(prepared, effective_faces):
     ):
         raise ValueError("effective_faces must be finite, increasing faces starting at zero")
     with np.errstate(over="ignore", invalid="ignore"):
-        centres = np.float32(0.5) * (faces[:-1] + faces[1:])
+        centres = cell_centres(faces)
     if not np.isfinite(centres).all() or np.any(np.diff(centres) <= 0):
         raise ValueError("effective_faces produce collapsed or nonfinite float32 centres")
     groups = {}
@@ -515,15 +505,13 @@ def finalize_footprints(
     if spacing > np.finfo(np.float32).max or np.float32(spacing) <= 0:
         raise ValueError("resolution must be representable in float32")
     spacing = float(np.float32(spacing))
-    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
-        squared = np.float32(spacing) * np.float32(spacing)
-        coefficient = np.float32(1) / squared
+    squared, coefficient = spacing_coefficient(spacing)
     if not np.isfinite(squared) or squared <= 0 or not np.isfinite(coefficient) or coefficient <= 0:
         raise ValueError("resolution cannot form finite positive float32 solver coefficients")
     if (
         len(shape) != 3
         or any(
-            isinstance(v, (bool, np.bool_)) or not isinstance(v, Integral) or not 2 <= v <= 10000
+            isinstance(v, (bool, np.bool_)) or not isinstance(v, Integral) or not 2 <= v <= MAX_AXIS_CELLS
             for v in shape
         )
         or shape[1] < 3
@@ -536,7 +524,7 @@ def finalize_footprints(
         or not isinstance(max_cells, Integral)
         or max_cells < 1
         or nx * ny * nz > max_cells
-        or (nx + 1) * (ny + 1) * (nz + 2) > np.iinfo(np.int32).max
+        or exceeds_index_limit(nx, ny, nz)
     ):
         raise ValueError("Grid exceeds max_cells or the native index limit")
     origin = np.asarray(origin, dtype=np.float64)
@@ -549,14 +537,13 @@ def finalize_footprints(
         raise ValueError("City has terrain; explicitly request terrain='flat' or a ground elevation")
     if terrain is None:
         for source in prepared.sources:
-            lo, hi = source.base_range
-            if hi - lo > 1e-6 or abs(lo - origin[2]) > 1e-6:
+            if not flat_base(source.base_range, origin[2]):
                 raise ValueError(
                     f"Building {source.source_id!r}: incompatible base elevation; explicitly request terrain='flat'"
                 )
     elif not (isinstance(terrain, str) and terrain == "flat"):
         ground = number(terrain, "terrain elevation")
-        if abs(ground - origin[2]) > 1e-6:
+        if abs(ground - origin[2]) > BASE_TOLERANCE:
             raise ValueError("Grid origin z must equal the flat ground elevation")
     solids = merge_roof_cells(prepared, effective_faces)
     polygons, rings, offsets, ring_offsets = [], [], [0], [0]
@@ -569,14 +556,9 @@ def finalize_footprints(
         upper = np.asarray([nx, ny]) * spacing - 2 * spacing
         narrowed_rings = []
         for local in local_rings:
-            if not np.isfinite(local).all() or np.any(local < 2 * spacing) or np.any(local >= upper):
-                raise ValueError(f"Sources {solid.source_ids}: footprint needs two cells of clearance")
-            narrowed = local.astype(np.float32).astype(np.float64)
-            if np.any(narrowed < 2 * spacing) or np.any(narrowed >= upper):
-                raise ValueError(
-                    f"Sources {solid.source_ids}: footprint needs two cells of clearance after float32 conversion"
-                )
-            if np.any(np.all(narrowed[1:] == narrowed[:-1], axis=1)):
+            clearance = f"Sources {solid.source_ids}: footprint needs two cells of clearance"
+            narrowed = narrowed_inside(local, spacing, upper, clearance, clearance + " after float32 conversion")
+            if repeated_vertex(narrowed):
                 raise ValueError(
                     f"Sources {solid.source_ids}: footprint loses valid edges or area at float32 precision"
                 )
@@ -610,14 +592,8 @@ def finalize_footprints(
             )
         )
     _validate_partition(polygons)
-    arrays = dict(
-        vertices=np.ascontiguousarray(np.concatenate(rings) if rings else np.empty((0, 2))),
-        offsets=np.asarray(offsets, dtype=np.int64),
-        heights=np.asarray([c.height for c in solids], dtype=np.float64),
-        base_heights=np.zeros(len(solids), dtype=np.float64),
-        ids=np.arange(len(solids), dtype=np.int64),
-        ring_offsets=np.asarray(ring_offsets, dtype=np.int64),
-    )
+    arrays = native_arrays(rings, offsets, [c.height for c in solids],
+                           ring_offsets=np.asarray(ring_offsets, dtype=np.int64))
     metadata = deepcopy(prepared.metadata)
     metadata["solids"] = rows
     metadata["counts"].update(solids=len(solids), merges=len(prepared.cells) - len(solids))
@@ -645,8 +621,6 @@ def prepare_footprint_domain(city, height_policy, settings, **options):
 
 def plan_footprint_domain(prepared, **options):
     """Plan a cleaned collection to stability without repeating cleaning."""
-    from ._city import CityGeometry, prepare_domain
-
     if not isinstance(prepared, PreparedFootprints):
         raise TypeError("prepared must be PreparedFootprints")
     solids = prepared.cells
@@ -667,7 +641,7 @@ def plan_footprint_domain(prepared, **options):
             tuple(0 for c in solids),
             prepared.ignored_objects,
         )
-        domain = prepare_domain(geometry, _footprints=prepared, **options)
+        domain = _city.prepare_domain(geometry, _footprints=prepared, **options)
         final = domain.footprints
         if signature == tuple((c.height, c.polygon.wkb) for c in final.solids):
             return geometry, domain

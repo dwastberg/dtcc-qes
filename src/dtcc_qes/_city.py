@@ -13,6 +13,7 @@ from shapely.validation import explain_validity
 from dtcc_core.model import Building, BuildingPart, City, Surface, Terrain
 
 from . import _qes
+from ._grid import MAX_AXIS_CELLS, accumulation_tolerance, cell_centres, exceeds_index_limit
 from ._validation import real as number
 from .vertical_grid import effective_faces
 from ._turbulence_domain import (check_turbulence_faces, extend_turbulence_faces,
@@ -63,13 +64,76 @@ class CityGeometry:
     ignored_objects: dict[str, int]
 
 
-def reject_intersections(polygons, source_ids, *, context=""):
+BASE_TOLERANCE = 1e-6
+"""Metres within which footprint base elevations count as one flat ground."""
+
+MAX_FOOTPRINT_EXTENT = MAX_AXIS_CELLS * math.sqrt(float(np.finfo(np.float32).max))
+
+
+def finite_vertices(values):
+    """True for a finite numeric (N >= 3, 3) vertex array."""
+    return (values.ndim == 2 and values.shape[1] == 3 and len(values) >= 3
+            and values.dtype.kind in "iuf" and bool(np.isfinite(values).all()))
+
+
+def translate(values, offset, label):
+    translated = values.astype(np.float64) + offset
+    if not np.isfinite(translated).all():
+        raise ValueError(f"{label}: translated coordinates are not finite")
+    return translated
+
+
+def check_extent(extent, label):
+    if extent > MAX_FOOTPRINT_EXTENT:
+        raise ValueError(f"{label}: footprint extent exceeds the native grid range")
+
+
+def check_polygon(polygon, label):
+    if polygon.is_empty or not polygon.is_valid or not math.isfinite(polygon.area) or polygon.area <= 0:
+        raise ValueError(f"{label}: invalid footprint ({explain_validity(polygon)})")
+
+
+def flat_base(base_range, ground):
+    lo, hi = base_range
+    return hi - lo <= BASE_TOLERANCE and abs(lo - ground) <= BASE_TOLERANCE
+
+
+def narrowed_inside(local, spacing, upper, message, narrowed_message):
+    """The float32-narrowed ring, which must keep two cells of clearance before and after narrowing."""
+    if not np.isfinite(local).all() or np.any(local < 2 * spacing) or np.any(local >= upper):
+        raise ValueError(message)
+    narrowed = local.astype(np.float32).astype(np.float64)
+    if np.any(narrowed < 2 * spacing) or np.any(narrowed >= upper):
+        raise ValueError(narrowed_message)
+    return narrowed
+
+
+def repeated_vertex(ring):
+    return bool(np.any(np.all(ring[1:] == ring[:-1], axis=1)))
+
+
+def native_arrays(rings, offsets, heights, **extra):
+    """Building arrays for the native runner; bases are flat ground."""
+    return dict(vertices=np.ascontiguousarray(np.concatenate(rings) if rings else np.empty((0, 2)), dtype=np.float64),
+                offsets=np.asarray(offsets, dtype=np.int64), heights=np.asarray(heights, dtype=np.float64),
+                base_heights=np.zeros(len(heights), dtype=np.float64), ids=np.arange(len(heights), dtype=np.int64),
+                **extra)
+
+
+def pairs(polygons, *, buffer=None, predicate=None):
+    """Index pairs i < j whose STRtree query matches, in query order."""
     tree = STRtree(polygons)
     for i, polygon in enumerate(polygons):
-        for j in tree.query(polygon, predicate="intersects"):
+        query = polygon if buffer is None else polygon.buffer(buffer).envelope
+        for j in tree.query(query, predicate=predicate):
             if j > i:
-                raise ValueError(f"Buildings {source_ids[i]!r} and {source_ids[j]!r}: "
-                                 f"overlapping or touching footprints are unsupported{context}")
+                yield i, j
+
+
+def reject_intersections(polygons, source_ids, *, context=""):
+    for i, j in pairs(polygons, predicate="intersects"):
+        raise ValueError(f"Buildings {source_ids[i]!r} and {source_ids[j]!r}: "
+                         f"overlapping or touching footprints are unsupported{context}")
 
 
 def near_contacts(city, resolution):
@@ -78,15 +142,11 @@ def near_contacts(city, resolution):
         return ()
     anchor = np.min(np.concatenate(city.rings), axis=0)
     polygons = [Polygon(ring - anchor) for ring in city.rings]
-    tree = STRtree(polygons)
     rows = []
-    for i, polygon in enumerate(polygons):
-        for j in tree.query(polygon.buffer(resolution).envelope):
-            if j <= i:
-                continue
-            distance = polygon.distance(polygons[j])
-            if distance < resolution:
-                rows.append(dict(source_ids=[city.source_ids[i], city.source_ids[j]], distance=distance))
+    for i, j in pairs(polygons, buffer=resolution):
+        distance = polygons[i].distance(polygons[j])
+        if distance < resolution:
+            rows.append(dict(source_ids=[city.source_ids[i], city.source_ids[j]], distance=distance))
     return tuple(rows)
 
 
@@ -146,12 +206,9 @@ def extract_city(city, height_policy, *, _allow_contacts=False):
             city_frame, _frame(building.transform, label), _frame(surface.transform, label),
         ], label)
         vertices = np.asarray(surface.vertices)
-        if (vertices.ndim != 2 or vertices.shape[1] != 3 or len(vertices) < 3
-                or vertices.dtype.kind not in "iuf" or not np.isfinite(vertices).all()):
+        if not finite_vertices(vertices):
             raise ValueError(f"{label}: LOD0 vertices must be a finite (N, 3) array")
-        vertices = vertices.astype(np.float64, copy=True) + offset
-        if not np.isfinite(vertices).all():
-            raise ValueError(f"{label}: translated coordinates are not finite")
+        vertices = translate(vertices, offset, label)
         ranges.append((float(vertices[:, 2].min()), float(vertices[:, 2].max())))
         xy = vertices[:, :2]
         # Remove only exact, consecutive duplicates, including redundant closure.
@@ -161,11 +218,9 @@ def extract_city(city, height_policy, *, _allow_contacts=False):
         if len(xy) < 3:
             raise ValueError(f"{label}: footprint needs at least three distinct vertices")
         anchor = xy[0].copy()
-        if float(np.max(np.abs(xy - anchor))) > 10000 * math.sqrt(float(np.finfo(np.float32).max)):
-            raise ValueError(f"{label}: footprint extent exceeds the native grid range")
+        check_extent(float(np.max(np.abs(xy - anchor))), label)
         polygon = Polygon(xy - anchor)
-        if polygon.is_empty or not polygon.is_valid or not math.isfinite(polygon.area) or polygon.area <= 0:
-            raise ValueError(f"{label}: invalid footprint ({explain_validity(polygon)})")
+        check_polygon(polygon, label)
         ring = np.asarray(orient(polygon, sign=-1).exterior.coords) + anchor
         source = "measured_height"
         height = building.measured_height
@@ -236,13 +291,13 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     base = min((lo for lo, _ in base_ranges), default=bounds[2] if bounds else 0.0)
     if terrain is None:
         for source_id, (lo, hi) in zip(base_ids, base_ranges):
-            if hi - lo > 1e-6 or abs(lo - base) > 1e-6:
+            if not flat_base((lo, hi), base):
                 raise ValueError(f"Building {source_id!r}: incompatible base elevation; explicitly request terrain='flat' to flatten")
     elif terrain != "flat":
         base = terrain
     elif bounds:
         base = bounds[2]
-    if bounds and abs(bounds[2] - base) > 1e-6:
+    if bounds and abs(bounds[2] - base) > BASE_TOLERANCE:
         raise ValueError("Grid zmin must equal the flat ground elevation")
     spacing = float(np.float32(resolution))
     fixed_top = bounds is not None and bounds[5] is not None
@@ -255,8 +310,8 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     else:
         xy = np.concatenate(city.rings)
         padding = max(horizontal_padding, 3 * spacing)
-        if padding > 5000 * spacing:
-            raise ValueError("Horizontal padding exceeds the native 10000-cell dimension limit")
+        if padding > MAX_AXIS_CELLS / 2 * spacing:
+            raise ValueError(f"Horizontal padding exceeds the native {MAX_AXIS_CELLS}-cell dimension limit")
         lower, upper = xy.min(axis=0) - padding, xy.max(axis=0) + padding
         origin = (float(lower[0]), float(lower[1]), base)
         extents = (float(upper[0] - lower[0]), float(upper[1] - lower[1]),
@@ -310,13 +365,13 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
             counts.append(len(layers))
             continue
         ratio = extent / spacing
-        if not math.isfinite(ratio) or ratio > 10000:
-            raise ValueError(f"Grid {axis} dimension exceeds the native 10000-cell limit")
+        if not math.isfinite(ratio) or ratio > MAX_AXIS_CELLS:
+            raise ValueError(f"Grid {axis} dimension exceeds the native {MAX_AXIS_CELLS}-cell limit")
         counts.append(math.ceil(ratio))
     nx, ny, nz = counts
     if nx < 3 or ny < 3 or nz < 2:
         raise ValueError("Grid needs at least three cells in x/y and two in z")
-    if nx * ny * nz > max_cells or (nx + 1) * (ny + 1) * (nz + 2) > np.iinfo(np.int32).max:
+    if nx * ny * nz > max_cells or exceeds_index_limit(nx, ny, nz):
         raise ValueError("Grid exceeds max_cells or the native index limit; increase resolution or reduce bounds")
     effective = tuple(count * spacing for count in counts)
     # Match QES's accumulated float32 vertical coordinates for the roof check.
@@ -348,8 +403,7 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
                 # nondecreasing. Revalidate native arithmetic on the final grid.
                 faces = effective_faces(layers)
                 planned = np.r_[0., np.cumsum(layers)]
-                unit_roundoff = float(np.finfo(np.float32).eps)/2
-                gamma = (nz+1)*unit_roundoff/(1-(nz+1)*unit_roundoff)
+                gamma = accumulation_tolerance(nz)
                 vertical_metadata.update(planned_faces=planned.tolist(),
                     solver_layer_thicknesses=layers.astype(np.float32).astype(float).tolist(),
                     base_endpoint_fit=vertical_metadata["endpoint_fit"],
@@ -373,7 +427,7 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     vertical_metadata.update(max_growth_ratio=float(np.max(solver_layers[1:] / solver_layers[:-1])),
         max_thin_cell_aspect_ratio=float(spacing / solver_layers.min()),
         max_tall_cell_aspect_ratio=float(solver_layers.max() / spacing))
-    centres_z = np.float32(0.5) * (faces[:-1] + faces[1:])
+    centres_z = cell_centres(faces)
     top_requirements = dict(height_datum="metres above flat ground", fixed_top=bool(
             fixed_top or vertical_grid is not None and vertical_grid.mode == "explicit"),
         requested_top=vertical_grid.faces[-1] if vertical_grid is not None and
@@ -410,20 +464,16 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
             for r in final_footprints.metadata["solids"]]
     else:
         top_centre = float(np.float32(0.5) * (faces[-2] + faces[-1]))
+        upper = np.asarray(effective[:2]) - 2 * spacing
         local_rings, narrowed_polygons, offsets = [], [], [0]
         for source_id, ring, height in zip(city.source_ids, city.rings, city.heights):
             local = ring - np.asarray(origin[:2], dtype=np.float64)
-            if (not np.isfinite(local).all() or np.any(local < 2 * spacing)
-                    or np.any(local >= np.asarray(effective[:2]) - 2 * spacing)):
-                raise ValueError(f"Building {source_id!r}: footprint needs two cells of clearance inside the effective bounds")
-            narrowed = local.astype(np.float32).astype(np.float64)
-            if (np.any(narrowed < 2 * spacing)
-                    or np.any(narrowed >= np.asarray(effective[:2]) - 2 * spacing)):
-                raise ValueError(f"Building {source_id!r}: footprint needs two cells of clearance inside the effective bounds")
+            clearance = f"Building {source_id!r}: footprint needs two cells of clearance inside the effective bounds"
+            narrowed = narrowed_inside(local, spacing, upper, clearance, clearance)
             if np.float32(height) >= top_centre:
                 raise ValueError(f"Building {source_id!r}: roof needs clearance below the top physical cell centre")
             polygon = Polygon(narrowed)
-            if (np.any(np.all(narrowed[1:] == narrowed[:-1], axis=1))
+            if (repeated_vertex(narrowed)
                     or not polygon.is_valid or polygon.area <= 0 or polygon.exterior.is_ccw):
                 raise ValueError(f"Building {source_id!r}: footprint loses valid edges or area at float32 precision")
             local_rings.append(local)
@@ -443,9 +493,7 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
         arrays = final_footprints.arrays
         model.exposed_faces = _footprints.metadata["settings"]["exposed_faces"]
     else:
-        arrays = dict(vertices=np.ascontiguousarray(np.concatenate(local_rings) if local_rings else np.empty((0, 2)), dtype=np.float64),
-                      offsets=np.asarray(offsets, dtype=np.int64), heights=np.asarray(city.heights, dtype=np.float64),
-                      base_heights=np.zeros(len(city.rings), dtype=np.float64), ids=np.arange(len(city.rings), dtype=np.int64))
+        arrays = native_arrays(local_rings, offsets, city.heights)
     return PreparedDomain(native_grid, model, arrays, origin, spacing,
                           dict(requested_bounds=bounds, local_bounds=(0.0, 0.0, 0.0, *effective),
                                effective_bounds=(*origin, *(origin[i] + effective[i] for i in range(3))),
@@ -456,6 +504,6 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
                                **({"footprints": final_footprints.metadata} if final_footprints is not None else {}),
                                effective_horizontal_padding=padding, max_cells=max_cells),
                           dict(model="flat", elevation=base, flattening_requested=terrain is not None,
-                               city_terrain_ignored=city.has_terrain, base_elevation_tolerance=1e-6,
-                               base_elevations_flattened=any(abs(lo - base) > 1e-6 or abs(hi - base) > 1e-6
+                               city_terrain_ignored=city.has_terrain, base_elevation_tolerance=BASE_TOLERANCE,
+                               base_elevations_flattened=any(abs(lo - base) > BASE_TOLERANCE or abs(hi - base) > BASE_TOLERANCE
                                                             for lo, hi in base_ranges)), layers, final_footprints)

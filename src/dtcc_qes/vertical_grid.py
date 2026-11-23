@@ -8,6 +8,7 @@ prototype candidates, pending accuracy/cost validation.
 from dataclasses import asdict, dataclass
 
 import numpy as np
+from ._grid import MAX_AXIS_CELLS, cell_centres
 from ._validation import real, versioned_mapping
 
 GENERATOR_VERSION = "explicit-v1"
@@ -91,12 +92,12 @@ class GridPreview:
 def effective_faces(layers):
     """Validate layer arithmetic and return QES's effective physical faces."""
     values = np.asarray(layers, dtype=np.float64)
-    if values.ndim != 1 or not 2 <= len(values) <= 10000:
-        raise ValueError("Vertical grid requires 2..10000 layers")
+    if values.ndim != 1 or not 2 <= len(values) <= MAX_AXIS_CELLS:
+        raise ValueError(f"Vertical grid requires 2..{MAX_AXIS_CELLS} layers")
     with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
         narrowed = values.astype(np.float32)
         faces = np.r_[np.float32(0), np.cumsum(narrowed, dtype=np.float32)]
-        centres = np.float32(0.5) * (faces[:-1] + faces[1:])
+        centres = cell_centres(faces)
         ghosted = np.r_[narrowed[0], narrowed]
         previous = ghosted[:-1]
         following = np.r_[narrowed[1:], narrowed[-1]]
