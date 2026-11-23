@@ -291,7 +291,7 @@ from one SMHI station. `criterion="city_of_london"` adds seasonal and GEM
 screening; NEN 8100 is the default. Results include separate safety, validity,
 threshold probabilities, weather coverage and provenance. See the
 [Dataset policies](WIND_COMFORT_DATASET.md) and
-[runnable example](demo/wind_comfort_dataset.py).
+[runnable example](examples/wind_comfort_dataset.py).
 
 For a city and climate already in memory, use the lower-level helpers:
 

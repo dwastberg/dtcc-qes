@@ -9,7 +9,7 @@ it. The default criterion is `nen8100`; `city_of_london` includes seasonal and
 constant-factor GEM screening. Results have `.plot(field_name="comfort")`,
 `.plot_wind_rose()`, separate safety and validity fields, PNG/GeoJSON exports and
 weather/geometry provenance. See [Dataset policies](../WIND_COMFORT_DATASET.md)
-for assumptions, coverage checks and the [example](../demo/wind_comfort_dataset.py).
+for assumptions, coverage checks and the [example](../examples/wind_comfort_dataset.py).
 
 Version 0.1.0b5 changes gust screening through the spectral stress bound and
 corrected first two ground-layer derivatives, as well as the building wind

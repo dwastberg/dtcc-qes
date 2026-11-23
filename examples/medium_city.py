@@ -1,10 +1,10 @@
 """Simulate wind through a medium city with 20 buildings in six street blocks.
 
 Run from the repository root after installation:
-    uv run --frozen python demo/medium_city.py
+    uv run --frozen python examples/medium_city.py
 
 Save the wind map without opening a window:
-    uv run --frozen python demo/medium_city.py --save build/medium-city.png --no-show
+    uv run --frozen python examples/medium_city.py --save build/medium-city.png --no-show
 """
 
 import argparse

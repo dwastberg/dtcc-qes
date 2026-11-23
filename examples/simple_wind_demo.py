@@ -1,10 +1,10 @@
 """Simulate and plot wind around three rectangular buildings on flat ground.
 
 Run from the repository root after installation:
-    uv run --frozen python demo/simple_wind_demo.py
+    uv run --frozen python examples/simple_wind_demo.py
 
 Save a figure without opening a window:
-    uv run --frozen python demo/simple_wind_demo.py --save wind.png --no-show
+    uv run --frozen python examples/simple_wind_demo.py --save wind.png --no-show
 """
 
 import argparse

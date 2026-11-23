@@ -59,13 +59,13 @@ def test_current_python_snippets(document,fetched,caplog,weather,monkeypatch):
 @pytest.mark.parametrize("script",["simple_wind_demo.py","medium_city.py"])
 def test_plotting_demos_run_without_gui(script,tmp_path):
     target=tmp_path/(script+".png")
-    runpy.run_path(str(ROOT/'demo'/script))["main"](
+    runpy.run_path(str(ROOT/'examples'/script))["main"](
         ["--no-show","--resolution","2","--save",str(target)])
     assert target.stat().st_size>1000
 
 
 def test_network_demo_uses_current_dataset_request(fetched):
-    result=runpy.run_path(str(ROOT/'demo/wind_dataset.py'))["main"](
+    result=runpy.run_path(str(ROOT/'examples/wind_dataset.py'))["main"](
         ["--bounds","0","0","30","24","--resolution","2","--no-show"])
     assert fetched and result.field("speedup").values.size
 
@@ -83,7 +83,7 @@ def test_live_callers_use_current_python_arguments():
     removed={"wind_speed","wind_direction","reference_height","roughness_length","tolerance",
              "max_iterations","solver_precision","solver_control","raise_on_nonconvergence","raise_on_unaccepted"}
     violations=[]
-    for folder in ("src/dtcc_qes","tools","examples","demo"):
+    for folder in ("src/dtcc_qes","tools","examples"):
         for path in (ROOT/folder).glob('*.py'):
             if path.name=="feature_merge_baseline.py":
                 continue  # Explicit old/new archive adapter, exercised separately.

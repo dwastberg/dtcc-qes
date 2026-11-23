@@ -140,7 +140,7 @@ def check_sdist(path):
             "docs/building-contacts.md",
             "src/dtcc_qes/wind.py", "src/dtcc_qes/_qes_revision.txt", "tests/fixtures/reference/flat.npz",
             "tests/fixtures/reference/one_building.npz", "tests/native/check_physics.cpp",
-            "tests/native/check_openmp.cpp", "demo/simple_wind_demo.py", "demo/medium_city.py",
+            "tests/native/check_openmp.cpp", "examples/simple_wind_demo.py", "examples/medium_city.py",
             "tools/check_native_symbols.py", "tools/make_reference.py", "tools/check_artifacts.py",
             "examples/single_building.py", "docs/validation.md", "docs/upstream-license-report.md",
             "docs/milestone1-audit.md", "docs/stagea-validation.md",
