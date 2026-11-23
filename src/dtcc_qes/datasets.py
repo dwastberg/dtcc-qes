@@ -9,12 +9,11 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 import numpy as np
 from pydantic import ConfigDict, Field as Argument, model_validator, model_serializer
 
-from dtcc_core import datasets as core_datasets
-from dtcc_core.datasets import DatasetBaseArgs, DatasetDescriptor
-from dtcc_core.model import Bounds, City, Field, FieldSlice, Transform
+from dtcc_core.datasets import DatasetBaseArgs
+from dtcc_core.model import Bounds, Field, FieldSlice, Transform
 
 from . import __version__, wind
-from ._dataset_city import prepare_city
+from ._dataset_city import DATASET_CRS, SolvedDataset, fetch_city, prepare_city, xy_bounds
 from ._footprints import plan_footprint_domain
 from ._grid import nearest_index
 from .result import _solid
@@ -209,7 +208,7 @@ class QESWindArgs(DatasetBaseArgs):
         return options
 
 
-class QESWindDataset(DatasetDescriptor):
+class QESWindDataset(SolvedDataset):
     """Steady QES wind over a fetched, conditioned, flat-ground city."""
 
     name = "qes_wind"
@@ -220,7 +219,7 @@ class QESWindDataset(DatasetDescriptor):
     result_kind = "vector_field"
     python_return_type = "dtcc_core.model.VolumeGrid"
     source_service = "dtcc-qes"
-    default_crs = "EPSG:3006"
+    default_crs = DATASET_CRS
     generated_by = {"package": "dtcc-qes", "version": __version__, "license": "GPL-3.0-only"}
     source = [{"name": "dtcc_core.datasets.city", "role": "upstream geometry and heights"}]
     license = "Input data terms are inherited from the selected city sources."
@@ -232,7 +231,7 @@ class QESWindDataset(DatasetDescriptor):
     ]
     presentation_limitations = [
         "Flat ground and stair-step cells; source/region courtyards are filled, partition holes preserve towers.",
-        "Convergence measures multiplier change, not a mass-conservation residual.",
+        "Convergence follows the solver's stop rule (estimated remaining velocity error by default), not a mass-conservation residual.",
         "Automatic vertical grids are experimental; no automatic comfort-analysis preset is qualified.",
         "Turbulence is algebraic screening: streamwise_std (m/s), turbulence_intensity (1), stress_valid (0/1); no pedestrian gust qualification.",
     ]
@@ -253,30 +252,13 @@ class QESWindDataset(DatasetDescriptor):
         metadata["products"][1]["turbulence_field_names"] = ["streamwise_std","turbulence_intensity","stress_valid"]
         return metadata
 
-    def __call__(self, **kwargs):
-        # build attaches realization-specific context; the base implementation
-        # would replace it with descriptor-only context after the solve.
-        return self.build(self.validate(kwargs))
-
-    def validate(self, kwargs):
-        values = dict(kwargs)
-        bounds = values.get("bounds")
-        if isinstance(bounds, Bounds):
-            names = (("xmin", "ymin", "xmax", "ymax") if bounds.zmin == bounds.zmax == 0
-                     else ("xmin", "ymin", "zmin", "xmax", "ymax", "zmax"))
-            values["bounds"] = [getattr(bounds, name) for name in names]
-        return self.ArgsModel(**values)
-
     def build(self, args: QESWindArgs):
         options = args.wind_options()
         profile = wind._resolve_condition(options.get("speed"), options.get("direction"), options.get("profile"))
         solver = options["solver"]
         turbulence = options["turbulence"]
-        exclusions = wind._check_solver_inputs(solver, profile, turbulence)
-        if exclusions:
-            wind._warn_solver_outcome(str(wind.UnacceptedResultError(None, None, exclusions=exclusions)), turbulence)
-        xy = list(args.bounds) if len(args.bounds) == 4 else [args.bounds[i] for i in (0, 1, 3, 4)]
-        source_city = _fetch_city(xy, args.source, args.strict_live, args.smallest_building_size)
+        exclusions = wind._check_and_warn(solver, profile, turbulence)
+        source_city = fetch_city(xy_bounds(args.bounds), args.source, args.strict_live, args.smallest_building_size)
         upstream = source_city.dataset_context
         preparation_started = time.perf_counter()
         footprints, bounds, preparation = prepare_city(source_city, args)
@@ -349,17 +331,6 @@ class QESWindDataset(DatasetDescriptor):
             context.warnings.append("QES-Turb fields are algebraic screening output based on this mean wind; pedestrian gusts remain unvalidated.")
         obj.dataset_context = context
         return obj
-
-
-def _fetch_city(bounds, source, strict_live, smallest_building_size=15.0):
-    city = core_datasets.city(bounds=list(bounds), source=source,
-        smallest_building_size=smallest_building_size, lod="lod1", strict_live=strict_live)
-    if not isinstance(city, City):
-        raise TypeError("The city dataset must return a dtcc_core.model.City")
-    context = city.dataset_context
-    if context is not None and context.health and context.health.get("partial_result"):
-        raise ValueError("QES wind requires a complete city; the upstream dataset returned a partial result")
-    return city
 
 
 def _field_slice(result, args):

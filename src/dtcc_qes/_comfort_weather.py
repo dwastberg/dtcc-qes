@@ -10,9 +10,13 @@ from dtcc_core import datasets
 from dtcc_core.model import TimeSeriesCollection
 
 from . import comfort
+from ._dataset_city import DATASET_CRS
 
 WEATHER_POLICY = "paired-hourly-v1"
 EXPOSURES = {"open": 0.03, "suburban": 0.3, "urban": 1.0}
+SECTOR_WIDTH = 22.5
+DIRECTIONS = tuple(np.arange(0., 360., SECTOR_WIDTH))
+"""Centres of the 16 meteorological sectors, degrees FROM, clockwise from north."""
 
 
 def resolve_period(start=None, end=None, years=None, *, now=None):
@@ -67,7 +71,7 @@ def fetch_climate(args, xy):
     if historical is None:
         raise RuntimeError("Installed dtcc-core must provide datasets.weather_history")
     options = dict(source=args.weather_source, location=((xy[0]+xy[2])/2, (xy[1]+xy[3])/2),
-                   crs="EPSG:3006", parameters=["wind_speed", "wind_direction"],
+                   crs=DATASET_CRS, parameters=["wind_speed", "wind_direction"],
                    start=args.start, end=args.end, strict_live=args.strict_live)
     if args.weather_source == "smhi":
         options["max_distance_m"] = 100_000.0
@@ -161,9 +165,9 @@ def adapt_climate(weather, args):
     speeds[~valid] = np.nan
     speeds = comfort.log_law_transfer(speeds, height, EXPOSURES["open"], 10., EXPOSURES[args.exposure],
                                      from_law="standard", to_law="shifted")
-    rose = np.zeros(16, dtype=int)
+    rose = np.zeros(len(DIRECTIONS), dtype=int)
     noncalm = valid & (raw_speeds > 0)
-    sectors = (np.floor((directions[noncalm] + 11.25) / 22.5).astype(int) % 16)
+    sectors = (np.floor((directions[noncalm] + SECTOR_WIDTH / 2) / SECTOR_WIDTH).astype(int) % len(DIRECTIONS))
     np.add.at(rose, sectors, 1)
     identity = sha256()
     for array in (times.astype(np.int64), raw_speeds, directions, valid):
@@ -179,7 +183,7 @@ def adapt_climate(weather, args):
         transfer=dict(from_height=height, from_roughness=EXPOSURES["open"], from_law="standard",
                       to_height=10., to_roughness=EXPOSURES[args.exposure], to_law="shifted",
                       blending_height=60., exposure=args.exposure, height_assumed=heights[0] is None),
-        wind_rose=dict(directions=np.arange(0., 360., 22.5).tolist(), counts=rose.tolist(),
+        wind_rose=dict(directions=np.asarray(DIRECTIONS).tolist(), counts=rose.tolist(),
                        calm_hours=int((valid & (raw_speeds == 0)).sum()), unit="hours"))
     return WindClimate(speeds, directions, times, record, warnings, weather.dataset_context)
 

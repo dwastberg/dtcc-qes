@@ -10,18 +10,17 @@ from typing import Literal
 import numpy as np
 from pydantic import ConfigDict, Field as Argument, model_validator
 from ._logging import logger as _logger
-from dtcc_core.datasets import DatasetBaseArgs, DatasetDescriptor
+from dtcc_core.datasets import DatasetBaseArgs
 from dtcc_core.model import Bounds, Field, FieldSlice, Transform
 
 from . import __version__, comfort, wind
-from ._comfort_weather import EXPOSURES, fetch_climate, resolve_period
-from ._dataset_city import prepare_city
+from ._comfort_weather import DIRECTIONS, EXPOSURES, SECTOR_WIDTH, fetch_climate, resolve_period
+from ._dataset_city import DATASET_CRS, SolvedDataset, fetch_city, prepare_city, xy_bounds
 from ._footprints import plan_footprint_domain
-from .datasets import QESWindArgs, QESWindDataset, _fetch_city
+from .datasets import QESWindArgs
 from .turbulence import HorizontalGradient
 
 POLICY_VERSION = "comfort-screening-v1"
-DIRECTIONS = tuple(np.arange(0., 360., 22.5))
 REFERENCE_SPEED = 5.0
 CRITERIA = {"nen8100": comfort.NEN8100, "city_of_london": comfort.CITY_OF_LONDON, "lawson_2019": comfort.CITY_OF_LONDON}
 
@@ -57,7 +56,7 @@ class QESWindComfortArgs(DatasetBaseArgs):
         return self
 
 
-class QESWindComfortDataset(DatasetDescriptor):
+class QESWindComfortDataset(SolvedDataset):
     name = "qes_wind_comfort"
     title = "QES Pedestrian Wind Comfort"
     description = "Historic wind climate and directional QES screening for NEN 8100 or City of London Lawson (2019)."
@@ -66,7 +65,7 @@ class QESWindComfortDataset(DatasetDescriptor):
     result_kind = "field_slice"
     python_return_type = "dtcc_core.model.FieldSlice"
     source_service = "dtcc-qes"
-    default_crs = "EPSG:3006"
+    default_crs = DATASET_CRS
     generated_by = {"package": "dtcc-qes", "version": __version__, "license": "GPL-3.0-only"}
     source = [{"name": "dtcc_core.datasets.city", "role": "geometry and heights"},
               {"name": "dtcc_core.datasets.weather_history", "role": "historic wind climate"}]
@@ -81,9 +80,6 @@ class QESWindComfortDataset(DatasetDescriptor):
         "16 sectors, grid and domain buffer are provisional; assess local sensitivity.",
         "QES-Turb gusts use constant peak factor 3.0 and are unvalidated."]
 
-    __call__ = QESWindDataset.__call__
-    validate = QESWindDataset.validate
-
     def describe(self):
         metadata = super().describe()
         metadata["field_names"] = ["comfort", "safety", "valid", "exceedance_*",
@@ -95,7 +91,7 @@ class QESWindComfortDataset(DatasetDescriptor):
 
     def build(self, args):
         started = time.perf_counter()
-        xy = list(args.bounds) if len(args.bounds) == 4 else [args.bounds[i] for i in (0, 1, 3, 4)]
+        xy = xy_bounds(args.bounds)
         climate = fetch_climate(args, xy)  # Fail before city fetch / expensive solves.
         weather_seconds = time.perf_counter() - started
         criterion = CRITERIA[args.criterion]
@@ -251,7 +247,7 @@ def _buffered_city(args, xy):
     buffer = max(40., 10 * args.resolution)
     for _ in range(4):
         bounds = [xy[0]-buffer, xy[1]-buffer, xy[2]+buffer, xy[3]+buffer]
-        source = _fetch_city(bounds, args.source, args.strict_live)
+        source = fetch_city(bounds, args.source, args.strict_live)
         heights = [b.measured_height or b.estimated_height for b in source.buildings]
         maximum = max((h for h in heights if h is not None and np.isfinite(h)), default=0.)
         # Quantise upward: lidar-derived heights can change slightly with the
@@ -286,7 +282,7 @@ def _product(points, xy, ground, args, assessment):
     criterion = assessment.criterion
     legends = {"comfort": list(criterion.comfort.labels), "safety": list(criterion.safety.labels)}
     obj = ComfortFieldSlice(name="qes_wind_comfort", points=points, slice_axis="z", axes=(0, 1),
-        crs="EPSG:3006", transform=Transform(srs="EPSG:3006"),
+        crs=DATASET_CRS, transform=Transform(srs=DATASET_CRS),
         domain_bounds=Bounds(xmin=xy[0], ymin=xy[1], xmax=xy[2], ymax=xy[3],
                              zmin=ground, zmax=ground+criterion.height),
         metadata_payload=dict(dataset="qes_wind_comfort", policy=POLICY_VERSION,
@@ -374,8 +370,8 @@ class ComfortFieldSlice(FieldSlice):
         ax.set_xlim(self.domain_bounds.xmin, self.domain_bounds.xmax)
         ax.set_ylim(self.domain_bounds.ymin, self.domain_bounds.ymax)
         ax.set_aspect("equal")
-        ax.set_xlabel("Easting (EPSG:3006)")
-        ax.set_ylabel("Northing (EPSG:3006)")
+        ax.set_xlabel(f"Easting ({DATASET_CRS})")
+        ax.set_ylabel(f"Northing ({DATASET_CRS})")
         title = self.metadata_payload["criterion"] + " — " + field_name
         if presentation and "weather" in self.metadata_payload:
             weather = self.metadata_payload["weather"]
@@ -392,7 +388,7 @@ class ComfortFieldSlice(FieldSlice):
         rose = self.metadata_payload["weather"]["wind_rose"]
         counts = np.asarray(rose["counts"], dtype=float)
         total = counts.sum() + rose["calm_hours"]
-        ax.bar(np.deg2rad(rose["directions"]), counts / total * 100., width=np.deg2rad(22.5))
+        ax.bar(np.deg2rad(rose["directions"]), counts / total * 100., width=np.deg2rad(SECTOR_WIDTH))
         ax.set_theta_zero_location("N")
         ax.set_theta_direction(-1)
         ax.set_title(f"Wind FROM (% of valid hours); calm {rose['calm_hours']/total:.1%}")

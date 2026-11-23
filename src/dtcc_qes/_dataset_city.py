@@ -6,7 +6,10 @@ import numpy as np
 from pyproj import CRS
 from shapely.geometry import Polygon
 
+from dtcc_core import datasets as core_datasets
+from dtcc_core.datasets import DatasetDescriptor
 from dtcc_core.model import (
+    Bounds,
     Building,
     City,
     GeometryType,
@@ -18,6 +21,43 @@ from dtcc_core.model import (
 from ._city import _frame, _resolve_frame, _validate_city_objects
 from ._footprints import prepare_footprints, _resolved_surfaces
 from .footprints import Footprints
+
+DATASET_CRS = "EPSG:3006"
+"""Frame of the city and weather providers used by the QES datasets."""
+
+
+class SolvedDataset(DatasetDescriptor):
+    """Shared request handling of the QES datasets."""
+
+    def __call__(self, **kwargs):
+        # build attaches realization-specific context; the base implementation
+        # would replace it with descriptor-only context after the solve.
+        return self.build(self.validate(kwargs))
+
+    def validate(self, kwargs):
+        values = dict(kwargs)
+        bounds = values.get("bounds")
+        if isinstance(bounds, Bounds):
+            names = (("xmin", "ymin", "xmax", "ymax") if bounds.zmin == bounds.zmax == 0
+                     else ("xmin", "ymin", "zmin", "xmax", "ymax", "zmax"))
+            values["bounds"] = [getattr(bounds, name) for name in names]
+        return self.ArgsModel(**values)
+
+
+def xy_bounds(bounds):
+    """(xmin, ymin, xmax, ymax) of 2D or 3D dataset bounds."""
+    return list(bounds) if len(bounds) == 4 else [bounds[i] for i in (0, 1, 3, 4)]
+
+
+def fetch_city(bounds, source, strict_live, smallest_building_size=15.0):
+    city = core_datasets.city(bounds=list(bounds), source=source,
+        smallest_building_size=smallest_building_size, lod="lod1", strict_live=strict_live)
+    if not isinstance(city, City):
+        raise TypeError("The city dataset must return a dtcc_core.model.City")
+    context = city.dataset_context
+    if context is not None and context.health and context.health.get("partial_result"):
+        raise ValueError("QES wind requires a complete city; the upstream dataset returned a partial result")
+    return city
 
 
 def _record_courtyards(surface, source_id, record):
@@ -34,13 +74,13 @@ def _record_courtyards(surface, source_id, record):
 def _source_city(source, filled):
     """Copy source footprints into the provider's global EPSG:3006 frame."""
     _validate_city_objects(source)
-    prepared = City(transform=Transform(srs="EPSG:3006"))
+    prepared = City(transform=Transform(srs=DATASET_CRS))
     city_frame = _frame(source.transform, "City")
     for building in source.buildings:
         copied = []
         for rings, crs in _resolved_surfaces(building, city_frame):
             if crs is not None and not crs.equals(CRS.from_epsg(3006)):
-                raise ValueError("Fetched city geometry must use EPSG:3006")
+                raise ValueError(f"Fetched city geometry must use {DATASET_CRS}")
             copy = Surface(vertices=rings[0], holes=rings[1:])
             _record_courtyards(copy, building.id, filled)
             copied.append(copy)
@@ -84,8 +124,8 @@ def prepare_city(source, args):
     ground = float(args.bounds[2]) if len(args.bounds) == 6 else _ground_elevation(source, prepared)
     settings = Footprints(min_detail=args.min_building_detail, exposed_faces=True, fallback="tallest")
     footprints = prepare_footprints(prepared, "allow_estimated", settings=settings, remove_holes=True)
-    xy_bounds = np.asarray(args.bounds)[[0, 1, 2, 3] if len(args.bounds) == 4 else [0, 1, 3, 4]]
-    lower, upper = xy_bounds[:2].copy(), xy_bounds[2:].copy()
+    xy = np.asarray(xy_bounds(args.bounds))
+    lower, upper = xy[:2].copy(), xy[2:].copy()
     if footprints.cells:
         xy = (
             np.concatenate([np.asarray(c.polygon.exterior.coords) for c in footprints.cells])
@@ -113,7 +153,7 @@ def prepare_city(source, args):
         {
             "schema_version": 2,
             "pipeline": "canonical-cells-v1",
-            "crs": "EPSG:3006",
+            "crs": DATASET_CRS,
             "ground_elevation": ground,
             "source_terrain_flattened": source.has_terrain(),
             "horizontal_padding": padding,
