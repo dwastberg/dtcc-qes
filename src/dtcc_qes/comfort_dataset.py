@@ -18,7 +18,7 @@ from ._comfort_weather import EXPOSURES, fetch_climate, resolve_period
 from ._dataset_city import prepare_city
 from ._footprints import plan_footprint_domain
 from .datasets import QESWindArgs, QESWindDataset, _fetch_city
-from .turbulence import NUMERICS_VERSION
+from .turbulence import HorizontalGradient
 
 POLICY_VERSION = "comfort-screening-v1"
 DIRECTIONS = tuple(np.arange(0., 360., 22.5))
@@ -40,6 +40,7 @@ class QESWindComfortArgs(DatasetBaseArgs):
     years: tuple[int, int] | None = Argument(None, description="Alternative inclusive calendar-year pair; conflicts with start/end.")
     weather_source: Literal["smhi", "open_meteo"] = Argument("smhi", description="SMHI observations or explicit ERA5 reanalysis selection; no fallback.")
     exposure: Literal["open", "suburban", "urban"] = "open"
+    gust_gradient: HorizontalGradient = Argument("local", description="Horizontal QES-Turb derivative for gust criteria: local or 8 m span.")
     policy_version: str = POLICY_VERSION
 
     @model_validator(mode="after")
@@ -86,7 +87,8 @@ class QESWindComfortDataset(DatasetDescriptor):
     def describe(self):
         metadata = super().describe()
         metadata["field_names"] = ["comfort", "safety", "valid", "exceedance_*",
-                                   "sitting", "strolling", "traversing", "comfort_<season>"]
+                                   "sitting", "strolling", "traversing", "comfort_<season>",
+                                   "comfort_local", "safety_local", "standing_review"]
         metadata["products"] = [dict(name="slice", python_return_type=self.python_return_type,
                                       formats=[], categorical=True)]
         return metadata
@@ -113,71 +115,32 @@ class QESWindComfortDataset(DatasetDescriptor):
         profile = wind.LogProfile(REFERENCE_SPEED, 0., roughness_length=EXPOSURES[args.exposure])
         grid = wind._validate_grid(args.resolution, (*bounds[:5], ground + top),
                                    20., 20., args.max_cells, vertical_grid=vertical)
-        turbulence = wind.Turbulence() if criterion.gust_equivalent else None
+        turbulence = wind.Turbulence(horizontal_gradient=args.gust_gradient) if criterion.gust_equivalent else None
         geometry, domain = plan_footprint_domain(footprints,
             reference_height=profile.reference_height, roughness_length=profile.roughness_length,
             **grid, terrain=ground, turbulence=turbulence is not None)
         wind._prepare_profile(domain, profile)
         solver = wind.Solver()
         city_seconds = time.perf_counter() - preparation_started
-        fields, gems, runs = [], [], []
-        solver_warnings = []
-        points, crop, domain_bounds = None, None, None
-        logger = get_python_logger("dtcc-qes")
-        with wind._prepared_model(geometry, domain, profile, solver, vertical, turbulence,
-                                  "allow_estimated", preparation_started, city_seconds) as model:
-            setup_timings = model.preparation_timings
-            for index, direction in enumerate(DIRECTIONS):
-                logger.info("Wind comfort direction %d/%d: %g degrees", index+1, len(DIRECTIONS), direction)
-                solved = model.run(profile.with_direction(float(direction)))
-                if not solved.diagnostics.converged:
-                    solver_warnings.append(
-                        f"Wind comfort direction {direction:g} degrees did not converge after "
-                        f"{solved.diagnostics.iterations} iterations; using the available field.")
-                sample = solved.sample(criterion.height, method="nearest")
-                if sample.sampled_height is None or not np.isclose(sample.sampled_height, criterion.height, atol=1e-6):
-                    raise ValueError("Explicit comfort grid did not sample the criterion height")
-                xx, yy = np.meshgrid(solved.x.astype(float) + solved.origin[0],
-                                     solved.y.astype(float) + solved.origin[1])
-                current = np.column_stack([xx.ravel(), yy.ravel(),
-                                           np.full(xx.size, ground + criterion.height)])
-                if points is None:
-                    crop = ((current[:, 0] >= xy[0]) & (current[:, 0] < xy[2]) &
-                            (current[:, 1] >= xy[1]) & (current[:, 1] < xy[3]))
-                    if not crop.any():
-                        raise ValueError("Assessment bounds contain no solver cell centres; reduce resolution")
-                    points = current[crop]
-                    domain_bounds = list(solved.metadata["domain"]["effective_bounds"])
-                    preparation["footprints"] = deepcopy(solved.metadata["footprints"])
-                    preparation["versions"] = deepcopy(solved.metadata["versions"])
-                elif not np.array_equal(points, current[crop]):
-                    raise ValueError("Directional pedestrian coordinates changed")
-                speeds = sample.speed.ravel()[crop].copy()
-                speeds[~sample.valid.ravel()[crop]] = np.nan
-                fields.append(speeds)
-                if turbulence is not None:
-                    std = sample.streamwise_std.ravel()[crop].copy()
-                    std[~sample.stress_valid.ravel()[crop]] = np.nan
-                    gems.append(comfort.gust_equivalent_mean(speeds, std,
-                                peak_factor=comfort.SCREENING_PEAK_FACTOR))
-                runs.append(dict(direction=float(direction), reference=deepcopy(solved.metadata["profile"]["reference"]),
-                    requested_height=criterion.height, sampled_height=sample.sampled_height,
-                    diagnostics=asdict(solved.diagnostics), qualification=solved.qualification,
-                    solver=deepcopy(solved.solver), timings=deepcopy(solved.metadata["timings"])))
-                # Keep planes only. In particular, neither sample nor solved
-                # survives into the following solve's volume allocation.
-                del sample, solved
-        gem_metadata = None if not gems else dict(source="QES-Turb", model="algebraic screening",
-            numerics_version=NUMERICS_VERSION,
-            peak_factor=comfort.SCREENING_PEAK_FACTOR, gust_ratio=1.85,
-            mean_averaging_time="unspecified", gust_averaging_time="unspecified",
-            validity_policy="all directions require fluid finite mean and valid stress",
-            limitations="Unvalidated pedestrian gust screening; constant peak factor, no QES calibration")
-        assessment = comfort.assess(climate.speeds, climate.directions, np.stack(fields), DIRECTIONS,
-            REFERENCE_SPEED, criterion, times=climate.times, height=criterion.height,
-            gem_fields=np.stack(gems) if gems else None, gem_metadata=gem_metadata,
-            run_metadata={"directions": runs})
+
+        def evaluate(spec, setup_start, geometry_seconds):
+            with wind._prepared_model(geometry, domain, profile, solver, vertical, spec, "allow_estimated",
+                                      setup_start, geometry_seconds) as model:
+                return _directional_assessment(model, profile, spec, xy, ground, criterion, climate, preparation)
+
+        assessment, points, domain_bounds, runs, solver_warnings, setup_timings = evaluate(
+            turbulence, preparation_started, city_seconds)
         result = _product(points, xy, ground, args, assessment)
+        local_reference = None
+        if turbulence is not None and turbulence.horizontal_gradient == "fixed_8m":
+            local, local_points, _, local_runs, local_warnings, local_setup = evaluate(
+                wind.Turbulence(), time.perf_counter(), 0.)
+            if not np.array_equal(points, local_points):
+                raise ValueError("Local and fixed-span assessment grids differ")
+            _add_local_comparison(result, assessment, local)
+            solver_warnings.extend(local_warnings)
+            local_reference = dict(gem=_plain(local.metadata["gem"]), directions=local_runs, preparation=local_setup)
+
         context = self.create_context(args)
         context.provenance.generated_at = datetime.now(UTC).isoformat()
         for upstream in (source.dataset_context, climate.context):
@@ -190,16 +153,92 @@ class QESWindComfortDataset(DatasetDescriptor):
             directions=runs, assessment=_plain(assessment.metadata),
             timings=dict(weather_seconds=weather_seconds, preparation=setup_timings,
                          total_seconds=time.perf_counter()-started)))
+        if local_reference is not None:
+            context.provenance.processing_steps[-1]["local_reference"] = local_reference
         context.warnings.extend(climate.warnings + solver_warnings + list(assessment.warnings) + self.presentation_limitations)
         context.warnings = list(dict.fromkeys(context.warnings))
+        all_runs = runs + (local_reference["directions"] if local_reference else [])
         valid = result.field("valid").values.astype(bool)
         context.health = dict(valid_samples=int(valid.sum()), invalid_samples=int((~valid).sum()),
                               weather_coverage=climate.metadata["coverage"], required_directions=len(DIRECTIONS),
                               completed_directions=len(runs), screening_only=True,
-                              solver_converged=all(run["diagnostics"]["converged"] for run in runs))
+                              solver_converged=all(run["diagnostics"]["converged"] for run in all_runs))
         result.metadata_payload["weather"] = climate.metadata
         result.dataset_context = context
         return result
+
+
+def _directional_assessment(model, profile, turbulence, xy, ground, criterion, climate, preparation):
+    fields, gems, runs = [], [], []
+    solver_warnings = []
+    points, crop, domain_bounds = None, None, None
+    logger = get_python_logger("dtcc-qes")
+    setup_timings = model.preparation_timings
+    for index, direction in enumerate(DIRECTIONS):
+        logger.info("Wind comfort direction %d/%d: %g degrees", index+1, len(DIRECTIONS), direction)
+        solved = model.run(profile.with_direction(float(direction)))
+        if not solved.diagnostics.converged:
+            solver_warnings.append(
+                f"Wind comfort direction {direction:g} degrees did not converge after "
+                f"{solved.diagnostics.iterations} iterations; using the available field.")
+        sample = solved.sample(criterion.height, method="nearest")
+        if sample.sampled_height is None or not np.isclose(sample.sampled_height, criterion.height, atol=1e-6):
+            raise ValueError("Explicit comfort grid did not sample the criterion height")
+        xx, yy = np.meshgrid(solved.x.astype(float) + solved.origin[0],
+                             solved.y.astype(float) + solved.origin[1])
+        current = np.column_stack([xx.ravel(), yy.ravel(),
+                                   np.full(xx.size, ground + criterion.height)])
+        if points is None:
+            crop = ((current[:, 0] >= xy[0]) & (current[:, 0] < xy[2]) &
+                    (current[:, 1] >= xy[1]) & (current[:, 1] < xy[3]))
+            if not crop.any():
+                raise ValueError("Assessment bounds contain no solver cell centres; reduce resolution")
+            points = current[crop]
+            domain_bounds = list(solved.metadata["domain"]["effective_bounds"])
+            preparation["footprints"] = deepcopy(solved.metadata["footprints"])
+            preparation["versions"] = deepcopy(solved.metadata["versions"])
+        elif not np.array_equal(points, current[crop]):
+            raise ValueError("Directional pedestrian coordinates changed")
+        speeds = sample.speed.ravel()[crop].copy()
+        speeds[~sample.valid.ravel()[crop]] = np.nan
+        fields.append(speeds)
+        if turbulence is not None:
+            std = sample.streamwise_std.ravel()[crop].copy()
+            std[~sample.stress_valid.ravel()[crop]] = np.nan
+            gems.append(comfort.gust_equivalent_mean(speeds, std,
+                        peak_factor=comfort.SCREENING_PEAK_FACTOR))
+        runs.append(dict(direction=float(direction), reference=deepcopy(solved.metadata["profile"]["reference"]),
+            requested_height=criterion.height, sampled_height=sample.sampled_height,
+            diagnostics=asdict(solved.diagnostics), qualification=solved.qualification,
+            solver=deepcopy(solved.solver), timings=deepcopy(solved.metadata["timings"])))
+        # Keep planes only. In particular, neither sample nor solved
+        # survives into the following solve's volume allocation.
+        del sample, solved
+    gem_metadata = None if not gems else dict(source="QES-Turb", model="algebraic screening",
+        numerics_version=turbulence.numerics_version, horizontal_gradient=turbulence.horizontal_gradient,
+        peak_factor=comfort.SCREENING_PEAK_FACTOR, gust_ratio=1.85,
+        mean_averaging_time="unspecified", gust_averaging_time="unspecified",
+        validity_policy="all directions require fluid finite mean and valid stress",
+        limitations="Unvalidated pedestrian gust screening; constant peak factor, no QES calibration")
+    assessment = comfort.assess(climate.speeds, climate.directions, np.stack(fields), DIRECTIONS,
+        REFERENCE_SPEED, criterion, times=climate.times, height=criterion.height,
+        gem_fields=np.stack(gems) if gems else None, gem_metadata=gem_metadata,
+        run_metadata={"directions": runs})
+    return assessment, points, domain_bounds, runs, solver_warnings, setup_timings
+
+
+def _add_local_comparison(result, fixed, local):
+    """Keep local warnings visible wherever changing the gradient changes the decision."""
+    legends = result.metadata_payload["legends"]
+    for name in ("comfort", "safety"):
+        result.add_field(Field(name=name + "_local", values=getattr(local, name), dim=1, unit="1", association="sample"))
+        legends[name + "_local"] = list(legends[name])
+    a, b = fixed.comfort, local.comfort
+    # Lawson classes 3 and 4 exceed standing. A warning still counts when the other model lacks support.
+    votes = (a >= 3).astype(np.int8) + (b >= 3).astype(np.int8)
+    votes[(votes == 0) & ((a < 0) | (b < 0))] = -1
+    result.add_field(Field(name="standing_review", values=votes, dim=1, unit="1", association="sample"))
+    legends["standing_review"] = ["Both fit standing", "One estimator warns", "Both estimators warn"]
 
 
 def _buffered_city(args, xy):

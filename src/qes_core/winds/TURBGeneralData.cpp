@@ -1,3 +1,4 @@
+#include "FixedSpan.h"
 #include "dtcc/api/covariance_model.h"
 #include "../dtcc/api/turbulence_reference.h"
 /****************************************************************************
@@ -96,6 +97,7 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   }
 
   backgroundMixing = config.backgroundMixing;
+  fixedHorizontalSpan = config.fixedHorizontalSpan;
   mixingLengthBound = config.mixingLengthBound;
   ambientHeights = config.inflowTkeHeights;
   ambientTke = config.inflowTkeValues;
@@ -392,6 +394,32 @@ void TURBGeneralData::derivativeVelocity()
                    - (m_WGD->w[domain.face(i, j - 1, k)] + m_WGD->w[domain.face(i, j - 1, k + 1)]))
                   / (4.0f * domain.dy());
 
+
+    if (fixedHorizontalSpan) {
+      // Only turbulence sees these derivatives. Wall boundary conditions run afterwards.
+      for (int axis = 0; axis < 2; ++axis) {
+        const bool along_x = axis == 0;
+        const int room = along_x ? std::min(i-1, domain.nx()-3-i) : std::min(j-1, domain.ny()-3-j);
+        auto valid = [&](int offset) {
+          int flag = m_WGD->icellflag[domain.cell(i + (along_x ? offset : 0),
+                                                 j + (along_x ? 0 : offset), k)];
+          return flag != 0 && flag != 2;
+        };
+        auto velocity = [&](int offset) {
+          auto face = domain.face(i + (along_x ? offset : 0), j + (along_x ? 0 : offset), k);
+          return std::array<double, 3>{
+            .5 * (m_WGD->u[face] + m_WGD->u[face+1]),
+            .5 * (m_WGD->v[face] + m_WGD->v[face+domain.nx()]),
+            .5 * (m_WGD->w[face] + m_WGD->w[face+domain.nx()*domain.ny()])};
+        };
+        std::array<float, 3> g;
+        if (fixed_span::derivative(along_x ? domain.dx() : domain.dy(), room, valid, velocity, g)) {
+          (along_x ? Gxx : Gxy)[cellID] = g[0];
+          (along_x ? Gyx : Gyy)[cellID] = g[1];
+          (along_x ? Gzx : Gzy)[cellID] = g[2];
+        }
+      }
+    }
 
     if (flagUniformZGrid) {
       // Gxz = dudz

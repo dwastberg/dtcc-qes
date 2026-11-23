@@ -82,4 +82,5 @@ struct TurbulenceConfig
   float site_z0 = 0.1; /**< reference roughness when there are no buildings (m) */
   float mixingLengthBound = 0; /**< Blackadar lambda (m); 0 keeps the unbounded kappa d */
   std::vector<float> inflowTkeHeights, inflowTkeValues; /**< ambient k(z) floor; empty: none */
+  bool fixedHorizontalSpan = false; // Use an 8 m span for the horizontal turbulence gradients.
 };

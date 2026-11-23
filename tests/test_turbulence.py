@@ -19,6 +19,21 @@ pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 from fixtures.turbulence import solve, synthetic, uniform_synthetic
 
+def test_fixed_span_preserves_mean_and_selects_different_stresses():
+    spec = wind.Turbulence(horizontal_gradient="fixed_8m")
+    assert wind.Turbulence.from_dict(spec.to_dict()) == spec
+    assert "horizontal_gradient" not in wind.Turbulence().to_dict()
+    with pytest.raises(ValueError, match="horizontal_gradient"):
+        wind.Turbulence(horizontal_gradient="typo")
+    local, fixed = solve(), solve(turbulence=spec)
+    np.testing.assert_array_equal(local.velocity, fixed.velocity)
+    np.testing.assert_array_equal(local.cell_flags, fixed.cell_flags)
+    assert local.diagnostics == fixed.diagnostics
+    covered = local.turbulence.computed & fixed.turbulence.computed
+    assert np.any(local.turbulence.stress[covered] != fixed.turbulence.stress[covered])
+    assert fixed.metadata["turbulence"]["numerics_version"] == spec.numerics_version
+
+
 def test_to_dtcc_adds_turbulence_fields():
     source = uniform_synthetic()
     fields = source.turbulence

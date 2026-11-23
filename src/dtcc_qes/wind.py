@@ -812,6 +812,7 @@ def _native_turbulence(turbulence):
         return None
     settings = _qes.TurbulenceSettings()
     settings.enabled = True
+    settings.fixed_horizontal_span = turbulence.horizontal_gradient == "fixed_8m"
     settings.mixing_length_method = turbulence.qes_method
     settings.mixing_length_bound = turbulence.mixing_length_bound or 0.0
     settings.inflow_tke_heights, settings.inflow_tke_values = turbulence._native_table()

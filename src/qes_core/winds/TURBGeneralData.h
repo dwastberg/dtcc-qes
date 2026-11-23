@@ -227,6 +227,7 @@ private:
   std::array<double, 2> rotationDirection(int i, int j);
   std::size_t rotationFallbackColumns = 0;
   // Opt-in inflow consistency (P1b): Blackadar bound and ambient k(z) floor; defaults leave both off.
+  bool fixedHorizontalSpan = false;
   float mixingLengthBound = 0;
   std::vector<float> ambientHeights, ambientTke;
   std::size_t ambientFloorCells = 0;

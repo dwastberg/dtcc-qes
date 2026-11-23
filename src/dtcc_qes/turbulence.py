@@ -10,12 +10,17 @@ import numpy as np
 from ._validation import versioned_mapping
 from ._statistics import _STRESS_RELATIVE_TOLERANCE, _velocity_magnitude
 
+HorizontalGradient = Literal["local", "fixed_8m"]
 NUMERICS_VERSION = "dtcc-qes-turbulence-v4"
 
 
 @dataclass(frozen=True)
 class Turbulence:
     """Algebraic turbulence model; height is the provisional default.
+
+    Set ``horizontal_gradient="fixed_8m"`` for an 8 m horizontal derivative
+    span when screening gusts. Each axis falls back to the local derivative
+    where the span is obstructed or unresolved. Mean velocities are unaffected.
 
     Both methods passed native safety/correctness checks. See the numerical
     benchmark report for measured costs and sensitivity. Pedestrian-gust
@@ -48,8 +53,11 @@ class Turbulence:
     mixing_length: Literal["height", "wall_distance"] = "height"
     mixing_length_bound: float | None = None
     inflow_tke: float | tuple | None = None
+    horizontal_gradient: HorizontalGradient = "local"
 
     def __post_init__(self):
+        if self.horizontal_gradient not in ("local", "fixed_8m"):
+            raise ValueError("horizontal_gradient must be local or fixed_8m")
         if not isinstance(self.mixing_length, str) or self.mixing_length not in ("height", "wall_distance"):
             raise ValueError("mixing_length must be 'height' or 'wall_distance'")
         bound = self.mixing_length_bound
@@ -65,8 +73,16 @@ class Turbulence:
         """Native methods qualified by the rotation and wall-distance repairs."""
         return 0 if self.mixing_length == "height" else 1
 
+    @property
+    def numerics_version(self):
+        if self.horizontal_gradient == "fixed_8m":
+            return NUMERICS_VERSION + "-experimental-horizontal-span-8m"
+        return NUMERICS_VERSION
+
     def to_dict(self):
         out = dict(schema_version=1, mixing_length=self.mixing_length)
+        if self.horizontal_gradient != "local":
+            out["horizontal_gradient"] = self.horizontal_gradient
         if self.mixing_length_bound is not None:
             out["mixing_length_bound"] = self.mixing_length_bound
         if self.inflow_tke is not None:
@@ -147,7 +163,7 @@ def _turbulence_metadata(spec, native, domain_top, velocity, has_buildings):
                        ambient_floor_cells=int(native.get("ambient_floor_cells", 0)))
     return dict(model="QES-Turb algebraic mixing-length model",mixing_length=spec.mixing_length,caveats=caveats,
         inflow_consistency=consistency,
-        qes_method=spec.qes_method,numerics_version=NUMERICS_VERSION,audited_fixes=fixes,
+        qes_method=spec.qes_method,numerics_version=spec.numerics_version,audited_fixes=fixes,
         upstream_parity="Audited embedded physics; rotation, wall distances, spectral bound and ground derivatives differ from pristine QES",
         stress_components=("txx","txy","txz","tyy","tyz","tzz"),
         units=dict(stress="m^2/s^2",tke="m^2/s^2",co_eps="m^2/s^3",mixing_length="m"),

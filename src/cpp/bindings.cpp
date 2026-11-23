@@ -344,6 +344,7 @@ NB_MODULE(_qes, m)
     .def_rw("velocity_tolerance", &SolverOptions::velocity_tolerance);
   nb::class_<TurbulenceSettings>(m, "TurbulenceSettings")
     .def(nb::init<>()).def_rw("enabled", &TurbulenceSettings::enabled)
+    .def_rw("fixed_horizontal_span", &TurbulenceSettings::fixed_horizontal_span)
     .def_rw("mixing_length_method", &TurbulenceSettings::mixing_length_method)
     .def_rw("mixing_length_bound", &TurbulenceSettings::mixing_length_bound)
     .def_rw("inflow_tke_heights", &TurbulenceSettings::inflow_tke_heights)

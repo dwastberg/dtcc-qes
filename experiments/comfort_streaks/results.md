@@ -102,3 +102,23 @@ done
 .venv/bin/python experiments/comfort_streaks/time_pairs.py \
   --out experiments/comfort_streaks/reproduction/timings --threads 6
 ```
+
+## Screening a proposed use
+
+The [decision map](decision_map.png) compares the published worst-season Lawson classes from
+the default 1 m and 2 m runs for four proposed activities. Each coarse class covers its
+four aligned fine cells. A use exceeds the comfort criterion when the published class is
+worse than the class for that activity. For example, a walking classification exceeds the
+standing criterion. Cells assessed at only one resolution have their own legend entries.
+
+For standing, both grids assessed 40,370 m². Both exceeded the criterion on 1,443 m²,
+only the fine grid on 3,509 m², and only the coarse grid on 605 m². On 104 m² of the
+1,443 m² flagged by both defaults, enabling the primary blend made both grids classify
+the area as suitable for standing. Independent observations would be needed to determine
+which classification is more accurate. The map represents sensitivity to grid spacing
+within this model and weather year. The separate pedestrian safety assessment uses a
+different exceedance criterion.
+
+Run the [map generator](decision_map.py) with `--captures` pointing to the ten-capture
+experiment directory and `--out` giving the destination PNG. Only the two default
+captures are required.

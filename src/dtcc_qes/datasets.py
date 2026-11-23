@@ -17,7 +17,7 @@ from . import __version__, wind
 from ._dataset_city import prepare_city
 from ._footprints import plan_footprint_domain
 from .solver_control import Solver
-from .turbulence import Turbulence, NUMERICS_VERSION
+from .turbulence import Turbulence, HorizontalGradient
 from ._statistics import _stress_validity, _turbulence_intensity
 
 __all__ = ["QESWindArgs", "QESWindDataset", "QESWindComfortArgs", "QESWindComfortDataset"]
@@ -89,6 +89,7 @@ class _SolverPayload(TypedDict):
 class _TurbulencePayload(TypedDict):
     __pydantic_config__ = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     schema_version: Annotated[int, Argument(strict=True, ge=1, le=1)]
+    horizontal_gradient: NotRequired[HorizontalGradient]
     mixing_length: NotRequired[Literal["height", "wall_distance"]]
 
 
@@ -159,9 +160,9 @@ class QESWindArgs(DatasetBaseArgs):
         turbulence = Turbulence.from_dict(self.turbulence) if self.turbulence is not None else None
         if turbulence is not None:
             self.turbulence = turbulence.to_dict()
-            if self.turbulence_numerics_version not in (None,NUMERICS_VERSION):
+            if self.turbulence_numerics_version not in (None, turbulence.numerics_version):
                 raise ValueError("Turbulence numerics changed; re-create the request for this build")
-            self.turbulence_numerics_version = NUMERICS_VERSION
+            self.turbulence_numerics_version = turbulence.numerics_version
         elif self.turbulence_numerics_version is not None:
             raise ValueError("turbulence_numerics_version requires turbulence")
         if solver.mode == "adaptive":

@@ -24,6 +24,7 @@ result.write_artifact("comfort.geojson", format="geojson")
 | `resolution` | `2.0` m | Horizontal solver spacing; output retains solver cell centres inside the assessment. |
 | `max_cells` | `50_000_000` | Positive integer cell limit for the full buffered simulation domain. |
 | `criterion` | `"nen8100"` | Also `"city_of_london"`. |
+| `gust_gradient` | `"local"` | For Lawson gust estimates, `"fixed_8m"` uses a centred 8 m horizontal span and includes a paired local comparison. |
 | `start` | Twelve calendar months before end | Inclusive UTC boundary. |
 | `end` | First of the previous month | Exclusive UTC boundary, leaving the previous month outside the record. |
 | `years` | None | Alternative inclusive pair of calendar years, e.g. `(2016,2025)`; conflicts with explicit start/end. |
@@ -42,6 +43,10 @@ request's dates. At most 3,660 days are supported by Core's default history limi
 Single-condition settings (`speed`, `direction`, `profile`, etc.) are rejected.
 The installed historical API chooses the nearest common station automatically;
 it does not expose a station override, so `station_id` is not accepted here.
+
+The demo selects `gust_gradient="fixed_8m"`. For each horizontal axis, the gust model samples the mean wind 4 m to either side, falling back to the local derivative near a wall, a domain boundary, or on a grid too coarse for the span. The option affects the turbulence calculation after the mean-flow solve. For Lawson it runs both estimators on the same city, grid and weather, so budget for two sets of 16 directions. NEN 8100 uses mean wind alone.
+
+The `comfort` and `safety` fields use the selected estimator. In fixed-span mode, `comfort_local` and `safety_local` carry the original classifications. Plot `standing_review` to see where both estimators fit standing (0), one warns (1), or both warn (2). Incomplete coverage with no available warning has class −1. The review is specific to the requested grid and to standing comfort. A downgraded cell can still be windy.
 
 ## Historical weather policy: paired-hourly-v1
 
@@ -131,7 +136,13 @@ criteria, single preparation/release, coordinates, provenance, plots and exports
 Existing wind, prepared-wind, Dataset and comfort tests cover shared behavior.
 The runnable real-data example is `demo/wind_comfort_dataset.py`. Set its variables
 at the top of the script; it takes no command-line arguments and plots by default.
-Set `SAVE_RESULT = True` to save PNG, GeoJSON and context JSON in `OUTPUT_DIR`.
+Set `SAVE_RESULT = True` to save PNG, GeoJSON and context JSON in `OUTPUT_DIR`. The fixed-span Lawson demo also saves `standing_review.png`. To compare the two comfort maps and measure narrow warnings directly from the exported cells, run the following from the repository root.
+
+```sh
+.venv/bin/python experiments/comfort_streaks/fixed_span/verify_demo.py wind-comfort-results
+```
+
+For the 1 m live LM/ERA5 demo on 2026-11-23, both estimators assessed 40,938 cells using 8,760 weather hours. The export check counted narrow warnings where a cell exceeded an activity threshold and most of its 5 × 5 neighbourhood fit that activity. It used 16,191 interior cells with common coverage at least 10 m from the nearest unassessed or exterior cell centre. The count for standing fell from 196 to one isolated cell. For occasional sitting it fell from 1,503 to 371, and the longest connected feature spanned 10 m along a grid axis, down from 38 m. Across the full map, the review field preserved 1,916 standing warnings issued only by the local estimator.
 
 Live SMHI verification on 2026-11-16 selected Göteborg A (71420), 3.25 km from
 the example assessment centre. For [2025-10-01,2026-10-01) it returned 8,757 valid

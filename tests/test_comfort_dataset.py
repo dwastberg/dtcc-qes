@@ -151,8 +151,9 @@ def test_open_meteo_is_explicit_and_preserves_reanalysis(weather):
     assert climate.metadata["series"]["wind_speed"]["temporal_semantics"] == "instantaneous"
 
 
-@pytest.mark.parametrize("criterion,height", [("nen8100", 1.75), ("city_of_london", 1.5)])
-def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criterion, height):
+@pytest.mark.parametrize("criterion,height,gradient", [
+    ("nen8100", 1.75, "local"), ("city_of_london", 1.5, "local"), ("lawson_2019", 1.5, "fixed_8m")])
+def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criterion, height, gradient):
     calls = []
     historical = datasets.weather_history
     def fetch(**kwargs):
@@ -169,9 +170,10 @@ def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criteri
         created.append(model)
         return model
     monkeypatch.setattr(wind, "_prepared_model", prepare)
-    obj = datasets.qes_wind_comfort(**args(criterion=criterion, max_cells=50_000_000).model_dump())
+    obj = datasets.qes_wind_comfort(**args(criterion=criterion, max_cells=50_000_000, gust_gradient=gradient).model_dump())
     assert isinstance(obj, FieldSlice)
-    assert len(created) == 1 and created[0].closed
+    assert len(created) == (2 if gradient == "fixed_8m" else 1)
+    assert all(model.closed for model in created)
     assert len(fetched) == 1
     assert fetched[0]["bounds"] == [-40.,-40.,70.,64.]
     assert calls[0]["parameters"] == ["wind_speed", "wind_direction"]
@@ -198,6 +200,17 @@ def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criteri
         assert "comfort_summer" in obj.field_names
         assert step["assessment"]["gem"]["peak_factor"] == 3.
         assert any("unvalidated" in warning.lower() for warning in context.warnings)
+    if gradient == "fixed_8m":
+        assert step["local_reference"]["gem"]["horizontal_gradient"] == "local"
+        assert step["assessment"]["gem"]["horizontal_gradient"] == gradient
+        assert len(step["local_reference"]["directions"]) == 16
+        assert obj.field("safety_local") is not None
+        fixed, local = (obj.field(name).values for name in ("comfort", "comfort_local"))
+        review = obj.field("standing_review").values
+        np.testing.assert_array_equal(review > 0, (fixed >= 3) | (local >= 3))
+        np.testing.assert_array_equal(review == 0, (fixed >= 0) & (fixed < 3) & (local >= 0) & (local < 3))
+    else:
+        assert "standing_review" not in obj.field_names
     json.dumps(context.model_dump(mode="json"), allow_nan=False)
     geojson = obj.to_geojson()
     assert geojson["features"][0]["properties"]["comfort"] >= -1

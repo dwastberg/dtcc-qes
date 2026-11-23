@@ -8,7 +8,7 @@ import dtcc_qes  # Registers the QES dataset.
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bounds",nargs=4,type=float,default=[319720,6397660,320720,6398660])
-    parser.add_argument("--resolution",type=float,default=2.)
+    parser.add_argument("--resolution",type=float,default=1.)
     parser.add_argument("--no-show",action="store_true")
     args=parser.parse_args(argv)
     start=perf_counter()

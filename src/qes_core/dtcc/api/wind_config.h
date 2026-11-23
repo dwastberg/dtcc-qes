@@ -92,6 +92,7 @@ struct TurbulenceSettings {
   // log height, constant beyond its ends. QES-Turb's half-trace of the stress is floored at this k.
   // Empty: no ambient floor.
   std::vector<float> inflow_tke_heights, inflow_tke_values;
+  bool fixed_horizontal_span = false; // Use an 8 m span for the horizontal turbulence gradients.
 };
 
 struct TurbulenceData {

@@ -1,0 +1,448 @@
+{
+  "native": [
+    "4dad571d77809498d75b0488670cf70e712fe2826d264d48d7f4c25c699e32b8",
+    "6611fe4c1e7fc2ebb1afb1c41fba129d512b4882ee08fb483d444684629cff9b"
+  ],
+  "input_hashes": {
+    "city.dtcc": "b370cad94e062b443fdc7fa3a68e94869a82d15a3b3b9fe8cfa423974ab848ea",
+    "weather.npz": "29b2044dcf9584ac75494a30f9e0dbea8be8d13e16a502549e2db33fc4547833",
+    "weather.json": "1a0d0c46ae113330a3346aa32ed56ebee5e715754112242415ed7e054499a8ff"
+  },
+  "grids": {
+    "1": {
+      "coverage": {
+        "valid": {
+          "lost": 0,
+          "gained": 0
+        },
+        "stress_valid": {
+          "lost": 0,
+          "gained": 0
+        },
+        "assessed": {
+          "lost": 0,
+          "gained": 0
+        }
+      },
+      "ridges": {
+        "0": {
+          "original": 99,
+          "fixed": 15,
+          "eligible": 16948
+        },
+        "22.5": {
+          "original": 185,
+          "fixed": 5,
+          "eligible": 16948
+        },
+        "45": {
+          "original": 433,
+          "fixed": 4,
+          "eligible": 16948
+        },
+        "67.5": {
+          "original": 607,
+          "fixed": 47,
+          "eligible": 16948
+        },
+        "90": {
+          "original": 309,
+          "fixed": 7,
+          "eligible": 16948
+        },
+        "112.5": {
+          "original": 212,
+          "fixed": 3,
+          "eligible": 16948
+        },
+        "135": {
+          "original": 178,
+          "fixed": 8,
+          "eligible": 16948
+        },
+        "157.5": {
+          "original": 237,
+          "fixed": 28,
+          "eligible": 16948
+        },
+        "180": {
+          "original": 152,
+          "fixed": 14,
+          "eligible": 16948
+        },
+        "202.5": {
+          "original": 242,
+          "fixed": 15,
+          "eligible": 16948
+        },
+        "225": {
+          "original": 473,
+          "fixed": 5,
+          "eligible": 16948
+        },
+        "247.5": {
+          "original": 515,
+          "fixed": 51,
+          "eligible": 16948
+        },
+        "270": {
+          "original": 270,
+          "fixed": 15,
+          "eligible": 16948
+        },
+        "292.5": {
+          "original": 297,
+          "fixed": 26,
+          "eligible": 16948
+        },
+        "315": {
+          "original": 362,
+          "fixed": 8,
+          "eligible": 16948
+        },
+        "337.5": {
+          "original": 276,
+          "fixed": 36,
+          "eligible": 16948
+        }
+      },
+      "standing": {
+        "assessed": 40938,
+        "original": 5431,
+        "fixed": 3568,
+        "cleared": 1916,
+        "added": 53,
+        "mean_exceeds": 45,
+        "mean_exceeds_cleared": 0
+      },
+      "standing_warning_ridges": [
+        [
+          220,
+          16948
+        ],
+        [
+          1,
+          16948
+        ]
+      ],
+      "hashes": [
+        "7ff13615a53455df209fd258d000fac9d3bb22535162bef8a9b90c72a234cbc6",
+        "56916dff0c306fee0465e3e598275efabbc7d98a5533f5804973f358d9023d28"
+      ]
+    },
+    "2": {
+      "coverage": {
+        "valid": {
+          "lost": 0,
+          "gained": 0
+        },
+        "stress_valid": {
+          "lost": 0,
+          "gained": 0
+        },
+        "assessed": {
+          "lost": 0,
+          "gained": 0
+        }
+      },
+      "ridges": {
+        "0": {
+          "original": 10,
+          "fixed": 4,
+          "eligible": 4139
+        },
+        "22.5": {
+          "original": 18,
+          "fixed": 1,
+          "eligible": 4139
+        },
+        "45": {
+          "original": 65,
+          "fixed": 6,
+          "eligible": 4139
+        },
+        "67.5": {
+          "original": 127,
+          "fixed": 9,
+          "eligible": 4139
+        },
+        "90": {
+          "original": 39,
+          "fixed": 2,
+          "eligible": 4139
+        },
+        "112.5": {
+          "original": 7,
+          "fixed": 0,
+          "eligible": 4139
+        },
+        "135": {
+          "original": 15,
+          "fixed": 4,
+          "eligible": 4139
+        },
+        "157.5": {
+          "original": 43,
+          "fixed": 9,
+          "eligible": 4139
+        },
+        "180": {
+          "original": 5,
+          "fixed": 6,
+          "eligible": 4139
+        },
+        "202.5": {
+          "original": 11,
+          "fixed": 4,
+          "eligible": 4139
+        },
+        "225": {
+          "original": 35,
+          "fixed": 1,
+          "eligible": 4139
+        },
+        "247.5": {
+          "original": 105,
+          "fixed": 23,
+          "eligible": 4139
+        },
+        "270": {
+          "original": 35,
+          "fixed": 3,
+          "eligible": 4139
+        },
+        "292.5": {
+          "original": 18,
+          "fixed": 3,
+          "eligible": 4139
+        },
+        "315": {
+          "original": 38,
+          "fixed": 1,
+          "eligible": 4139
+        },
+        "337.5": {
+          "original": 41,
+          "fixed": 12,
+          "eligible": 4139
+        }
+      },
+      "standing": {
+        "assessed": 10247,
+        "original": 583,
+        "fixed": 378,
+        "cleared": 206,
+        "added": 1,
+        "mean_exceeds": 14,
+        "mean_exceeds_cleared": 0
+      },
+      "standing_warning_ridges": [
+        [
+          21,
+          4139
+        ],
+        [
+          0,
+          4139
+        ]
+      ],
+      "hashes": [
+        "6dff76b86b44e56a2d4a80329dbdde335db9e7cedc283da00aaa6c4763110da3",
+        "aed06a254bc10baface4db9d6d84d9342917e203417ed26291750790a02dcb09"
+      ]
+    }
+  },
+  "hotspots": {
+    "frequent_sitting": {
+      "original_both": 40065,
+      "unavailable": 0,
+      "fixed_both": 39811,
+      "fixed_one": 221,
+      "fixed_neither": 33
+    },
+    "occasional_sitting": {
+      "original_both": 14206,
+      "unavailable": 0,
+      "fixed_both": 10741,
+      "fixed_one": 1824,
+      "fixed_neither": 1641
+    },
+    "standing": {
+      "original_both": 1443,
+      "unavailable": 0,
+      "fixed_both": 929,
+      "fixed_one": 286,
+      "fixed_neither": 228
+    },
+    "walking": {
+      "original_both": 25,
+      "unavailable": 0,
+      "fixed_both": 5,
+      "fixed_one": 9,
+      "fixed_neither": 11
+    }
+  },
+  "probes": {
+    "A-1": {
+      "measured": 60,
+      "compared": 60,
+      "top_decile_cutoff": 0.8253660474101356,
+      "high": 6,
+      "high_unassessed": 0,
+      "original_detected": 2,
+      "fixed_detected": 2,
+      "newly_missed": [],
+      "newly_detected_ids": [],
+      "false_positives": [
+        7,
+        4
+      ],
+      "mean_absolute_errors": [
+        0.14469324675842923,
+        0.10816108682149649
+      ],
+      "nearest_fluid": 0
+    },
+    "B-1": {
+      "measured": 115,
+      "compared": 115,
+      "top_decile_cutoff": 0.7649317778805768,
+      "high": 12,
+      "high_unassessed": 0,
+      "original_detected": 3,
+      "fixed_detected": 3,
+      "newly_missed": [],
+      "newly_detected_ids": [],
+      "false_positives": [
+        10,
+        9
+      ],
+      "mean_absolute_errors": [
+        0.14280177270709843,
+        0.1273438194349549
+      ],
+      "nearest_fluid": 0
+    },
+    "D-1": {
+      "measured": 33,
+      "compared": 33,
+      "top_decile_cutoff": 0.5893231833012685,
+      "high": 4,
+      "high_unassessed": 0,
+      "original_detected": 4,
+      "fixed_detected": 4,
+      "newly_missed": [],
+      "newly_detected_ids": [],
+      "false_positives": [
+        5,
+        6
+      ],
+      "mean_absolute_errors": [
+        0.12498139527291022,
+        0.12161156202539838
+      ],
+      "nearest_fluid": 0
+    },
+    "A-2": {
+      "measured": 60,
+      "compared": 60,
+      "top_decile_cutoff": 0.8253660474101356,
+      "high": 6,
+      "high_unassessed": 0,
+      "original_detected": 3,
+      "fixed_detected": 2,
+      "newly_missed": [
+        {
+          "id": 2040,
+          "xyz": [
+            20.0,
+            -10.0,
+            2.0
+          ],
+          "observed": 0.840840840840841,
+          "original": 0.8563275186745983,
+          "fixed": 0.7588997495925425
+        }
+      ],
+      "newly_detected_ids": [],
+      "false_positives": [
+        7,
+        4
+      ],
+      "mean_absolute_errors": [
+        0.10973870571057934,
+        0.09837054323702586
+      ],
+      "nearest_fluid": 0
+    },
+    "B-2": {
+      "measured": 115,
+      "compared": 115,
+      "top_decile_cutoff": 0.7649317778805768,
+      "high": 12,
+      "high_unassessed": 0,
+      "original_detected": 2,
+      "fixed_detected": 2,
+      "newly_missed": [],
+      "newly_detected_ids": [],
+      "false_positives": [
+        9,
+        7
+      ],
+      "mean_absolute_errors": [
+        0.1362251352835847,
+        0.12571804269598078
+      ],
+      "nearest_fluid": 0
+    },
+    "D-2": {
+      "measured": 33,
+      "compared": 33,
+      "top_decile_cutoff": 0.5893231833012685,
+      "high": 4,
+      "high_unassessed": 0,
+      "original_detected": 4,
+      "fixed_detected": 4,
+      "newly_missed": [],
+      "newly_detected_ids": [],
+      "false_positives": [
+        5,
+        6
+      ],
+      "mean_absolute_errors": [
+        0.1260431656928702,
+        0.12095760648272438
+      ],
+      "nearest_fluid": 0
+    }
+  },
+  "probe_union": {
+    "A": {
+      "high": 6,
+      "original": 3,
+      "fixed": 2,
+      "any_warning": 3,
+      "missed_by_all": 3
+    },
+    "B": {
+      "high": 12,
+      "original": 3,
+      "fixed": 3,
+      "any_warning": 3,
+      "missed_by_all": 9
+    },
+    "D": {
+      "high": 4,
+      "original": 4,
+      "fixed": 4,
+      "any_warning": 4,
+      "missed_by_all": 0
+    }
+  },
+  "standing_review_area_m2": {
+    "Incomplete coverage": 21367,
+    "All four fit standing": 34768,
+    "Review (one or more warnings)": 5428,
+    "Both 8 m-span maps exceed": 937
+  }
+}

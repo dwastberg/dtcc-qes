@@ -70,6 +70,7 @@ void configure_turbulence(TurbulenceConfig &params, const TurbulenceSettings &se
       + std::to_string(settings.mixing_length_method) + "; supported methods are 0 (height) and 1 (wall distance)");
   // Method 1 passed Task 1B's bounds, height-invariant and geometry gates.
   // Keep every other model choice at the audited QES defaults.
+  params.fixedHorizontalSpan = settings.fixed_horizontal_span;
   params.methodLocalMixing = settings.mixing_length_method;
   params.sigConst.reset();
   params.flagNonLocalMixing = false;
