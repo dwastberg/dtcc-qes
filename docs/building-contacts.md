@@ -113,7 +113,7 @@ change whether a narrow gap is represented by fluid cells.
 ## Recorded baseline
 
 The reproducible run is saved in
-[`data/building-contacts/baseline.json`](data/building-contacts/baseline.json).
+`data/building-contacts/baseline.json`.
 The table below is generated from that artifact. The earlier scratch numbers
 in `BUILDING_UPDATE.md` lacked a complete saved recipe and are historical
 observations, not exact numerical regression targets for this run.
@@ -265,7 +265,7 @@ The dataset migration passed 959 tests in the complete Python suite, including
 63 dataset tests. The OpenMP dataset/contact subset passed 78 tests with two
 threads. Native regression checks passed in serial (40), OpenMP (43) and
 address/undefined-behavior sanitizer (40) configurations. These results are saved
-in [`dataset-verification.json`](data/building-contacts/dataset-verification.json).
+in `dataset-verification.json`.
 Earlier baseline and resolved comparison artifacts below retain their original
 capture counts and provenance.
 
@@ -299,7 +299,7 @@ skips**, and **290 OpenMP integration tests**. Native suites passed **47 serial*
 OpenMP symbol audits passed. A wheel built from the source distribution passed
 package/license checks and runtime smoke checks, including podium/tower ring
 occupancy, owned output, profiles, bounded errors and adaptive qualification.
-See [`review-verification.json`](data/building-contacts/review-verification.json).
+See `review-verification.json`.
 Earlier comparison and dataset artifacts retain their original capture counts
 and source hashes. No AIJ conversion, case run or physical validation was added.
 
@@ -341,7 +341,7 @@ parameterization faces, ring validation and near-closure vertices. It exercises
 courtyards with both exposure settings and the modified canyon implementation.
 Sanitizer builds check these paths with address and undefined-behavior checks.
 
-The final serial run is saved in [`resolved.json`](data/building-contacts/resolved.json),
+The final serial run is saved in `resolved.json`,
 using `--footprints resolve --exposed-faces on --min-detail .01` with the
 same 1 m grid and 1500-iteration budget as the baseline. Source, staged Python
 and binary hashes were audited. All eight equivalent-canonical/order comparisons
@@ -367,6 +367,6 @@ requirements or evidence of physical accuracy.
 Final verification: **949 Python tests**, **40 serial native checks**,
 **43 OpenMP native checks**, and **40 address/undefined sanitizer checks** passed.
 The OpenMP Python subset passed 131 tests and skipped eight existing serial-only
-reference fixtures. See [`verification.json`](data/building-contacts/verification.json).
+reference fixtures. See `verification.json`.
 No AIJ cases or measurement validation were run. All experimental solves reached
 the fixed iteration budget without meeting float32-epsilon tolerance.

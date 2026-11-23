@@ -8,7 +8,7 @@ previous month, exclusive; `start`/`end` or inclusive `years=(first,last)` overr
 it. The default criterion is `nen8100`; `city_of_london` includes seasonal and
 constant-factor GEM screening. Results have `.plot(field_name="comfort")`,
 `.plot_wind_rose()`, separate safety and validity fields, PNG/GeoJSON exports and
-weather/geometry provenance. See [Dataset policies](../WIND_COMFORT_DATASET.md)
+weather/geometry provenance. See [Dataset policies](wind-comfort-dataset.md)
 for assumptions, coverage checks and the [example](../examples/wind_comfort_dataset.py).
 
 Version 0.1.0b5 changes gust screening through the spectral stress bound and
@@ -18,7 +18,7 @@ maps across versions. The twelve-direction example's F5 comparison changes
 GEM by at most 1.356 m/s, with 0.136% of valid samples changing by more than
 0.05 m/s. F6 leaves that example's 1.5 m maps unchanged because it samples the
 third cell centre; uniform grids can change. These are numerical checks, not
-physical gust calibration. [Full results](../experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md).
+physical gust calibration. Full results.
 
 `dtcc_qes.comfort` turns per-direction pedestrian wind speeds and an hourly wind
 climate into comfort and safety classes. Its helper dependency closure uses only NumPy and the standard library; an
@@ -309,7 +309,7 @@ against the default `wake=2` vector: exploratory Case E results show better
 overall comfort agreement but more missed safety warnings near the new tower
 (15 of 20 risk probes versus 2 at the highest climate level). A dominant wind
 direction also increases optimistic comfort classifications. Keep `wake=2`
-vector for safety screening pending the [comfort plan](../WAKE3_COMFORT_DEFAULT_PLAN.md). It already contains the turbulence and is not combined with GEM. It is
+vector for safety screening pending the comfort plan. It already contains the turbulence and is not combined with GEM. It is
 experimental: NEN 8100 and the Lawson criteria are defined on mean speeds, and
 which of the two speeds they intend at a pedestrian probe is not settled.
 
@@ -336,7 +336,7 @@ the corrected standard/shifted factor is 0.943738171406828. With identical solve
 fields and a 1.5 m sample, 2 of 1,175 valid NEN comfort cells change class and
 none change safety class. None of 1,039 London comfort cells change; one changes
 safety class. This records a convention effect, not physical validation. See
-[reproducible Phase 4 evidence](data/feature-merge/phase4.json).
+reproducible Phase 4 evidence.
 
 Turning beyond 45° warns because building wakes follow roof-level direction.
 QES-Turb converts sampled solved speed at its morphometric reference through a

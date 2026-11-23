@@ -14,8 +14,9 @@ from fixtures.weather import weather
 
 ROOT=Path(__file__).resolve().parents[1]
 pytestmark=pytest.mark.usefixtures("dtcc_logger")
-CURRENT_DOCS=["README.md","docs/wind-profiles.md","docs/wind-comfort.md",
-              "docs/precision-and-horizontal-verification.md","docs/solver-control.md"]
+CURRENT_DOCS=["README.md","docs/wind-profiles.md","docs/wind-comfort.md","docs/solver-control.md"]
+# Study reports are not distributed; check their snippets where the checkout has them.
+CURRENT_DOCS+=[name for name in ("docs/precision-and-horizontal-verification.md",) if (ROOT/name).exists()]
 
 
 @pytest.mark.parametrize("document",CURRENT_DOCS)

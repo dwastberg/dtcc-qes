@@ -18,7 +18,7 @@ not experimental or comfort validation, and carry no performance claim.
 ## Reproduction
 
 Use the development environment and serial/OpenMP configurations described in
-[the validation guide](validation.md). For an existing checkout:
+[the validation guide](milestone1-validation.md). For an existing checkout:
 
 ```sh
 cmake -S . -B build/extension -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DDTCC_QES_BUILD_TESTS=ON -DDTCC_QES_OPENMP=OFF -DCMAKE_BUILD_TYPE=Release

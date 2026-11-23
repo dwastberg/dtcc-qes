@@ -137,7 +137,7 @@ build. They retain the bounded solver method; the policy's log-profile
 qualification does not extend to experimental inflow shapes.
 
 Measured, power-law and uniform inputs ship as experimental. See the
-[numerical evidence](wind-profiles-verification.md),
+numerical evidence,
 [measured/power-law example](../examples/wind_profiles.py) and
 [comfort reference guidance](wind-comfort.md). Profile-per-sector selection,
 new exposure transfer and independent physical validation remain separate

@@ -2,8 +2,8 @@
 
 Experimental and opt-in. The default stays `wake=2` (see the validation status
 below). The design, its evidence and every implementation step are in
-[`WAKE_UPDATE_V2.md`](../WAKE_UPDATE_V2.md); the validation is in
-[`experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`](../experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md).
+`WAKE_UPDATE_V2.md`; the validation is in
+`experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`.
 
 ## What it changes
 
@@ -66,7 +66,7 @@ field when `turbulence=Turbulence()` is requested.
 ## What changes for a user, against `wake=2`
 
 Measured on the AIJ cases at the pedestrian probes
-([results](../experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md)):
+(results):
 
 - **Lower mean speeds behind and between buildings.** The mean K falls by
   0.07–0.08 for isolated buildings and the Case D blocks and by 0.15 in the
@@ -85,7 +85,7 @@ Measured on the AIJ cases at the pedestrian probes
   but becomes more optimistic with a dominant wind direction. Near the new
   tower it misses more safety warnings: 15 of 20 risk probes, against 2 for
   `wake=2` vector at the highest tested climate level. Keep `wake=2` vector
-  for safety screening until the [comfort plan](../WAKE3_COMFORT_DEFAULT_PLAN.md)
+  for safety screening until the comfort plan
   passes its safety and independent-data gates.
 - **Outputs.** `result.wake`, `scalar_speed()`, sampled and exported fields; no
   far-wake cell flag (5).

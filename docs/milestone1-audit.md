@@ -64,7 +64,7 @@ and QES commit.
 - Staggered mass conservation is verified on the solved interior. Pristine QES
   retains an uncorrected upper boundary face: the last solved band has about
   `0.0152191 s^-1` maximum divergence. This is guarded separately and retained
-  for numerical parity. See [validation details](validation.md). Convergence
+  for numerical parity. See [validation details](milestone1-validation.md). Convergence
   does not mean every returned cell has zero divergence.
 - Terrain/cut cells/vegetation/turbulence, multiple conditions, CUDA,
   public wheel publishing and the anisotropic Domain correction remain deferred.

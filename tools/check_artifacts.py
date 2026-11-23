@@ -70,7 +70,8 @@ def check_wheel(path):
                 "Wheel omits native extension")
         for name in ("wind.py", "result.py", "_city.py", "footprints.py", "_footprints.py", "vertical_grid.py", "_auto_grid.py",
                      "_turbulence_domain.py", "turbulence.py", "comfort.py", "datasets.py",
-                     "_dataset_city.py", "_statistics.py", "parameterizations.py", "solver_control.py", "profiles.py", "_log.py", "_validation.py", "_qes_revision.txt"):
+                     "_dataset_city.py", "_statistics.py", "parameterizations.py", "solver_control.py", "profiles.py", "_logmath.py",
+                     "_validation.py", "_grid.py", "_assembly.py", "_logging.py", "_qes_revision.txt"):
             require("dtcc_qes/" + name in names, f"Wheel omits {name}")
         require(len(archive.read("dtcc_qes/_qes_revision.txt").strip()) == 40, "Missing source revision")
 
@@ -79,151 +80,57 @@ ROOT = Path(__file__).resolve().parents[1]
 SDIST_LIMIT = 100 * 10**6  # PyPI's default file size limit
 
 
+# What the source distribution contains: the package, its native core and tests,
+# examples, user documentation and the tools the build, tests and release use.
+# Study tools, their tests and the qualification evidence stay in the repository.
+SDIST_TOP = {"src", "tests", "tools", "examples", "docs", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE",
+             "pyproject.toml", "CMakeLists.txt", "uv.lock", "PKG-INFO"}
+PUBLIC_TOOLS = {"README.md", "check_artifacts.py", "check_native_symbols.py", "compare_native_builds.py",
+                "make_native_fixture.py", "make_physics_reference.py", "make_reference.py", "wheel_runtime_smoke.py",
+                # Native probes the CMake test build compiles.
+                "solver_monitor_probe.cpp", "solver_numerics_probe.cpp", "solver_policy_study_json.h",
+                "vertical_grid_diagnostics.cpp", "vertical_grid_diagnostics.h", "vertical_grid_study.cpp"}
+PUBLIC_DOCS = {"angle-fade.md", "building-contacts.md", "SAMPLING_DIAGNOSTICS.md", "solver-control.md",
+               "solver-control-requalification.md", "spreading-wake.md", "tall-buildings.md", "upstream-license-report.md",
+               "validation.md", "wind-comfort.md", "wind-comfort-dataset.md", "wind-profiles.md"}
+REQUIRED = ("LICENSE", "NOTICE", "README.md", "CHANGELOG.md", "pyproject.toml", "uv.lock", "CMakeLists.txt",
+            "src/qes_core/LICENSE", "src/qes_core/PROVENANCE.md", "src/qes_core/CMakeLists.txt",
+            "src/dtcc_qes/_qes_revision.txt", "tests/conftest.py", "tests/fixtures/support.py",
+            "examples/single_building.py")
+
+
+def cmake_inputs(text):
+    """tools/ and tests/ files named by a CMakeLists.txt."""
+    return set(re.findall(r"\b((?:tools|tests)/[A-Za-z0-9_./-]+\.(?:py|cpp|h))\b", text))
+
+
 def check_sdist(path):
     with tarfile.open(path) as archive:
         members = {name.split("/", 1)[1]: name for name in archive.getnames() if "/" in name}
+        read = lambda name: archive.extractfile(members[name]).read()
         check_cpu_only_files(
             [name for name in members if name.startswith("src/") or name in ("CMakeLists.txt", "pyproject.toml")],
-            lambda name: archive.extractfile(members[name]).read(),
-        )
-        for name in (
-            "src/qes_core/dtcc/api/preflight.h", "src/qes_core/dtcc/api/turbulence_reference.h",
-            "src/qes_core/dtcc/api/canyon_validation_types.h", "src/dtcc_qes/_statistics.py",
-            "src/qes_core/dtcc/turbulence_reference.cpp", "tests/native/building_fixtures.h",
-            "tests/fixtures/geometry.py", "tests/fixtures/specs.py", "tests/fixtures/support.py",
-            "docs/solver-control-requalification.md", "docs/solver-control.md",
-            "tests/test_native_deadlines.py", "tests/test_native_preflight.py",
-            "tests/test_native_turbulence_planning.py",
-            "LICENSE", "NOTICE", "README.md", "pyproject.toml", "uv.lock", "CMakeLists.txt",
-            "src/qes_core/LICENSE", "src/qes_core/PROVENANCE.md", "src/qes_core/CMakeLists.txt",
-            "docs/solver-control-contract.md", "docs/solver-control-s0.md", "docs/solver-control-s1.md",
-            "docs/solver-control-s1a.md", "tests/test_condition_state.py",
-            "tools/profile_solver_baseline.py", "tools/solver_profile_hooks.h",
-            "tests/test_solver_baseline_profile.py",
-            "src/qes_core/solver/solver.h", "src/qes_core/solver/solver.cpp",
-            "src/qes_core/solver/cpu_float32.cpp", "src/qes_core/solver/cpu_float64.cpp",
-            "src/qes_core/solver/mass_diagnostics.h", "tests/native/check_solver_phases.cpp",
-            "src/qes_core/qes/Domain.cpp",
-            "src/qes_core/winds/WindModelInputs.h", "src/qes_core/winds/LogProfile.cpp",
-            "src/qes_core/winds/LayerProfile.cpp", "src/qes_core/winds/LayerProfile.h",
-            "src/qes_core/dtcc/api/profile_types.h", "src/dtcc_qes/profiles.py",
-            "WIND_PROFILES.md", "docs/wind-profiles.md", "tests/test_profiles.py",
-            "tests/native/check_profiles.cpp", "tools/verify_wind_profiles.py", "examples/wind_profiles.py",
-            "tools/check_policy_compatibility.py", "docs/wind-profiles-verification.md",
-            "src/cpp/bindings.cpp", "src/qes_core/dtcc/wind_runner.cpp", "src/qes_core/dtcc/model_inputs.cpp",
-            "src/dtcc_qes/datasets.py", "src/dtcc_qes/_dataset_city.py", "tests/test_datasets.py",
-            "tests/test_dataset_vertical_grid.py", "examples/city_dataset.py",
-            "src/qes_core/dtcc/divergence.cpp", "src/qes_core/dtcc/divergence.h",
-            "src/qes_core/dtcc/api/stress_validity.h", "tests/native/check_turbulence.cpp",
-            "src/qes_core/dtcc/turbulence.h", "src/qes_core/dtcc/turbulence.cpp",
-            "tools/check_stress_validity.py",
-            "docs/turbulence-reference-differences.md",
-            "tests/test_turbulence_reference.py", "tests/fixtures/turbulence_cases.py",
-            "src/dtcc_qes/_turbulence_domain.py", "tests/test_turbulence_domain.py",
-            "src/dtcc_qes/turbulence.py", "tests/test_turbulence.py",
-            "tools/check_turbulence_domain.py",
-            "tools/run_turbulence_benchmark.py", "tests/test_turbulence_benchmark.py",
-            "docs/turbulence-benchmark.md",
-            "tests/native/check_precision.cpp",
-            "tests/test_precision.py", "tests/test_precision_verification.py", "tools/run_precision_verification.py",
-            "tools/audit_precision_verification.py", "tools/plot_precision_verification.py",
-            "docs/precision-and-horizontal-verification.md",
-            "tools/run_joint_grid_verification.py", "tools/audit_joint_grid_verification.py",
-            "tools/precompute_joint_checkpoints.py",
-            "tools/plot_joint_grid_verification.py", "tests/test_joint_grid_verification.py",
-            "docs/joint-grid-verification.md",
-            "src/dtcc_qes/vertical_grid.py", "tests/test_vertical_grid.py", "tests/native/check_vertical_grid.cpp",
-            "src/dtcc_qes/footprints.py", "src/dtcc_qes/_footprints.py",
-            "tests/test_building_contacts.py", "tests/native/check_contacts.cpp",
-            "src/dtcc_qes/_dataset_city.py", "src/dtcc_qes/datasets.py",
-            "tests/test_dataset_footprints.py", "tests/test_datasets.py",
-            "docs/building-contacts.md",
-            "src/dtcc_qes/wind.py", "src/dtcc_qes/_qes_revision.txt", "tests/fixtures/reference/flat.npz",
-            "tests/fixtures/reference/one_building.npz", "tests/native/check_physics.cpp",
-            "tests/native/check_openmp.cpp", "examples/simple_wind_demo.py", "examples/medium_city.py",
-            "tools/check_native_symbols.py", "tools/make_reference.py", "tools/check_artifacts.py",
-            "examples/single_building.py", "docs/validation.md", "docs/upstream-license-report.md",
-            "docs/milestone1-audit.md", "docs/stagea-validation.md",
-            "docs/stageb1-validation.md", "tests/test_sampling.py", "tests/test_grid_preview.py",
-            "examples/vertical_grid.py",
-            "src/dtcc_qes/_auto_grid.py", "tests/test_auto_grid.py",
-            "examples/automatic_vertical_grid.py", "docs/stagec1-validation.md",
-            "tools/run_auto_grid_controls.py", "tests/test_auto_grid_controls.py",
-            "tools/plot_auto_grid_controls.py",
-            "docs/stagec2-controls.md",
-            "tools/run_horizontal_sensitivity.py", "tests/test_horizontal_sensitivity.py",
-            "tools/continue_horizontal_sensitivity.py",
-            "tools/plot_horizontal_sensitivity.py",
-            "docs/stagec2b-horizontal-sensitivity.md",
-            "DYNAMIC_VERTICAL_GRID.md", "SOLVER_CONTROL_REFACTOR.md", "docs/vertical-grid-gate.md",
-            "tools/run_practical_vertical_grid.py", "tests/test_practical_vertical_grid.py",
-            "tests/test_practical_vertical_grid_audit.py",
-            "tools/vertical_grid_study.cpp", "tools/run_vertical_grid_study.py",
-            "tools/vertical_grid_diagnostics.cpp", "tools/vertical_grid_diagnostics.h",
-            "tools/run_vertical_grid_diagnosis.py", "docs/vertical-grid-diagnosis.md",
-            "tests/test_vertical_grid_study.py",
-            "src/dtcc_qes/comfort.py", "tests/test_comfort.py", "examples/wind_comfort.py",
-            "docs/wind-comfort.md",
-            "docs/near-wall-validation.md", "tools/near_wall_probe.cpp",
-            "tools/build_near_wall_probe.py", "tools/near_wall_sampling.py",
-            "tools/run_near_wall_validation.py", "tools/audit_near_wall_validation.py",
-            "tools/diagnose_sidewall_transition.py", "tools/plot_near_wall_validation.py",
-            "tests/test_near_wall_validation.py", "tests/test_near_wall_audit.py",
-            "docs/generated-grid-pilot.md", "tools/run_generated_grid_pilot.py",
-            "tools/audit_generated_grid_pilot.py", "tools/plot_generated_grid_pilot.py",
-            "tests/test_generated_grid_pilot.py", "tests/test_generated_grid_audit.py",
-            "docs/vertical-refinement.md", "tools/run_vertical_refinement.py",
-            "tools/audit_vertical_refinement.py", "tools/plot_vertical_refinement.py",
-            "tools/diagnose_vertical_initialization.py",
-            "tests/test_vertical_refinement.py", "tests/test_vertical_refinement_audit.py",
-            "docs/finest-reference.md", "tools/run_finest_reference.py",
-            "tools/audit_finest_reference.py",
-            "tests/test_finest_reference.py", "tests/test_finest_reference_audit.py",
-            "tools/benchmark_grid_planning.py",
-            "tools/benchmark_fast_wind.py",
-        ):
+            read)
+        if "PKG-INFO" not in members:  # synthetic archives in tests carry only the build files
+            return
+        cmake = cmake_inputs(read("CMakeLists.txt").decode())
+        for name in (*REQUIRED, *cmake, *(f"tools/{tool}" for tool in PUBLIC_TOOLS), *(f"docs/{doc}" for doc in PUBLIC_DOCS)):
             require(name in members, f"Source distribution omits {name}")
-        shared = ("flat", "flat_oblique", "one_building", "building_oblique", "building_wall")
-        for baseline, cases in {
-            "upstream": shared,
-            "audited": (*shared, "building_thin_wall", "building_nonuniform", "building_nonuniform_wall"),
-        }.items():
-            for case in cases:
-                for suffix in ("npz", "json"):
-                    name = f"tests/fixtures/reference/turbulence/{baseline}/{case}.{suffix}"
-                    require(name in members, f"Source distribution omits {name}")
-        for name in ("src/qes_core/dtcc/api/control_types.h", "src/qes_core/dtcc/api/diagnostic_types.h",
-                     "src/qes_core/dtcc/solver_control.h", "src/qes_core/dtcc/solver_control.cpp",
-                     "src/cpp/control_bindings.h", "src/dtcc_qes/solver_control.py", "tests/test_solver_control.py",
-                     "tests/native/check_solver_control.cpp", "tools/benchmark_urban_wind.py", "tools/urban_wind_cases.py",
-                     "docs/urban-wind-benchmarks.md", "docs/solver-control-s4.md"):
-            require(name in members, f"Source distribution omits S4 source/documentation {name}")
-        for name in (
-            "SOLVER_CONTROL_REFACTOR.md", "docs/solver-control-s5.md", "docs/solver-control-s6.md",
-            "docs/solver-control-s7.md", "docs/solver-control-s8a.md", "docs/solver-control-s9.md",
-            "src/qes_core/dtcc/api/policy_types.h", "src/qes_core/dtcc/pedestrian_policy.h",
-            "src/qes_core/dtcc/pedestrian_policy.cpp", "src/qes_core/dtcc/pedestrian_qualification.h",
-            "tests/native/check_equation_residual.cpp", "tests/native/check_pedestrian_policy.cpp",
-            "tests/test_adaptive_control.py", "tests/test_solver_policy_audit.py",
-            "tests/test_urban_campaign.py", "tests/test_prepared_wind_study.py", "tests/test_solver_release.py",
-            "tools/run_urban_benchmarks.py", "tools/reproduce_solver_policy.py", "tools/audit_solver_policy.py",
-            "tools/benchmark_prepared_wind.py", "tools/reproduce_prepared_wind.py", "tools/audit_prepared_wind.py",
-            "tools/validate_solver_release.py", "tools/audit_solver_release.py", "tools/wheel_runtime_smoke.py",
-            "tools/publish_solver_release.py",
-        ):
-            require(name in members, f"Source distribution omits final solver-control source/documentation {name}")
-        # Qualification evidence (docs/data, about 1.8 GB) stays in git and the durable
-        # archives; the sdist carries the sources, tests, tools and documentation.
-        require(not any(name.startswith("docs/data/") for name in members),
-                "Qualification evidence (docs/data) in sdist")
+        for name in members:
+            top = name.split("/", 1)[0]
+            require(top in SDIST_TOP, f"Unexpected top-level entry in sdist: {name}")
+            require("__pycache__" not in name.split("/") and not name.endswith((".pyc", ".DS_Store")),
+                    f"Cache or system file in sdist: {name}")
+            if top == "tools":
+                require(name[len("tools/"):] in PUBLIC_TOOLS, f"Study tool in sdist: {name}")
+            if top == "docs":
+                require(name[len("docs/"):] in PUBLIC_DOCS, f"Unlisted document in sdist: {name}")
+            if name.startswith("tests/") and name.endswith(".py"):
+                require(b"pytest.mark.archive" not in read(name), f"Archived test in sdist: {name}")
+            if name.startswith(("tests/experiment_tools/", "tests/physics_reproductions/")):
+                require(False, f"Archived test in sdist: {name}")
         require(os.path.getsize(path) < SDIST_LIMIT, f"sdist larger than {SDIST_LIMIT // 10**6} MB")
-        require(not any(name.startswith((".idea/", "build/", ".venv/", ".pytest_cache/")) for name in members),
-                "Private build/environment/cache files in sdist")
-        require(not any(name.startswith("QES-Public/") for name in members),
-                "Reference-only QES-Public submodule in sdist")
-        require(not any("__pycache__" in name.split("/") or name.endswith(".pyc") for name in members),
-                "Python bytecode caches in sdist")
-        check_metadata(archive.extractfile(members["PKG-INFO"]).read())
+        check_metadata(read("PKG-INFO"))
 
 
 class _Checkout:
@@ -450,6 +357,8 @@ def check_evidence(archive, members):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="+", type=Path, help="Artifact paths or directories")
+    parser.add_argument("--evidence", action="store_true",
+                        help="also check the qualification evidence in docs/data of this checkout")
     args = parser.parse_args()
     artifacts = []
     for path in args.paths:
@@ -458,9 +367,10 @@ def main():
     for path in artifacts:
         (check_wheel if path.suffix == ".whl" else check_sdist)(path)
         print(f"Artifact check passed: {path.name}")
-    checkout = _Checkout(ROOT)
-    check_evidence(checkout, checkout.members)
-    print(f"Evidence check passed: {ROOT}")
+    if args.evidence:
+        checkout = _Checkout(ROOT)
+        check_evidence(checkout, checkout.members)
+        print(f"Evidence check passed: {ROOT}")
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ One 20 × 30 × 20 m building, `wake=3`, wind from 225° to 315° in 1° steps; 
 | 2 m grid, building turned 30° | 0.027 | 0.011 | 0.006 |
 | 1 m grid | 0.033 | 0.014 | 0.006 |
 
-On the AIJ cases the scores do not move: A, B, C and D are identical (no wall falls inside the ramp), and in Case E the MAE changes by 0.0001. Measurements and gate: [experiments/validation/docs/ACCURACY_RESULTS.md](../experiments/validation/docs/ACCURACY_RESULTS.md), section 1.
+On the AIJ cases the scores do not move: A, B, C and D are identical (no wall falls inside the ramp), and in Case E the MAE changes by 0.0001. Measurements and gate: experiments/validation/docs/ACCURACY_RESULTS.md, section 1.
 
 ## What it does not do
 

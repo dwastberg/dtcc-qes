@@ -100,7 +100,7 @@ git -C QES-Public show dce15d7e:src/winds/Solver_CPU.cpp | diff - src/qes_core/s
 ## Changes since vendoring
 
 The solver-control release closure is recorded in
-[`docs/solver-control-s9.md`](../../docs/solver-control-s9.md). S9 freezes the
+`docs/solver-control-s9.md`. S9 freezes the
 S7-qualified native method/source identity without further QES arithmetic,
 model or boundary changes. S8a's public reuse API and S8b's comfort sensitivity
 are explicitly deferred; neither is a new native feature. The release ledger

@@ -13,6 +13,15 @@ uv sync --frozen --group dev
 uv run --frozen --no-sync python examples/single_building.py
 ```
 
+Until a dtcc-core release includes the APIs used here, dtcc-core comes from its
+`dev/qes-updates` branch (the commit is pinned in `uv.lock`). Without uv, install
+it first, then build this package from the checkout:
+
+```sh
+pip install "dtcc-core @ git+https://github.com/dtcc-platform/dtcc-core.git@dev/qes-updates"
+pip install .
+```
+
 OpenMP is on by default. On macOS install Homebrew `libomp`; custom installations
 can set `OpenMP_ROOT`. Set `-Ccmake.define.DTCC_QES_OPENMP=OFF` during `uv sync`
 for a serial build. Both builds use red/black ordering. Keep `uv.lock` for
@@ -290,7 +299,7 @@ The installed Core `weather_history` dataset supplies paired wind speed/directio
 from one SMHI station. `criterion="city_of_london"` adds seasonal and GEM
 screening; NEN 8100 is the default. Results include separate safety, validity,
 threshold probabilities, weather coverage and provenance. See the
-[Dataset policies](WIND_COMFORT_DATASET.md) and
+[Dataset policies](docs/wind-comfort-dataset.md) and
 [runnable example](examples/wind_comfort_dataset.py).
 
 For a city and climate already in memory, use the lower-level helpers:
@@ -440,8 +449,9 @@ warnings. Unsupported terrain, roof-crossing layers and mask disagreement
 remain explicitly unavailable. Limits produce `budget_limited`, never a pass.
 The check does not change geometry or certify pedestrian accessibility.
 
-Reusable development utilities for evidence, experiment supervision, paired
-scoring and field diagnostics live in
-[tools/experiment_tools](tools/experiment_tools/README.md), with unit tests in
-`tests/experiment_tools/`. Recorded experiments remain in the local, Git-ignored
-`experiments/` directory.
+## Development
+
+`pytest` runs the package tests. In the development repository, tests of the
+study tools carry the `archive` marker (`pytest -m "not archive"` skips them)
+and tests that read the qualification evidence carry `evidence`. The tools that
+build, test and release the package are listed in [tools/README.md](tools/README.md).

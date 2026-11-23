@@ -117,7 +117,7 @@ predates this release.
   This avoids float32 iteration-limit stalls. Results retain the raw estimate
   and report `precision_floor` with `floor_trigger="stagnation"`. Fixed work
   and adaptive numerical decisions are unchanged. Validation and qualification
-  status: [precision stagnation](docs/PRECISION_STAGNATION_RESULTS.md).
+  status: precision stagnation.
 
 ## 0.1.0b6 (2026-11-16)
 
@@ -127,7 +127,7 @@ predates this release.
   ending at the first of the previous month (exclusive), and supports NEN 8100
   and seasonal City of London GEM screening. It prepares geometry once, samples
   all 16 directions at the criterion height, and returns comfort/safety maps,
-  coverage, wind rose and provenance. See [policies](WIND_COMFORT_DATASET.md)
+  coverage, wind rose and provenance. See [policies](docs/wind-comfort-dataset.md)
   and [example](examples/wind_comfort_dataset.py). `max_cells` defaults to 200 million
   for the full buffered domain; the demo sets 50 million. Existing wind defaults are unchanged.
 
