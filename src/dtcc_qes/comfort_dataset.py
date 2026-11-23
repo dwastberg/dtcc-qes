@@ -9,7 +9,7 @@ from typing import Literal
 
 import numpy as np
 from pydantic import ConfigDict, Field as Argument, model_validator
-from dtcc_core.common import get_python_logger
+from ._logging import logger as _logger
 from dtcc_core.datasets import DatasetBaseArgs, DatasetDescriptor
 from dtcc_core.model import Bounds, Field, FieldSlice, Transform
 
@@ -172,7 +172,7 @@ def _directional_assessment(model, profile, turbulence, xy, ground, criterion, c
     fields, gems, runs = [], [], []
     solver_warnings = []
     points, crop, domain_bounds = None, None, None
-    logger = get_python_logger("dtcc-qes")
+    logger = _logger()
     setup_timings = model.preparation_timings
     for index, direction in enumerate(DIRECTIONS):
         logger.info("Wind comfort direction %d/%d: %g degrees", index+1, len(DIRECTIONS), direction)
@@ -216,7 +216,7 @@ def _directional_assessment(model, profile, turbulence, xy, ground, criterion, c
         del sample, solved
     gem_metadata = None if not gems else dict(source="QES-Turb", model="algebraic screening",
         numerics_version=turbulence.numerics_version, horizontal_gradient=turbulence.horizontal_gradient,
-        peak_factor=comfort.SCREENING_PEAK_FACTOR, gust_ratio=1.85,
+        peak_factor=comfort.SCREENING_PEAK_FACTOR, gust_ratio=comfort.GEM_GUST_RATIO,
         mean_averaging_time="unspecified", gust_averaging_time="unspecified",
         validity_policy="all directions require fluid finite mean and valid stress",
         limitations="Unvalidated pedestrian gust screening; constant peak factor, no QES calibration")

@@ -7,7 +7,7 @@ from typing import Literal
 
 import numpy as np
 
-from ._validation import finite_float, versioned_mapping
+from ._validation import construct, finite_float, versioned_mapping
 from ._statistics import _STRESS_RELATIVE_TOLERANCE, _velocity_magnitude
 
 HorizontalGradient = Literal["local", "fixed_8m"]
@@ -100,11 +100,7 @@ class Turbulence:
 
     @classmethod
     def from_dict(cls, payload):
-        args = versioned_mapping(payload, "turbulence")
-        try:
-            return cls(**args)
-        except TypeError as error:
-            raise ValueError(f"Invalid turbulence fields: {error}") from error
+        return construct(cls, versioned_mapping(payload, "turbulence"), "Invalid turbulence fields")
 
 
 def _inflow_tke_spec(value):

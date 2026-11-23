@@ -5,6 +5,8 @@ import json
 import math
 from numbers import Real
 
+import numpy as np
+
 
 PHYSICAL_K_DEFINITION = ('Half the final covariance trace on computed, currently valid fluid; '
     'unusable NaN; calm zero valid; tolerance-accepted negative energy clamped to zero')
@@ -81,7 +83,6 @@ def quality_report(result, sample=None):
         reasons['turbulence'] = 'turbulence_not_recorded'
     sampling = None
     if sample is not None:
-        import numpy as np
         count = int(sample.valid.size)
         valid = int(np.count_nonzero(sample.valid))
         support = getattr(sample, 'support', None)

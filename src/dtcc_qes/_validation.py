@@ -16,6 +16,14 @@ def versioned_mapping(payload, name, *, schema_name=None):
     return fields
 
 
+def construct(factory, fields, label):
+    """factory(**fields), reporting unknown or missing fields as ValueError(f"{label}: ...")."""
+    try:
+        return factory(**fields)
+    except TypeError as error:
+        raise ValueError(f"{label}: {error}") from error
+
+
 def finite_float(value, message) -> float:
     """float(value) for a finite real (not bool) scalar; otherwise ValueError(message)."""
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):

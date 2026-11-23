@@ -17,6 +17,8 @@ from shapely.strtree import STRtree
 from ._grid import cell_centres, uniform_centres
 from .result import WindResult, _solid
 from .vertical_grid import GridPreview, VerticalGrid
+
+_CHUNK = 65536  # points per vectorized shapely query
 from ._validation import real
 
 
@@ -74,9 +76,9 @@ def _raster_labels(fluid, deadline=float('inf')):
 def _component_labels(polygons, xy, deadline):
     labels = np.zeros(len(xy), np.int32)
     tree = STRtree(polygons)
-    for start in range(0, len(xy), 65536):
+    for start in range(0, len(xy), _CHUNK):
         _deadline(deadline)
-        point_index, polygon_index = tree.query(shapely.points(xy[start:start+65536]), predicate='within')
+        point_index, polygon_index = tree.query(shapely.points(xy[start:start+_CHUNK]), predicate='within')
         labels[start+point_index] = polygon_index+1
     return labels
 
@@ -221,9 +223,9 @@ def _slice(polygons, bases, roofs, source_ids, grid, height, points, routes, fla
         xy = np.column_stack((np.tile(grid.x,ny),np.repeat(grid.y,nx))).astype(float)
         physical = _component_labels(components,xy,deadline).reshape(ny,nx)
         inside = np.zeros(len(xy),bool)
-        for start in range(0,len(xy),65536):
+        for start in range(0,len(xy),_CHUNK):
             _deadline(deadline)
-            inside[start:start+65536] = shapely.contains_xy(union,*xy[start:start+65536].T)
+            inside[start:start+_CHUNK] = shapely.contains_xy(union,*xy[start:start+_CHUNK].T)
         if not np.array_equal(inside.reshape(ny,nx),solid):
             row['reason'] = 'mapping_not_reproduced'
             row['mapping_mismatches'] = int(np.count_nonzero(inside.reshape(ny,nx) != solid))

@@ -5,11 +5,12 @@ coordinates use sequential float32 layer accumulation. Automatic settings are
 prototype candidates, pending accuracy/cost validation.
 """
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
 import numpy as np
 from ._grid import MAX_AXIS_CELLS, cell_centres
-from ._validation import real, versioned_mapping
+from ._validation import construct, real, versioned_mapping
 
 GENERATOR_VERSION = "explicit-v1"
 AUTO_GENERATOR_VERSION = "auto-v1-prototype"
@@ -184,14 +185,10 @@ class VerticalGrid:
 
     @classmethod
     def from_dict(cls, payload):
-        from collections.abc import Mapping
         args = versioned_mapping(payload, "vertical_grid", schema_name="vertical-grid")
         mode = args.pop("mode", None)
         if mode == "explicit" and set(args) == {"faces"}:
             return cls.from_faces(args["faces"])
         if mode == "auto" and set(args) == {"settings"} and isinstance(args["settings"], Mapping):
-            try:
-                return cls.auto(**args["settings"])
-            except TypeError as error:
-                raise ValueError(f"Invalid automatic-grid settings: {error}") from error
+            return construct(cls.auto, args["settings"], "Invalid automatic-grid settings")
         raise ValueError("Expected explicit faces or automatic settings without unknown fields")

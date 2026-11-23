@@ -12,8 +12,8 @@ import math
 from types import MappingProxyType
 
 import numpy as np
-from ._log import shifted_log as _shifted_log
-from ._validation import real as _number
+from ._logmath import shifted_log as _shifted_log
+from ._validation import construct, real as _number
 
 __all__ = ["LogProfile", "MeasuredProfile", "PowerLawProfile", "UniformProfile",
            "evaluate", "profile_from_dict", "friction_velocity"]
@@ -91,7 +91,7 @@ class _Profile:
         if not np.isfinite(z).all() or np.any(z < 0):
             raise ValueError("Evaluation heights must be finite and nonnegative")
         with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
-            vectors = self._evaluate(z, self.roughness_length)
+            vectors = self._evaluate(z)
         if not np.isfinite(vectors).all():
             raise ValueError("Evaluated profile velocities must remain finite")
         # A calm roof must have the documented atan2(+0,+0)=0 orientation,
@@ -160,7 +160,7 @@ class LogProfile(_Profile):
         if not 1 < ratio <= limit or np.float32(ratio) <= 1:
             raise ValueError("Reference height and roughness must form a finite float32 log profile")
 
-    def _evaluate(self, z, roughness_length):
+    def _evaluate(self, z):
         ratio = _shifted_log(z, self.roughness_length) / _shifted_log(self.reference_height, self.roughness_length)
         return ratio[..., None] * _vector(self.speed, self.direction)
 
@@ -176,7 +176,7 @@ class UniformProfile(_Profile):
     def __post_init__(self):
         _analytic(self)
 
-    def _evaluate(self, z, roughness_length):
+    def _evaluate(self, z):
         return np.broadcast_to(_vector(self.speed, self.direction), z.shape + (2,)).copy()
 
 
@@ -193,7 +193,7 @@ class PowerLawProfile(_Profile):
         _analytic(self)
         object.__setattr__(self, "exponent", _number(self.exponent, "exponent", positive=True))
 
-    def _evaluate(self, z, roughness_length):
+    def _evaluate(self, z):
         if self.speed == 0:
             return np.zeros(z.shape + (2,), dtype=np.float64)
         return ((z / self.reference_height) ** self.exponent)[..., None] * _vector(self.speed, self.direction)
@@ -274,7 +274,7 @@ class MeasuredProfile(_Profile):
     def from_components(cls, heights, u, v, **kwargs):
         return cls(heights, u=u, v=v, **kwargs)
 
-    def _evaluate(self, z, roughness_length):
+    def _evaluate(self, z):
         if self.below == "error" and np.any(z < self.heights[0]):
             raise ValueError("Profile coverage: evaluation below first measurement; select an explicit below policy")
         if self.above == "error" and np.any(z > self.heights[-1]):
@@ -298,7 +298,7 @@ class MeasuredProfile(_Profile):
         vectors = np.column_stack((self.u, self.v))
         out = (1 - fraction)[..., None] * vectors[lower] + fraction[..., None] * vectors[upper]
         if self.below == "log":
-            roughness = _number(roughness_length, "roughness_length", positive=True)
+            roughness = self.roughness_length
             ratio = _shifted_log(np.minimum(z, heights[0]), roughness) / _shifted_log(heights[0], roughness)
             out = np.where((z < heights[0])[..., None], ratio[..., None] * vectors[0], out)
         return out
@@ -320,10 +320,7 @@ def profile_from_dict(payload):
     classes = {name: cls for cls, name in _PROFILE_CLASSES.items()}
     if not isinstance(kind, str) or kind not in classes:
         raise ValueError("profile kind must be log, measured, power_law or uniform")
-    try:
-        return classes[kind](**args)
-    except TypeError as error:
-        raise ValueError(f"Invalid {kind} profile fields: {error}") from error
+    return construct(classes[kind], args, f"Invalid {kind} profile fields")
 
 
 def _profile_record(profile, heights):

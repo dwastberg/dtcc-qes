@@ -10,7 +10,6 @@ from threading import Lock
 from typing import Literal, NamedTuple
 import numpy as np
 
-from dtcc_core.common import get_python_logger
 from dtcc_core.model import Bounds
 
 from . import _qes, _research
@@ -18,6 +17,7 @@ from ._assembly import _calm_stop, _result_from_native
 from ._assembly import _dtcc_version, _timing_report, _wake_metadata  # noqa: F401  (private API of tools and tests)
 from ._city import extract_city, near_contacts, number, prepare_domain
 from ._grid import cell_centres, spacing_coefficient, uniform_centres
+from ._logging import logger
 from .result import (SamplingSupport, ConvergenceError, SolveDiagnostics, TurbulenceFields, WakeFields, MixingLengthField,
                      WindPointSample, WindResult, WindSample)
 from .turbulence import Turbulence, _resolve_turbulence
@@ -379,7 +379,7 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
         profile_record = prepared.domain["profile"]
         native_condition = _native_condition(profile_record)
         if profile_record["max_turning_deg"] > 45:
-            get_python_logger("dtcc-qes").warning(
+            logger().warning(
                 "Background profile turns %.1f degrees across physical layers (>45 degrees); "
                 "building wakes follow each roof-level direction, including where lower layers turn.",
                 profile_record["max_turning_deg"])
@@ -482,8 +482,9 @@ def _prepare_city(city, profile, grid, terrain, height_policy, *, turbulence=Fal
         raise TypeError("parameterizations must be Parameterizations")
     if terrain is not None and not (isinstance(terrain, str) and terrain == "flat"):
         terrain = number(terrain, "terrain elevation")
-    reference_height = profile.reference_height if profile is not None else 10.
-    roughness_length = profile.roughness_length if profile is not None else .1
+    # Without inflow, plan with the LogProfile defaults.
+    reference_height = profile.reference_height if profile is not None else LogProfile.reference_height
+    roughness_length = profile.roughness_length if profile is not None else LogProfile.roughness_length
     if footprints is not None:
         if not isinstance(footprints, Footprints):
             raise TypeError("footprints must be Footprints or None")
@@ -498,7 +499,7 @@ def _prepare_city(city, profile, grid, terrain, height_policy, *, turbulence=Fal
                                   turbulence=turbulence)
     contacts = near_contacts(geometry, prepared.resolution) if footprints is None else ()
     if contacts:
-        get_python_logger("dtcc-qes").warning(
+        logger().warning(
             "%d building pairs are closer than one grid cell; use Footprints for contact-aware preparation", len(contacts))
         prepared = replace(prepared, near_contacts=contacts,
                            domain=dict(prepared.domain, near_contacts=list(contacts)))
@@ -630,7 +631,7 @@ def _check_solver_inputs(solver, profile, turbulence):
 def _warn_solver_outcome(message, turbulence):
     if turbulence is not None:
         message += "; requested turbulence is screening output based on this mean wind"
-    get_python_logger("dtcc-qes").warning(message)
+    logger().warning(message)
 
 
 def _native_solver(solver):

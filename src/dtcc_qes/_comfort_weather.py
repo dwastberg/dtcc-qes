@@ -154,12 +154,12 @@ def adapt_climate(weather, args):
     if height is None:
         height = 10.0
         warnings.append("Wind measurement height is unknown; assumed 10 m above ground. Station elevation is never used as measurement height.")
-    if not np.isfinite(height) or height <= 0.03 or (heights[1] is not None and heights[1] != height):
+    if not np.isfinite(height) or height <= EXPOSURES["open"] or (heights[1] is not None and heights[1] != height):
         raise ValueError("Wind measurement heights are invalid or inconsistent")
     raw_speeds = speeds.copy()
     # An invalid pair contributes to neither annual nor seasonal statistics.
     speeds[~valid] = np.nan
-    speeds = comfort.log_law_transfer(speeds, height, .03, 10., EXPOSURES[args.exposure],
+    speeds = comfort.log_law_transfer(speeds, height, EXPOSURES["open"], 10., EXPOSURES[args.exposure],
                                      from_law="standard", to_law="shifted")
     rose = np.zeros(16, dtype=int)
     noncalm = valid & (raw_speeds > 0)
@@ -176,7 +176,7 @@ def adapt_climate(weather, args):
         monthly_coverage=monthly, quality_policy="SMHI G only; ERA5 has no quality flags",
         counts=counts, series=metadata, selection=_json_safe(location),
         retrieval_time=weather.attributes.get("retrieval_time"), identity=identity.hexdigest(),
-        transfer=dict(from_height=height, from_roughness=.03, from_law="standard",
+        transfer=dict(from_height=height, from_roughness=EXPOSURES["open"], from_law="standard",
                       to_height=10., to_roughness=EXPOSURES[args.exposure], to_law="shifted",
                       blending_height=60., exposure=args.exposure, height_assumed=heights[0] is None),
         wind_rose=dict(directions=np.arange(0., 360., 22.5).tolist(), counts=rose.tolist(),

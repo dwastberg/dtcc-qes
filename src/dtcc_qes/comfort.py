@@ -22,10 +22,10 @@ from copy import deepcopy
 from typing import NamedTuple
 
 import numpy as np
-from ._log import shifted_log
+from ._logmath import shifted_log
 from ._validation import real as _number
 
-__all__ = ["Rule", "Rating", "Criterion", "ComfortResult", "NEN8100", "CITY_OF_LONDON", "LAWSON_2019", "SCREENING_PEAK_FACTOR",
+__all__ = ["Rule", "Rating", "Criterion", "ComfortResult", "NEN8100", "CITY_OF_LONDON", "LAWSON_2019", "SCREENING_PEAK_FACTOR", "GEM_GUST_RATIO",
            "assess", "assess_results", "exceedance", "speed_at_exceedance", "log_law_transfer", "gust_equivalent_mean"]
 
 SEASONS = {"winter": (12, 1, 2), "spring": (3, 4, 5), "summer": (6, 7, 8), "autumn": (9, 10, 11)}
@@ -42,6 +42,9 @@ SEASONS = {"winter": (12, 1, 2), "spring": (3, 4, 5), "summer": (6, 7, 8), "autu
 # measurements or time-resolved simulations before replacing this constant.
 # Do not equate the QES mixing length with a validated integral length scale.
 SCREENING_PEAK_FACTOR = 3.0
+
+# City of London (2019): gust-equivalent mean = gust speed / 1.85.
+GEM_GUST_RATIO = 1.85
 
 
 class Rule(NamedTuple):
@@ -149,7 +152,7 @@ class ComfortResult:
 
 
 def gust_equivalent_mean(speed, streamwise_std, *, peak_factor: float,
-                         gust_ratio: float = 1.85) -> np.ndarray:
+                         gust_ratio: float = GEM_GUST_RATIO) -> np.ndarray:
     """Estimate GEM as ``(speed + peak_factor * streamwise_std) / gust_ratio``.
 
     Inputs are equal-shape nonnegative speeds/deviations in m/s; NaN propagates.
@@ -288,7 +291,7 @@ def assess(speeds, directions, fields, field_directions, reference_speed, criter
 
 
 def assess_results(results, speeds, directions, criterion=NEN8100, *, height=None,
-                   method="linear", peak_factor=None, gust_ratio=1.85, times=None, speed="vector"):
+                   method="linear", peak_factor=None, gust_ratio=GEM_GUST_RATIO, times=None, speed="vector"):
     """Assess matching wind results using declared references and owned samples.
 
     No exposure transfer is implicit. Mean-only criteria retain run provenance
@@ -406,7 +409,7 @@ def speed_at_exceedance(speeds, directions, fields, field_directions, reference_
     within ``tolerance`` m/s above the exact value. NaN where invalid.
     """
     fraction, tolerance = _number(fraction, "fraction", nonnegative=True), _number(tolerance, "tolerance", positive=True)
-    if not 0 < fraction < 1 or tolerance <= 0:
+    if not 0 < fraction < 1:
         raise ValueError("fraction must be within (0, 1) and tolerance positive")
     hourly = _Hourly(speeds, directions, field_directions)
     ratios = _ratios(fields, hourly.field_directions, reference_speed)

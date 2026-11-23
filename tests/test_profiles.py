@@ -339,10 +339,10 @@ def test_public_preparation_evaluates_one_physical_layer_table(monkeypatch):
     profile = measured()
     original = wind.MeasuredProfile._evaluate
     bulk_queries = []
-    def counted(self, heights, roughness):
+    def counted(self, heights):
         if heights.ndim:
             bulk_queries.append(heights.copy())
-        return original(self, heights, roughness)
+        return original(self, heights)
     monkeypatch.setattr(wind.MeasuredProfile, "_evaluate", counted)
     city, _, grid, _ = city_case(FLAT)
     for operation in (wind.run, wind.preview_grid):

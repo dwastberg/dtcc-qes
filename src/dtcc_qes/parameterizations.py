@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, dataclass
 
-from ._validation import integer, real, versioned_mapping
+from ._validation import construct, integer, real, versioned_mapping
 
 # Highest supported code per model; the native bridge enforces the same ranges
 # (model_inputs.cpp). Field names map to the native ``<name>_flag`` settings.
@@ -94,11 +94,7 @@ class Parameterizations:
 
     @classmethod
     def from_dict(cls, payload):
-        args = versioned_mapping(payload, "parameterizations")
-        try:
-            return cls(**args)
-        except TypeError as error:
-            raise ValueError(f"Invalid parameterizations fields: {error}") from error
+        return construct(cls, versioned_mapping(payload, "parameterizations"), "Invalid parameterizations fields")
 
     def _apply(self, model):
         """Write these settings into a prepared native ModelSettings."""

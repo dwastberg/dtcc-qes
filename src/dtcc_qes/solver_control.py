@@ -1,6 +1,10 @@
 """Bounded execution and versioned, opt-in pedestrian numerical assessment."""
 from dataclasses import asdict, dataclass
+import json
 from typing import Literal
+
+import numpy as np
+
 from ._validation import real as _number, integer as _integer, versioned_mapping
 
 
@@ -184,7 +188,6 @@ class Solver:
             object.__setattr__(self, "max_iterations", _ResolvedInt(20000 if velocity else 1000))
 
     def __post_init__(self):
-        import numpy as np
         self._resolve_rule_defaults()
         if not isinstance(self.precision, str) or self.precision not in ("float32", "float64"):
             raise ValueError("precision must be 'float32' or 'float64'")
@@ -238,7 +241,6 @@ class Solver:
         return "adaptive" if self.policy is not None else "bounded"
 
     def to_dict(self):
-        import json
         fields = asdict(self)
         for name, default in self._OPTIONAL_DEFAULTS.items():
             if fields[name] == default:
