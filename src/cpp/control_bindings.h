@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "control_types.h"
 #include <nanobind/stl/vector.h>
