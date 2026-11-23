@@ -69,10 +69,6 @@ bool Domain::verticallyUniform() const
     [&](float h) { return h == dz_array.front(); });
 }
 
-Domain::Domain(const Vector3Int& domain, const Vector3Float& grid)
-  : Domain(domain[0], domain[1], domain[2], grid[0], grid[1], grid[2])
-{}
-
 
 void Domain::defineVerticalStretching(const float &dz_value)
 {

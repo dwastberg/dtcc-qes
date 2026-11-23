@@ -165,15 +165,6 @@ void TURBWall::set_stairstep_wall_flag(TURBGeneralData *TGD, int cellflag)
   return;
 }
 
-void TURBWall::set_loglaw_stairstep_at_id_cc(WINDSGeneralData *WGD,
-                                             TURBGeneralData *TGD,
-                                             int id_cc,
-                                             int flag2check,
-                                             float z0)
-{
-  return;
-}
-
 void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, TURBGeneralData *TGD)
 {
   auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
@@ -266,70 +257,6 @@ void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, T
     TGD->Gzy[it->cellID] = (0.5 * (WGD->w[it->faceID] + WGD->w[it->faceID + nx * ny])
                             - 0.5 * (WGD->w[it->faceID - nx] + WGD->w[it->faceID - nx + nx * ny]))
                            / dy;
-  }
-
-  return;
-}
-
-void TURBWall::comp_stress_deriv_finitediff_stairstep(WINDSGeneralData *WGD,
-                                                      TURBGeneralData *TGD,
-                                                      const std::vector<float> &tox,
-                                                      const std::vector<float> &toy,
-                                                      const std::vector<float> &toz)
-{
-  auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
-  auto [dx, dy, dz] = WGD->domain.getDomainSize();
-
-  // ## HORIZONTAL WALL
-  // set BC for horizontal wall below the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_below_indices.begin();
-       it != wall_below_indices.end();
-       ++it) {
-    int k = (int)(it->cellID / ((nx - 1) * (ny - 1)));
-    // dtozdz
-    TGD->tmp_dtozdz[it->cellID] = (toz[it->cellID + (nx - 1) * (ny - 1)] - toz[it->cellID])
-                                  / (WGD->domain.z[k + 1] - WGD->domain.z[k]);
-  }
-  // set BC for horizontal wall above the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_above_indices.begin();
-       it != wall_above_indices.end();
-       ++it) {
-    int k = (int)(it->cellID / ((nx - 1) * (ny - 1)));
-    // dtozdz
-    TGD->tmp_dtozdz[it->cellID] = (toz[it->cellID] - toz[it->cellID - (nx - 1) * (ny - 1)])
-                                  / (WGD->domain.z[k + 1] - WGD->domain.z[k]);
-  }
-
-  // ## VERTICAL WALL ALONG X (front/back)
-  // set BC for vertical wall in back of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_back_indices.begin();
-       it != wall_back_indices.end();
-       ++it) {
-    // dtoxdx
-    TGD->tmp_dtoxdx[it->cellID] = (tox[it->cellID + 1] - tox[it->cellID]) / dx;
-  }
-  // set BC for vertical wall in front of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_front_indices.begin();
-       it != wall_front_indices.end();
-       ++it) {
-    // dtoxdx
-    TGD->tmp_dtoxdx[it->cellID] = (toy[it->cellID] - tox[it->cellID - 1]) / dx;
-  }
-
-  // ## VERTICAL WALL ALONG Y (right/left)
-  // set BC for vertical wall right of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_right_indices.begin();
-       it != wall_right_indices.end();
-       ++it) {
-    // dtoydy
-    TGD->tmp_dtoydy[it->cellID] = (toy[it->cellID + (nx - 1)] - toy[it->cellID]) / dy;
-  }
-  // set BC for vertical wall left of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_left_indices.begin();
-       it != wall_left_indices.end();
-       ++it) {
-    // dtoydy
-    TGD->tmp_dtoydy[it->cellID] = (toy[it->cellID] - toy[it->cellID - (nx - 1)]) / dy;
   }
 
   return;

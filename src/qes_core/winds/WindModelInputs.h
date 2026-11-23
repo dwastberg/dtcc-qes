@@ -10,8 +10,6 @@
 
 #include "util/PolygonVertex.h"
 #include "dtcc/api/profile_types.h"
-#include "util/Vector3Float.h"
-#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -73,11 +71,7 @@ struct InflowCondition
 struct TurbulenceConfig
 {
   int methodLocalMixing = 0; /**< 0 height, 1 serial wall distance */
-  std::optional<Vector3Float> sigConst; /**< sigma/u* constants; QES defaults when empty */
-  bool flagNonLocalMixing = false;
-  int buildingWallFlag = 2, terrainWallFlag = 2; /**< 1 log law, 2 finite differences */
   float turbUpperBound = 20.0; /**< cap on stresses and TKE in units of u*^2 */
-  float backgroundMixing = 0.0;
   int verticalStretching = 0; /**< 1 selects the nonuniform vertical derivatives */
   float site_z0 = 0.1; /**< reference roughness when there are no buildings (m) */
   float mixingLengthBound = 0; /**< Blackadar lambda (m); 0 keeps the unbounded kappa d */

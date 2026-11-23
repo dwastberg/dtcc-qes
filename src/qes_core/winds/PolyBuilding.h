@@ -260,19 +260,4 @@ public:
    * @param WGD :document this:
    */
   void rooftop(WINDSGeneralData *WGD) override;
-
-
-
-
-
-
-  /**
-   * Applies the non local mixing length model.
-   * More information: William et al. 2004
-   *
-   * @param WGD
-   * @param TGD
-   * @param bWIDling_id
-   */
-  void NonLocalMixing(WINDSGeneralData *WGD, TURBGeneralData *TGD, int bWIDling_id) override;
 };

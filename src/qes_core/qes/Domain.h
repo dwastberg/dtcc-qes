@@ -4,8 +4,6 @@
 #include <vector>
 
 #include <string>
-#include "util/Vector3Int.h"
-#include "util/Vector3Float.h"
 
 /**
  * \brief Namespace for core components within the QES framework.
@@ -58,22 +56,6 @@ public:
   // Physical layer thicknesses, bottom to top; dz() is their minimum.
   Domain(int nx, int ny, float dx, float dy, const std::vector<float> &dz_layers);
   bool verticallyUniform() const;
-
-  /**
-   * /brief Standard domain constructor.
-   *
-   * The standard domain constructor takes the base level
-   * description for the domain in terms of number of cell in the X,
-   * Y and Z dimensions as arguments (nx, ny, nz). It also takes the
-   * discretization in X, Y and Z dimensions as arguments (dx, dy,
-   * dz).
-   *
-   * Internally, the class will manage this information as a staggered grid.
-   *
-   * @param domain Number of cells in the each dimensions
-   * @param grid Size of cells in the each dimension
-   */
-  Domain(const Vector3Int&, const Vector3Float&);
 
   ~Domain() = default;
 

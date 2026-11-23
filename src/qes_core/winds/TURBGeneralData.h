@@ -62,7 +62,6 @@ class TURBGeneralData
 
 public:
   TURBGeneralData(const TurbulenceConfig &, WINDSGeneralData *);
-  TURBGeneralData(WINDSGeneralData *);
   virtual ~TURBGeneralData()
   {}
 
@@ -85,38 +84,13 @@ public:
   std::size_t getAmbientFloorCells() const noexcept { return ambientFloorCells; }
   float getMixingLengthBound() const noexcept { return mixingLengthBound; }
 
-  void divergenceStress();
   void derivativeVelocity();
 
   // General QES Domain Data
   qes::Domain domain;
 
-  ///@{
-  /** number of cells */
-  // int nx, ny, nz;
-  ///@}
-
-  // long numcell_cent; /**< Total number of cell-centered values in domain */
-  // long numcell_face; /**< Total number of face-centered values in domain */
-
-
-  ///@{
-  /** grid information */
-  // std::vector<float> x, y, z;
-
-  // std::vector<float> x_cc;
-  // std::vector<float> z_face;
-  // std::vector<float> dz_array;
-  ///@}
-
-  // index for fluid cell
-  std::vector<int> icellfluid; /**< :document this: */
-  std::vector<int> iturbflag; /**< :document this: */
-  /*
-    0 - solid object, 1 - fluid
-    2 - stairstep terrain-wall, 3 - cut-cell terrain
-    4 - stairstep building-wall, 5 - cut-cell building
-  */
+  std::vector<int> icellfluid; /**< fluid cells, excluding the domain shell and top layer */
+  std::vector<int> iturbflag; /**< 0 solid, 1 fluid, 2 stair-step terrain wall, 4 stair-step building wall */
 
   ///@{
   /** Velocity gradient tensor */
@@ -143,20 +117,6 @@ public:
   std::vector<float> tzz;
   ///@}
 
-  ///@{
-  /** derivative of the stress */
-  std::vector<float> tmp_dtoxdx;
-  std::vector<float> tmp_dtoydy;
-  std::vector<float> tmp_dtozdz;
-  ///@}
-
-  ///@{
-  /** divergence of the stress */
-  std::vector<float> div_tau_x;
-  std::vector<float> div_tau_y;
-  std::vector<float> div_tau_z;
-  ///@}
-
   std::vector<float> nuT; /**< turbulent viscosity */
   std::vector<double> spectralScale; // Recorded stress scale; 1 where unlimited.
   std::vector<unsigned char> energyCapped; // Early TKE cap fired.
@@ -164,7 +124,6 @@ public:
   std::vector<float> CoEps; /**< dissipation rate */
 
   std::unique_ptr<LocalMixing> localMixing; /**< owned mixing length class */
-  std::vector<double> mixingLengths; /**< distance to the wall */
 
 
   void matMult(const double &A_11,
@@ -210,19 +169,10 @@ protected:
   void getTurbulentViscosity();
   void stressTensor();
 
-  void derivativeStress(const std::vector<float> &,
-                        const std::vector<float> &,
-                        const std::vector<float> &,
-                        std::vector<float> &);
-
-  void addBackgroundMixing();
   void frictionVelocity();
   void boundTurbFields();
 
 private:
-  // cannot have an empty constructor (have to pass in a mesh to build)
-  TURBGeneralData();
-
   void allocateMemory();
   std::array<double, 2> rotationDirection(int i, int j);
   std::size_t rotationFallbackColumns = 0;
@@ -237,22 +187,13 @@ private:
 
   // some constants for turbulent model
   const float vonKar = dtcc_qes::mixing_length_von_karman;
-  float backgroundMixing = 0.0;
 
-  // float dx, dy, dz;
-
-  // input: store here for multiple time instance.
-
-  bool flagUniformZGrid = true; /**< :document this: */
-  bool flagNonLocalMixing = false; /**< :document this: */
-  bool flagCompDivStress = true; /**< :document this: */
+  bool flagUniformZGrid = true; /**< false selects the nonuniform vertical derivatives */
 
   // Mean trubulence quantities
   float z0d = 0, d0d = 0;
   dtcc_qes::ReferenceSampling referenceSampling;
   float zRef = 0, uRef = 0, uStar = 0;
-  float bldgH_mean = 0, bldgH_max = 0;
-  float terrainH_max = 0;
 
   // Turbulence Fields Upper Bound (tij < turbUpperBound*uStar^2)
   float turbUpperBound = 20; /**< Turbulence fields upper bound */

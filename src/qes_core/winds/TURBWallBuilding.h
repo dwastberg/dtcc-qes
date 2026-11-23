@@ -55,34 +55,12 @@
  */
 class TURBWallBuilding : public TURBWall
 {
-protected:
-  void (TURBWallBuilding::*comp_wall_velocity_deriv)(WINDSGeneralData *, TURBGeneralData *);
-  void (TURBWallBuilding::*comp_wall_stress_deriv)(WINDSGeneralData *,
-                                                   TURBGeneralData *,
-                                                   const std::vector<float> &,
-                                                   const std::vector<float> &,
-                                                   const std::vector<float> &);
-
-  void set_loglaw_stairstep(WINDSGeneralData *, TURBGeneralData *);
-
 public:
-  TURBWallBuilding(const TurbulenceConfig &, WINDSGeneralData *, TURBGeneralData *);
-  ~TURBWallBuilding()
-  {}
+  TURBWallBuilding(WINDSGeneralData *, TURBGeneralData *);
 
-  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *);
-  void setWallsStressDeriv(WINDSGeneralData *,
-                           TURBGeneralData *,
-                           const std::vector<float> &,
-                           const std::vector<float> &,
-                           const std::vector<float> &);
+  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) override;
 
 private:
-  TURBWallBuilding()
-  {}
-
   const int icellflag_building = 0;
-
   const int iturbflag_stairstep = 4;
-
 };

@@ -74,29 +74,10 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   // local copies of trubulence parameters
   turbUpperBound = config.turbUpperBound;
 
-  if (config.sigConst) {
-    Vector3Float sigConst;
-    sigConst = *(config.sigConst);
-
-    sigUOrg = sigConst[0];
-    sigVOrg = sigConst[1];
-    sigWOrg = sigConst[2];
-
-    sigUConst = 1.5f * sigUOrg * sigUOrg * cPope * cPope;
-    sigVConst = 1.5f * sigVOrg * sigVOrg * cPope * cPope;
-    sigWConst = 1.5f * sigWOrg * sigWOrg * cPope * cPope;
-  }
-
-  flagNonLocalMixing = config.flagNonLocalMixing;
-  if (flagNonLocalMixing) {
-    qes::log::info() << "[QES-TURB]\t Non-Local mixing for buidlings: ON \n";
-  }
-
   if (config.verticalStretching > 0) {
     flagUniformZGrid = false;
   }
 
-  backgroundMixing = config.backgroundMixing;
   fixedHorizontalSpan = config.fixedHorizontalSpan;
   mixingLengthBound = config.mixingLengthBound;
   ambientHeights = config.inflowTkeHeights;
@@ -112,7 +93,6 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   for (int k = 1; k < domain.nz() - 2; k++) {
     for (int j = 1; j < domain.ny() - 2; j++) {
       for (int i = 1; i < domain.nx() - 2; i++) {
-        // int id = i + j * (nx - 1) + k * (nx - 1) * (ny - 1);
         long id = domain.cell(i, j, k);
         if (m_WGD->icellflag[id] != 0 && m_WGD->icellflag[id] != 2) {
           icellfluid.push_back(id);
@@ -125,9 +105,8 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
 
   // definition of the solid wall for loglaw
   qes::log::info() << "[QES-TURB]\t Defining Solid Walls...\n";
-  wallVec.push_back(std::make_unique<TURBWallBuilding>(config, m_WGD, this));
-  wallVec.push_back(std::make_unique<TURBWallTerrain>(config, m_WGD, this));
-  // qes::log::info() << "\t\t Walls Defined...\n";
+  wallVec.push_back(std::make_unique<TURBWallBuilding>(m_WGD, this));
+  wallVec.push_back(std::make_unique<TURBWallTerrain>(m_WGD, this));
 
   // mixing length
 
@@ -143,8 +122,6 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
 
   localMixing->defineMixingLength(config, m_WGD);
 
-  // make a copy as mixing length will be modify by non-local
-  // (need to be reset at each time instances)
   for (int cellId : icellfluid) {
     Lm[cellId] = vonKar * m_WGD->mixingLengths[cellId];
     // Blackadar (1962): the mixing length saturates at lambda away from walls instead of growing as kappa d.
@@ -156,25 +133,16 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   qes::log::info() << "[QES-TURB]\t Local Mixing Defined: elapsed time: " << mlElapsed.count() << " s\n";
 
   // Caluclating Turbulence quantities (u*,z0,d0) based on morphology of domain.
-  bldgH_mean = 0.0;
-  bldgH_max = 0.0;
-  terrainH_max = 0.0;
   zRef = 0.0;
   uRef = 0.0;
   uStar = 0.0;
 
   qes::log::info() << "[QES-TURB]\t Calculating Morphometric parametrization of trubulence..." << std::endl;
 
-  terrainH_max = 0.0;
-
-  // qes::log::info() << "\t\t max terrain height = "<< terrainH_max << std::endl;
-
   // dtcc-qes: shared float32 morphometric arithmetic; coordinate/scalar only.
   std::vector<float> heights;
   for (const auto *building : m_WGD->allBuildingsV) heights.push_back(building->H);
   const auto reference = dtcc_qes::turbulence_reference(std::move(heights), config.site_z0);
-  bldgH_mean = reference.mean_height;
-  bldgH_max = reference.maximum_height;
   z0d = reference.roughness_length;
   d0d = reference.displacement_height;
   zRef = reference.reference_height;
@@ -190,35 +158,6 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
 }
 
 
-
-TURBGeneralData::TURBGeneralData(WINDSGeneralData *WGD)
-  : domain(WGD->domain)
-{
-  qes::log::info() << "-------------------------------------------------------------------" << std::endl;
-  qes::log::info() << "[QES-TURB]\t Initialization of turbulence model...\n";
-  m_WGD = WGD;
-
-  allocateMemory();
-
-  /*
-     vector containing cell id of fluid cell
-     do not include 1 cell shell around the domain
-     => i=1...nx-2 j=1...ny-2
-     do not include 1 cell layer at the top of the domain
-     => k=1...nz-2
-  */
-  for (int k = 1; k < domain.nz() - 2; k++) {
-    for (int j = 1; j < domain.ny() - 2; j++) {
-      for (int i = 1; i < domain.nx() - 2; i++) {
-        // int id = i + j * (nx - 1) + k * (nx - 1) * (ny - 1);
-        long id = domain.cell(i, j, k);
-        if (m_WGD->icellflag[id] != 0 && m_WGD->icellflag[id] != 2) {
-          icellfluid.push_back(id);
-        }
-      }
-    }
-  }
-}
 
 void TURBGeneralData::allocateMemory()
 {
@@ -259,16 +198,6 @@ void TURBGeneralData::allocateMemory()
   nuT.resize(numcell_cent, 0);
   // qes::log::info() << "\t\t Memory allocation completed.\n";
 
-  // comp of the divergence of the stress tensor
-  tmp_dtoxdx.resize(numcell_cent, 0);
-  tmp_dtoydy.resize(numcell_cent, 0);
-  tmp_dtozdz.resize(numcell_cent, 0);
-
-  // comp of the divergence of the stress tensor
-  div_tau_x.resize(numcell_cent, 0);
-  div_tau_y.resize(numcell_cent, 0);
-  div_tau_z.resize(numcell_cent, 0);
-
 }
 
 
@@ -294,25 +223,8 @@ void TURBGeneralData::run()
   stressTensor();
   // qes::log::info()<<"\t\t Stress Tensor computed."<<std::endl;
 
-  if (flagNonLocalMixing) {
-    qes::log::info() << "[QES-TURB]\t Applying non-local mixing..." << std::endl;
-
-    for (size_t i = 0; i < m_WGD->allBuildingsV.size(); i++) {
-      m_WGD->allBuildingsV[m_WGD->building_id[i]]->NonLocalMixing(m_WGD, this, m_WGD->building_id[i]);
-    }
-    // qes::log::info()<<"\t\t Non-local mixing completed."<<std::endl;
-  }
-
   qes::log::info() << "[QES-TURB]\t Checking Upper Bound of Turbulence Fields..." << std::endl;
   boundTurbFields();
-
-  if (backgroundMixing > 0.0) {
-    addBackgroundMixing();
-  }
-
-  if (flagCompDivStress) {
-    divergenceStress();
-  }
 
   auto EndTime = std::chrono::high_resolution_clock::now();
   std::chrono::duration<double> Elapsed = EndTime - StartTime;
@@ -741,66 +653,6 @@ void TURBGeneralData::matMult(const double &A11,
   C33 = A31 * B13 + A32 * B23 + A33 * B33;
 }
 
-
-void TURBGeneralData::addBackgroundMixing()
-{
-  for (int cellID : icellfluid) {
-    txx[cellID] += backgroundMixing * backgroundMixing;
-    tyy[cellID] += backgroundMixing * backgroundMixing;
-    tzz[cellID] += backgroundMixing * backgroundMixing;
-  }
-}
-
-void TURBGeneralData::divergenceStress()
-{
-  qes::log::info() << "[QES-TURB]\t Computing Divergence of Stess Tensor..." << std::endl;
-
-  // x-comp of the divergence of the stress tensor
-  // div(tau)_x = dtxxdx + dtxydy + dtxzdz
-  derivativeStress(txx, txy, txz, div_tau_x);
-
-  // y-comp of the divergence of the stress tensor
-  // div(tau)_y = dtxzdx + dtyydy + dtyzdz
-  derivativeStress(txy, tyy, tyz, div_tau_y);
-
-  // z-comp of the divergence of the stress tensor
-  // div(tau)_z = dtxzdx + dtyzdy + dtzzdz
-  derivativeStress(txz, tyz, tzz, div_tau_z);
-}
-
-void TURBGeneralData::derivativeStress(const std::vector<float> &tox,
-                                       const std::vector<float> &toy,
-                                       const std::vector<float> &toz,
-                                       std::vector<float> &div_tau_o)
-{
-  // o-comp of the divergence of the stress tensor
-  for (int cellID : icellfluid) {
-    // linearized index
-    auto [i, j, k] = domain.getCellIdx(cellID);
-
-    tmp_dtoxdx[cellID] = (tox[domain.cellAdd(cellID, 1, 0, 0)] - tox[domain.cellAdd(cellID, -1, 0, 0)]) / (2.0f * domain.dx());
-    tmp_dtoydy[cellID] = (toy[domain.cellAdd(cellID, 0, 1, 0)] - toy[domain.cellAdd(cellID, 0, -1, 0)]) / (2.0f * domain.dy());
-
-    if (flagUniformZGrid) {
-      tmp_dtozdz[cellID] = (toz[domain.cellAdd(cellID, 0, 0, 1)] - toz[domain.cellAdd(cellID, 0, 0, -1)])
-                           / (2.0f * domain.dz());
-    } else {
-      tmp_dtozdz[cellID] = ((domain.z[k] - domain.z[k - 1]) / (domain.z[k + 1] - domain.z[k])
-                              * (toz[domain.cellAdd(cellID, 0, 0, 1)] - toz[cellID])
-                            + (domain.z[k + 1] - domain.z[k]) / (domain.z[k] - domain.z[k - 1])
-                                * (toz[cellID] - toz[domain.cellAdd(cellID, 0, 0, -1)]))
-                           / (domain.z[k + 1] - domain.z[k - 1]);
-    }
-  }
-  // correction at the wall
-  for (auto &wall : wallVec) {
-    wall->setWallsStressDeriv(m_WGD, this, tox, toy, toz);
-  }
-  // compute the divergence
-  for (int cellID : icellfluid) {
-    div_tau_o[cellID] = tmp_dtoxdx[cellID] + tmp_dtoydy[cellID] + tmp_dtozdz[cellID];
-  }
-}
 
 void TURBGeneralData::boundTurbFields()
 {

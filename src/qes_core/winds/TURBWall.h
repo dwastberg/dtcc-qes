@@ -65,25 +65,11 @@ public:
   virtual ~TURBWall() = default;
 
   virtual void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) = 0;
-  virtual void setWallsStressDeriv(WINDSGeneralData *,
-                                   TURBGeneralData *,
-                                   const std::vector<float> &,
-                                   const std::vector<float> &,
-                                   const std::vector<float> &) = 0;
 
 protected:
   void get_stairstep_wall_id(WINDSGeneralData *, int);
   void set_stairstep_wall_flag(TURBGeneralData *, int);
-
-  void set_loglaw_stairstep_at_id_cc(WINDSGeneralData *, TURBGeneralData *, int, int, float);
-
-  virtual void set_loglaw_stairstep(WINDSGeneralData *, TURBGeneralData *) = 0;
   void comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *, TURBGeneralData *);
-  void comp_stress_deriv_finitediff_stairstep(WINDSGeneralData *,
-                                              TURBGeneralData *,
-                                              const std::vector<float> &,
-                                              const std::vector<float> &,
-                                              const std::vector<float> &);
 
   // cell
   std::vector<pairCellFaceID> wall_right_indices; /**< Indices of the cells with wall to right boundary condition */
@@ -95,6 +81,4 @@ protected:
 
   // cells above wall (for stair-step methods for Wall BC)
   std::vector<int> stairstep_wall_id;
-
-private:
 };

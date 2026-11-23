@@ -84,10 +84,6 @@ struct CountingWall : TURBWall {
   explicit CountingWall(int &count) : destroyed(count) {}
   ~CountingWall() override { ++destroyed; }
   void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) override {}
-  void setWallsStressDeriv(WINDSGeneralData *, TURBGeneralData *,
-                          const std::vector<float> &, const std::vector<float> &,
-                          const std::vector<float> &) override {}
-  void set_loglaw_stairstep(WINDSGeneralData *, TURBGeneralData *) override {}
 };
 
 void ownership()
@@ -142,8 +138,6 @@ void lifecycle()
     rejects([&] { fixture.construct(); }, "reference height");
   fixture.params.site_z0 = 0.1f;
   require(!fixture.construct()->icellfluid.empty(), "Failed construction damaged the wind geometry");
-  // The existing geometry-only constructor also destroys an empty helper set.
-  TURBGeneralData geometry_only(fixture.data.get());
 }
 
 using Stress = std::array<float, 6>;

@@ -72,11 +72,7 @@ void configure_turbulence(TurbulenceConfig &params, const TurbulenceSettings &se
   // Keep every other model choice at the audited QES defaults.
   params.fixedHorizontalSpan = settings.fixed_horizontal_span;
   params.methodLocalMixing = settings.mixing_length_method;
-  params.sigConst.reset();
-  params.flagNonLocalMixing = false;
-  params.buildingWallFlag = params.terrainWallFlag = 2;
   params.turbUpperBound = 20;
-  params.backgroundMixing = 0;
   // Opt-in inflow consistency (P1b). Validated here so that the solver never sees an invalid table.
   const float bound = settings.mixing_length_bound;
   if (!std::isfinite(bound) || bound < 0)
