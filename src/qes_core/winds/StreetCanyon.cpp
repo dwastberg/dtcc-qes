@@ -96,9 +96,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
   perpendicular_flag.resize(polygonVertices.size(), 0);
   perpendicular_dir.resize(polygonVertices.size(), 0.0);
 
-  u0_h = incident_u;
-  v0_h = incident_v;
-
   // Wind direction of initial velocity at the height of building at the centroid
   useLaterReference();
   if(observe)event("incident",{double(i_building_cent),double(j_building_cent),double(k_end),u0_h,v0_h,upwind_dir,Lr,dx,dy,dxy});

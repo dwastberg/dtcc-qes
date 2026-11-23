@@ -36,6 +36,11 @@
 
 // These take care of the circular reference
 #include "WINDSGeneralData.h"
+#include "canyon_kernel.h"
+#include "CanyonJoin.h"
+#include "CanyonPreflight.h"
+#include "CanyonRoofWriteTrace.h"
+#include "CanyonRoofProtection.h"
 
 /**
  *
@@ -47,11 +52,6 @@
  *
  * @param WGD :document this:
  */
-#include "canyon_kernel.h"
-#include "CanyonJoin.h"
-#include "CanyonPreflight.h"
-#include "CanyonRoofWriteTrace.h"
-#include "CanyonRoofProtection.h"
 
 void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
 {
@@ -122,9 +122,6 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
   valid_face_flag.resize(polygonVertices.size() - 1, false);
   perpendicular_flag.resize(polygonVertices.size() - 1, 0);
   perpendicular_dir.resize(polygonVertices.size() - 1, 0.0);
-
-  u0_h = incident_u;
-  v0_h = incident_v;
 
   // Wind direction of initial velocity at the height of building at the centroid
   useLaterReference();

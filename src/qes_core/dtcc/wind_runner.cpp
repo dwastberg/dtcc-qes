@@ -1,7 +1,6 @@
 #include "wind_runner.h"
 #include "api/canyon_contract.h"
 #include "model_inputs.h"
-#include "divergence.h"
 #include "solver/solver.h"
 #include "solver_control.h"
 #include "pedestrian_policy.h"
