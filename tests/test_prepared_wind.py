@@ -1,7 +1,7 @@
 """Public preparation reuse: exact fresh-run parity, ownership and lifecycle."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import fields, replace
+from dataclasses import replace
 import gc
 import importlib.util
 from pathlib import Path
@@ -16,40 +16,9 @@ from dtcc_qes import _qes, _footprints, comfort, wind
 from fixtures.cases import ONE_BUILDING
 from fixtures.cities import city_case
 from fixtures.footprints import building, city as footprint_city
+from fixtures.prepared import assert_same
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
-
-
-def without_clocks(value):
-    if isinstance(value, dict):
-        return {k: without_clocks(v) for k, v in value.items() if k not in ("timings", "elapsed_seconds")}
-    if isinstance(value, list):
-        return [without_clocks(v) for v in value]
-    return value
-
-
-def assert_same(actual, expected):
-    for name in ("velocity", "cell_flags", "x", "y", "z", "z_faces"):
-        a, b = getattr(actual, name), getattr(expected, name)
-        assert a.dtype == b.dtype and a.shape == b.shape
-        assert a.tobytes() == b.tobytes(), name
-    assert actual.diagnostics == expected.diagnostics
-    assert actual.origin == expected.origin and actual.crs == expected.crs
-    assert actual.resolution == expected.resolution
-    assert without_clocks(actual.metadata) == without_clocks(expected.metadata)
-    assert (actual.turbulence is None) == (expected.turbulence is None)
-    if actual.turbulence is not None:
-        for field in fields(actual.turbulence):
-            a, b = getattr(actual.turbulence, field.name), getattr(expected.turbulence, field.name)
-            if isinstance(a, np.ndarray):
-                assert a.dtype == b.dtype and a.shape == b.shape
-                assert a.tobytes() == b.tobytes(), field.name
-            else:
-                assert a == b, field.name
-    for height in (1.5, 1.75):
-        a, b = actual.sample(height, method="linear"), expected.sample(height, method="linear")
-        for name in ("velocity", "valid", "stress", "stress_valid"):
-            np.testing.assert_array_equal(getattr(a, name), getattr(b, name))
 
 
 @pytest.mark.parametrize("vertical", [None, wind.VerticalGrid.from_faces(np.r_[0, 1, 2, np.arange(4, 42, 2)]),

@@ -13,6 +13,8 @@ from benchmark_prepared_wind import comparable, worthwhile
 from audit_prepared_wind import audit, summarize
 from profile_prepared_wind import instrument
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 
 def test_parity_excludes_checkpoint_clocks_but_keeps_numerics_and_decisions():
     before=dict(fields={'velocity':'a'},control=dict(accepted=True,checkpoint_history=[dict(elapsed_seconds=.2,iteration=25,error=.01)]))

@@ -1,10 +1,9 @@
 """The version recorded in results must be the version the package declares."""
-from pathlib import Path
 import tomllib
 
 import dtcc_qes
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixtures.support import ROOT
 
 
 def test_module_version_matches_pyproject():

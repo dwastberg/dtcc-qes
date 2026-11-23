@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixtures.support import ROOT
 NATIVE = Path(os.environ.get("DTCC_QES_NATIVE_TEST", ROOT / "build/extension/check_safety"))
 
 

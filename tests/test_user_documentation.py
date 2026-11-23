@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from dtcc_qes import wind,comfort
 from fixtures.datasets import source_city,fetched
-from test_comfort_dataset import weather
+from fixtures.weather import weather
 
 ROOT=Path(__file__).resolve().parents[1]
 pytestmark=pytest.mark.usefixtures("dtcc_logger")

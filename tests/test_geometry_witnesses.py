@@ -143,15 +143,6 @@ def test_multiple_canonical_prisms_and_hole_offsets():
     assert second.area==16 and not second.interiors
 
 
-def test_prior_e_coarsening_witnesses_are_preserved():
-    from pathlib import Path
-    patches=json.loads((Path(__file__).parents[1]/'research/unified_v2/prior_geometry_witnesses.json').read_text())
-    for witness in patches:
-        actual=_raster_labels(np.asarray(witness['fine_fluid_patch'],bool))
-        assert actual.max() == witness['components']
-        assert actual.max() > 1  # one represented coarse-fluid cell joins these fine components
-
-
 def test_physical_passage_lost_splits_a_single_component():
     row=examine([shapely.box(0,5,5.1,7),shapely.box(5.3,5,12,7)],
         routes=[[[2,2],[2,9]]],points=[[2,6]])

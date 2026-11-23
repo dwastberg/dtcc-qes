@@ -16,6 +16,8 @@ study=load_tool('generated_pilot', _tools/'run_generated_grid_pilot.py')
 
 from fixtures.generated_grid_pilot import documents
 
+pytestmark = pytest.mark.archive
+
 def test_vertical_pass_never_qualifies_comfort_and_needs_both_extents_and_backends():
     docs,refs=documents()
     result=study.summarize(docs,refs)

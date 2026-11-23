@@ -14,6 +14,8 @@ sys.path.pop(0)
 
 from fixtures.near_wall_validation import patch
 
+pytestmark = pytest.mark.archive
+
 @pytest.mark.parametrize("method", ["centred", "staggered"])
 def test_affine_vector_and_nonuniform_tensor_interpolation(method):
     f = lambda x,y,z: [1+2*x-3*y+.5*z, -x+y+z, 2*x-y-z]

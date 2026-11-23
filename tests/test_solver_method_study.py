@@ -7,6 +7,8 @@ import sys
 import numpy as np
 import pytest
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 TOOLS=Path(__file__).resolve().parents[1]/'tools'
 sys.path.insert(0,str(TOOLS))
 m=load_tool('method_study', TOOLS/'run_solver_method_study.py');pass

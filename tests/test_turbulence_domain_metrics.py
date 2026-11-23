@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 from fixtures.support import load_tool
 
+pytestmark = pytest.mark.archive
+
 
 def test_delta_k_uses_reference_speed_and_peak_uses_comparison_reference():
     module = load_tool(

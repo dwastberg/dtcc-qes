@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from fixtures.vertical_refinement import study
 
+pytestmark = pytest.mark.archive
+
 audit=load_tool('refinement_audit', Path(__file__).parents[1]/'tools/audit_vertical_refinement.py');pass
 
 

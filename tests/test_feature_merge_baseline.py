@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.archive
+
 
 baseline = load_tool("feature_merge_baseline", Path(__file__).parents[1]/"tools/feature_merge_baseline.py")
 

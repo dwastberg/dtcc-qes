@@ -3,6 +3,8 @@ import pytest
 
 from experiments.comfort_streaks.metrics import check_aligned, check_capture, original_ridge, reduction, ridge_share, step_pairs
 
+pytestmark = pytest.mark.archive
+
 
 def test_ridge_uses_complete_windows_and_masked_holes():
     a = np.zeros((16, 24))

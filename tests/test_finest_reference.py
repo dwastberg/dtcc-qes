@@ -7,6 +7,8 @@ from fixtures.vertical_refinement import documents
 
 sys.path.insert(0,str(Path(__file__).parents[1]/'tools'))
 import run_finest_reference as study
+
+pytestmark = pytest.mark.archive
 sys.path.pop(0)
 
 

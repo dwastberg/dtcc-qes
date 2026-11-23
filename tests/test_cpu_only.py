@@ -1,6 +1,5 @@
 """Keep device implementations out until a future backend is explicitly designed."""
 
-from pathlib import Path
 import io
 import tarfile
 import zipfile
@@ -10,7 +9,7 @@ import pytest
 from fixtures.support import load_tool
 
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixtures.support import ROOT
 artifacts = load_tool("cpu_only_artifacts", ROOT / "tools/check_artifacts.py")
 symbols = load_tool("cpu_only_symbols", ROOT / "tools/check_native_symbols.py")
 

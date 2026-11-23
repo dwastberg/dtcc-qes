@@ -18,6 +18,8 @@ controls = load_tool("auto_grid_controls", _tools/"run_auto_grid_controls.py")
 
 from fixtures.auto_grid_controls import document, native_run, worker
 
+pytestmark = pytest.mark.archive
+
 def test_horizontal_collocation_preserves_affine_components():
     axis = np.array([1.5, 2.5, 3.5, 4.5])
     yy, xx = np.meshgrid(axis, axis, indexing="ij")

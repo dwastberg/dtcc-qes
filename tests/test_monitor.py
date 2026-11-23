@@ -1,20 +1,17 @@
 """Native S3 observations versus full finalization and public/study sampling."""
 
-from fixtures.support import load_tool
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import numpy as np
 import pytest
 from dtcc_qes import _qes
 from dtcc_qes.result import SolveDiagnostics, WindResult
 
-ROOT = Path(__file__).resolve().parents[1]
-study = load_tool("monitor_study_collocation", ROOT/"tools/run_auto_grid_controls.py")
+from fixtures.collocation import collocate
+from fixtures.support import ROOT
 
 
 def executable():
@@ -69,7 +66,7 @@ def test_native_monitor_matches_public_planes_and_study_receptors(precision,grid
         plane = result.sample(height,method="linear")
         points = sorted(set([rx,ry]))
         values = [v.tolist() if good else None for v,good in zip(plane.velocity.reshape(-1,3),plane.valid.ravel())]
-        reference = study.collocate(values,x.astype(float),y.astype(float),points)
+        reference = collocate(values,x.astype(float),y.astype(float),points)
         expected = reference[points.index(ry)*len(points)+points.index(rx)]
         assert actual["valid"] == (expected is not None)
         if expected is not None:

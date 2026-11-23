@@ -15,6 +15,8 @@ study = load_tool("precision_verification", _tools/"run_precision_verification.p
 
 from fixtures.precision_verification import precision_document
 
+pytestmark = pytest.mark.archive
+
 def test_precision_prerequisite_requires_all_cases_and_full_tighter_checkpoints():
     doc = precision_document()
     study.require_precision_reference(doc)

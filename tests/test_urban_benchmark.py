@@ -11,6 +11,8 @@ import pytest
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 try:

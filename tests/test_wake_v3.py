@@ -9,15 +9,10 @@ from dtcc_qes import _qes, wind
 from dtcc_qes.profiles import friction_velocity
 from fixtures.footprints import building, city
 from fixtures.specs import pedestrian_solver
+from fixtures.wake import SINGLE, single
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 SPREADING = wind.Parameterizations(wake=3)
-# One 20 x 30 x 20 m building on a 2 m grid: the investigation's wake-edge and direction setup.
-SINGLE = dict(resolution=2.0, bounds=(0, 0, 0, 200, 200, 60), solver=wind.Solver(stop="multiplier_change", max_iterations=400))
-
-
-def single():
-    return city(building("b", box(90, 85, 110, 115), 20.0))
 
 
 def pair():

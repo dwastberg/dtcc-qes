@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.archive
+
 TOOLS=Path(__file__).resolve().parents[1]/'tools'
 study=load_tool('practical_vertical_grid', TOOLS/'run_practical_vertical_grid.py')
 

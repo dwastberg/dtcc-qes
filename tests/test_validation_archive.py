@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.archive
+
 spec = importlib.util.spec_from_file_location(
     "archive_results", Path(__file__).parents[1] / "validation/archive_results.py")
 module = importlib.util.module_from_spec(spec)

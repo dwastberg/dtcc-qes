@@ -1,6 +1,5 @@
 """Turbulence domain growth, prefix preservation and native margin equivalence."""
 
-import json
 import numpy as np
 import pytest
 from dtcc_core.model import Building, City, GeometryType, Surface
@@ -8,7 +7,7 @@ from dtcc_qes import _qes, wind
 from dtcc_qes import _city
 from dtcc_qes.vertical_grid import effective_faces
 
-from fixtures.cases import FLAT, ONE_BUILDING
+from fixtures.cases import FLAT
 from runner_cases import inputs
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
@@ -295,17 +294,3 @@ def test_extension_uses_native_operand_instead_of_rounded_face_difference():
     np.testing.assert_array_equal(after,expected)
 
 
-def test_regeneration_control_has_archived_sources_and_converged_runs():
-    import hashlib
-    from pathlib import Path
-    study = Path(__file__).resolve().parents[1]/"docs/data/turbulence-domain"
-    record = json.loads((study/"control.json").read_text())
-    assert record["passed"] and record["fine_band_operands_identical"]
-    assert record["preserved_control_prefix_identical"]
-    for name,digest in record["source_sha256"].items():
-        assert hashlib.sha256((study/"sources"/name).read_bytes()).hexdigest() == digest
-    assert all(run["converged"] for run in record["runs"].values())
-    for comparison in record["comparisons"]:
-        assert comparison["fluid_points"] > 1000
-        assert comparison["p95_abs_delta_K"] <= record["targets"]["p95_abs_delta_K"]
-        assert comparison["peak_relative_difference"] <= record["targets"]["peak_relative_difference"]

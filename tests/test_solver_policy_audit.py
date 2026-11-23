@@ -1,4 +1,5 @@
 """Portable S7 evidence and failed-support decision replay."""
+import pytest
 from copy import deepcopy
 import hashlib
 import json
@@ -7,6 +8,8 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from audit_solver_policy import audit
 from solver_policy_replay import replay
+
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
 
 EVIDENCE=Path(__file__).resolve().parents[1]/'docs/data/solver-control-s7'
 

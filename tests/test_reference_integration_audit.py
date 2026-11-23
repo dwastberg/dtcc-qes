@@ -5,6 +5,8 @@ import pytest
 from pathlib import Path
 from fixtures.support import load_tool
 
+pytestmark = pytest.mark.archive
+
 compare_impact = load_tool("qualify_reference_integration",
     Path(__file__).parents[1]/"tools/qualify_reference_integration.py").compare_impact
 

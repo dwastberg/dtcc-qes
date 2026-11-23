@@ -1,15 +1,13 @@
 
 from fixtures.support import load_tool
-import importlib.util
 import json
-from pathlib import Path
 import subprocess
 from xml.etree import ElementTree
 
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixtures.support import ROOT
 reference_tool = load_tool("reference_tool", ROOT / "tools/make_reference.py")
 
 

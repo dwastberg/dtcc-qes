@@ -2,15 +2,13 @@
 
 from fixtures.support import load_tool
 
-import importlib.util
 import io
-from pathlib import Path
 import tarfile
 
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixtures.support import ROOT
 harness = load_tool("compare_native_builds", ROOT / "tools/compare_native_builds.py")
 
 

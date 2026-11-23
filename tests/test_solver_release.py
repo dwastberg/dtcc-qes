@@ -11,6 +11,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from audit_solver_release import REQUIRED,validate_summary,verify_manifest,compare_fingerprints
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 
 def valid():
     scope=json.loads((ROOT/'docs/data/solver-control-s9/scope.json').read_text())

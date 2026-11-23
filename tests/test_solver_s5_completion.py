@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.archive
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

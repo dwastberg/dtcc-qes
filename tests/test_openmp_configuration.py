@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixtures.support import ROOT
 pytestmark = pytest.mark.skipif(
     shutil.which("cmake") is None or importlib.util.find_spec("nanobind") is None,
     reason="CMake configuration checks require the native build tools",

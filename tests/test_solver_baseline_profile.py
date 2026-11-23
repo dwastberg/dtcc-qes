@@ -9,6 +9,8 @@ import tarfile
 
 import pytest
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 ROOT = Path(__file__).resolve().parents[1]
 profile = load_tool("solver_baseline_profile", ROOT/"tools/profile_solver_baseline.py")
 

@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 PATH = Path(__file__).resolve().parents[1] / "tools/run_solver_numerics.py"
 module = load_tool("solver_numerics", PATH)
 

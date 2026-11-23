@@ -14,6 +14,8 @@ import pytest
 
 from fixtures.auto_grid_controls import native_run
 
+pytestmark = pytest.mark.archive
+
 _tools = Path(__file__).parents[1]/"tools"
 study = load_tool("horizontal_sensitivity", _tools/"run_horizontal_sensitivity.py")
 

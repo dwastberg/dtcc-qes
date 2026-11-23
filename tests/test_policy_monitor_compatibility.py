@@ -5,6 +5,8 @@ import pytest
 
 from fixtures.support import load_tool
 
+pytestmark = pytest.mark.archive
+
 
 gate = load_tool("check_policy_compatibility", Path(__file__).parents[1] / "tools/check_policy_compatibility.py")
 

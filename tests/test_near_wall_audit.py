@@ -9,6 +9,8 @@ import pytest
 
 from fixtures.near_wall_validation import patch
 
+pytestmark = pytest.mark.archive
+
 audit=load_tool("near_wall_audit", Path(__file__).parents[1]/"tools/audit_near_wall_validation.py")
 
 

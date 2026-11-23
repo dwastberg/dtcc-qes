@@ -127,7 +127,7 @@ def test_owned_exports_and_cache_release():
 @pytest.mark.parametrize("stop", ["velocity", "multiplier_change", "fixed"])
 @pytest.mark.parametrize("method", ["height", "wall_distance"])
 def test_geometry_cache_switches_preserve_capped_production_runs(precision, stop, method):
-    from test_prepared_wind import assert_same
+    from fixtures.prepared import assert_same
 
     source, condition, grid, _ = city_case(ONE_BUILDING)
     profile = condition["profile"].with_direction(225)

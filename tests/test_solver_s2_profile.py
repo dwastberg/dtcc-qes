@@ -8,6 +8,8 @@ import tarfile
 
 import pytest
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 profile = load_tool("profile_solver_s2", ROOT/"tools/profile_solver_s2.py")

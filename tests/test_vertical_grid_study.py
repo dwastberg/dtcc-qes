@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.archive
+
 study = load_tool("vertical_grid_study", Path(__file__).parents[1] / "tools/run_vertical_grid_study.py")
 
 

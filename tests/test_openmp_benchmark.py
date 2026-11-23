@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.archive
+
 TOOLS = Path(__file__).resolve().parents[1] / 'tools'
 benchmark = load_tool('openmp_benchmark', TOOLS / 'benchmark_openmp.py')
 

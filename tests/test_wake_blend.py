@@ -4,7 +4,7 @@ import pytest
 from dtcc_qes import _qes, wind
 from fixtures.geometry import tower_city
 from fixtures.specs import pedestrian_solver
-from test_wake_v3 import SINGLE, single
+from fixtures.wake import SINGLE, single
 
 
 def test_round_trip_and_default():

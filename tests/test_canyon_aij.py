@@ -7,6 +7,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 from aij.metrics import paired_scores
 
+pytestmark = pytest.mark.archive
+
 
 def test_paired_coverage_does_not_reward_dropped_observations():
     result = paired_scores([1.,2.,3.,4.], [1.,2.,np.nan,4.], [1.,2.,3.,5.])

@@ -10,6 +10,8 @@ import pytest
 
 from fixtures.practical_vertical_grid import study
 
+pytestmark = [pytest.mark.archive, pytest.mark.evidence]
+
 ROOT=Path(__file__).resolve().parents[1]/'docs/data/practical-vertical-grid'
 
 

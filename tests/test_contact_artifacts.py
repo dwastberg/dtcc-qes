@@ -15,7 +15,7 @@ from dtcc_qes import _city, wind
 
 contacts = load_tool("contact_artifacts", Path(__file__).parents[1] / "tools/contact_artifacts.py")
 
-pytestmark = pytest.mark.usefixtures("dtcc_logger")
+pytestmark = [pytest.mark.archive, pytest.mark.usefixtures("dtcc_logger")]
 
 
 def args(**overrides):

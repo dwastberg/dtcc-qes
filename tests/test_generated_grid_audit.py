@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from fixtures.generated_grid_pilot import study
 
+pytestmark = pytest.mark.archive
+
 audit=load_tool('pilot_audit', Path(__file__).parents[1]/'tools/audit_generated_grid_pilot.py')
 
 

@@ -11,6 +11,8 @@ import sys
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.archive
+
 
 benchmark = load_tool("turbulence_benchmark", Path(__file__).parents[1]/"tools/run_turbulence_benchmark.py")
 

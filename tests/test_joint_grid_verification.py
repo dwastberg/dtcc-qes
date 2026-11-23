@@ -23,6 +23,8 @@ audit = load_tool("joint_audit", _tools/"audit_joint_grid_verification.py")
 
 from fixtures.joint_grid_verification import joint_documents, manufactured
 
+pytestmark = pytest.mark.archive
+
 def test_matrix_preserves_both_extents_and_fixed_vertical_operands_above_soft_target():
     configs = {f: dict(layers_input=[.5]*128) for f in study.FAMILIES}
     assert len(study.tasks()) == 8

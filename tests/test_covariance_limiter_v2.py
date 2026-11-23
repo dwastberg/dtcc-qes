@@ -1,13 +1,15 @@
 """Float64 independent oracle for the actual research spectral implementation."""
-from pathlib import Path
+import shutil
 import subprocess
 import numpy as np
 import pytest
+from fixtures.support import ROOT
 
-ROOT=Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope='module')
 def probe(tmp_path_factory):
+    if shutil.which('c++') is None:
+        pytest.skip('Needs a C++ compiler on PATH')
     binary=tmp_path_factory.mktemp('limiter')/'probe'
     subprocess.run(['c++','-std=c++17','-O2','-I'+str(ROOT/'src/qes_core'),
         str(ROOT/'tests/native/covariance_limiter_probe.cpp'),'-o',str(binary)],check=True)
