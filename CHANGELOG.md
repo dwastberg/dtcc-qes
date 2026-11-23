@@ -2,18 +2,34 @@
 
 Versions before 0.1.0b2 were not released. Their features (unified `run()` API, solver control and the `pedestrian-v1` policy, turbulence, wind profiles, prepared models) are described in [README.md](README.md) and `docs/`.
 
+Plan and result documents named below (for example `SOLVER_STOP_RULE.md`) are internal records kept with the archived qualification evidence; they are not part of the source distribution.
+
 Every version below changes default results. Each one states what changes, how it was checked, and how to keep the previous behaviour where that is possible. The native identity is the qualified source and arithmetic identity of the build. Adaptive `pedestrian-v1` acceptance needs the build to report it as supported.
 
 ## Unreleased
 
-Native identity `a9bf08ab3142a3403fb932a95c3301d7738a9de16df4e8d1b5c2ab6466933d3e`
+Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca662991`
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
+
+- **Code cleanup for publication; no change to results.**
+  - Python: shared validation, grid, sampling and dataset helpers replace duplicated code; result assembly
+    moved from `wind.py` to `_assembly.py`; research-only solve path isolated in `_research.py`;
+    `check_geometry` added to `wind.__all__`; public modules declare `__all__`.
+  - Native: unreachable inherited QES-Turb paths removed (stress divergence, which was computed on every
+    turbulence run and never read; log-law walls; custom sigma constants; background and non-local
+    mixing), with unused declarations, impossible cell-flag checks and commented-out code. Details in
+    `src/qes_core/PROVENANCE.md`.
+  - Checked: `tools/compare_native_builds.py` is bitwise identical on all 509 cases (OpenMP teams 1/2/4/8
+    and serial) apart from the native identity; the audited-physics fixtures are bitwise unchanged; the 24
+    frozen S7 policy workers give the same fields and decisions as before the cleanup.
+- **Dataset turbulence requests** accept `mixing_length_bound` and `inflow_tke`, so every `Turbulence` spec
+  round-trips through `datasets.qes_wind`.
 
 - **Experimental code-2 wake edges.** `Parameterizations(wake_blend=c)` applies a
   Gaussian lateral spread and smooth downstream transitions. The primary setting
   of 0.072 missed the city comfort and AIJ accuracy gates. Use the default of
-  zero for comfort maps. See [the validation results](WAKE_EDGE_BLEND_RESULTS.md).
+  zero for comfort maps. See the validation results (`WAKE_EDGE_BLEND_RESULTS.md`).
 
 - **Consistent turbulence energy cap.**
   - When raw TKE exceeds `20 u*²`, eddy viscosity is now scaled by the same factor as TKE before the
@@ -118,7 +134,7 @@ predates this release.
 Native identity `e130c2fbf47179923862c037a9a370ec17b91788a01f6719cd282506ba43471a`
 (AppleClang 17 Release, default arithmetic); the build is not qualified for `pedestrian-v1`, as 0.1.0b5.
 
-No default result changes: every default run of the validation cases is bit-identical to 0.1.0b5. Two experimental, opt-in settings of `wind.Parameterizations` are added; both are outside `pedestrian-v1`. Measurements: [diagnostics](experiments/validation/docs/ACCURACY_DIAGNOSTICS.md) and [results](experiments/validation/docs/ACCURACY_RESULTS.md).
+No default result changes: every default run of the validation cases is bit-identical to 0.1.0b5. Two experimental, opt-in settings of `wind.Parameterizations` are added; both are outside `pedestrian-v1`. Measurements: diagnostics (`ACCURACY_DIAGNOSTICS.md`) and results (`ACCURACY_RESULTS.md`).
 
 - **`angle_fade` (degrees, default 0):** the sidewall zone and the upwind cavity fade with angle instead of switching on at 10° from alignment. With `2.5` the largest step of the 2 m field between wind directions one degree apart falls from 0.032 to 0.015 in K (one building, `wake=3`); the AIJ scores do not move. Cell flags keep the switch. See [the angle fade](docs/angle-fade.md).
 - **`tall_buildings` (0 or 1, default 0; needs `wake=3`):** far-wake deficits combine by the root sum of squares, and a building much taller than its neighbours gets a zone of faster air near the ground, from the speed ratios of Reiter (2010); part of the rise is carried as turbulence in `result.wake.tke`. In AIJ Case E the change within 30 m of the new 60 m tower goes from +0.024 to +0.227 (measured +0.262) and the error before construction from +0.176 to +0.093; in Case D the bias goes from −0.120 to −0.033. **It is a scalar-speed model:** at the Case D points where the flow direction is measured, sign errors rise from 5 to 10 of 29. It has no independent test yet. See [tall buildings](docs/tall-buildings.md) for the eight documented limits.
@@ -130,7 +146,7 @@ No default result changes: every default run of the validation cases is bit-iden
 
 Native identity `b69e655c0ca10190b72b95c2c08c3296e0267c3312b1301a83f9dd0268222761`
 (AppleClang 17 Release, default arithmetic). The six corrections replace the
-old behaviour without switches. See [measurements and per-fix comparisons](experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md).
+old behaviour without switches. See measurements and per-fix comparisons (`PHYSICS_BUG_FIX_RESULTS.md`).
 
 - **Upwind cavity angles:** wrap face normals correctly and cover the missing
   angle sector. Rotated-building and opposite-wind tests check initial and solved fields.
@@ -166,7 +182,7 @@ Native identity `31f6d956fecfa24654a34b7ed43941c38876f38b26d0800ca5868e7b54396f8
 ### Fixed
 
 - **Building reference point for concave footprints.** The reference point samples the incident wind and anchors the wind-aligned frame of the wake and canyon parameterizations. For L- and U-shaped buildings and blocks with courtyards, it now stays inside the footprint. The vertex mean is kept when it lies inside, which covers every convex footprint, so results change only for buildings whose vertex mean fell outside.
-  - **Checked** ([FOOTPRINT_REFERENCE_POINT.md](FOOTPRINT_REFERENCE_POINT.md)):
+  - **Checked** (FOOTPRINT_REFERENCE_POINT.md):
     - AIJ Cases A, B and D are bitwise identical.
     - In Case E, pooled scores change by at most 0.0031, and 0.35 % of probe-directions change by more than 0.05 in K.
     - The `wake=3` gates still pass.
@@ -194,7 +210,7 @@ Native identity `bf48ef3f660d09c3c57a8198ceeac13e4ce9511383a119ea2a17714c5de22ab
 ### Changed
 
 - **Exposed-face wake cavities.** With exposed faces, the wake cavity now fits the gap (`canyon_factor`) for every wake code, including the default `wake=2`. Results change in exposed slab gaps and courtyards.
-  - **Checked:** on AIJ Case E, 1.6 % of probe-directions change by more than 0.01 in K and pooled K scores by at most 0.001 ([experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md](experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md)).
+  - **Checked:** on AIJ Case E, 1.6 % of probe-directions change by more than 0.01 in K and pooled K scores by at most 0.001 (experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md).
 
 ## 0.1.0b2 (2026-11-13)
 
@@ -222,7 +238,7 @@ Native identity `1319a43d89ce2abf951c3eae48d8047457049e31c28a9938e10b4722fbcf4bf
   - A field with no buildings needs 125 sweeps instead of one.
   - A calm condition ends on the multiplier rule and records `result.solver["calm_stop"]`.
 
-See [SOLVER_STOP_RULE.md](SOLVER_STOP_RULE.md) and [docs/solver-control.md](docs/solver-control.md).
+See SOLVER_STOP_RULE.md and [docs/solver-control.md](docs/solver-control.md).
 
 ### Added
 
@@ -235,4 +251,4 @@ See [SOLVER_STOP_RULE.md](SOLVER_STOP_RULE.md) and [docs/solver-control.md](docs
 - **Stop rule:** validated on AIJ grids down to 1 m; 0.5 m was not studied.
 - **Platforms:** verified on macOS arm64 with Python 3.14 only.
 - **dtcc-core:** resolved from the git branch `dev/qes-updates` for development; the package metadata does not pin it.
-- **`wake=3`:** opt-in, and outside the `pedestrian-v1` qualification. Switching the default wake or the comfort speed awaits a policy study ([WAKE3_COMFORT_DEFAULT_PLAN.md](WAKE3_COMFORT_DEFAULT_PLAN.md)).
+- **`wake=3`:** opt-in, and outside the `pedestrian-v1` qualification. Switching the default wake or the comfort speed awaits a policy study (WAKE3_COMFORT_DEFAULT_PLAN.md).

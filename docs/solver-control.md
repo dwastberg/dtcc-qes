@@ -37,7 +37,7 @@ Differences from the former default:
 
 Legacy and bounded solves accept three stop rules; the pedestrian-v1 policy
 uses the multiplier rule with its own sweeps and rejects the others, and
-`relaxation` ([plan and evidence](../SOLVER_STOP_RULE.md)).
+`relaxation`.
 
 | `stop` | Ends when | `termination_reason` |
 | --- | --- | --- |
@@ -53,8 +53,7 @@ remaining error as 2·c·r/(1−r). Passes count from the fourth check, so the
 earliest stop is after 125 sweeps. The rounding floor is
 6·ε·max|λ|/(h_min·U_ref), with ε the machine epsilon of the arithmetic; a
 `precision_floor` stop means that the arithmetic cannot certify a smaller
-error, and counts as converged. Study E1 (Cases D and E at 2 m and 1 m,
-`experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md`) found the actual whole-volume error
+error, and counts as converged. Study E1 (AIJ Cases D and E at 2 m and 1 m) found the actual whole-volume error
 at 0.11–0.52 of the estimate at every estimate stop. The history is in
 `result.solver["stop_estimate"]` (values not yet available are None). For
 `"velocity"`, `result.diagnostics.converged` reports the estimate;

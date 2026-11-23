@@ -153,7 +153,6 @@ reference. Arbitrary jets/shear may conflict with its log-law conversion.
 Uncomputed floats and unusable derived statistics remain NaN; raw invalid
 stress tensors are retained. Vertical sampling interpolates the six stress
 components before streamwise projection and preserves invalid contributors.
-See [model and numerical evidence](QES_TURBULENCE.md).
 
 By default the approach-flow k comes only from local shear. It is too low near the ground for wind-tunnel
 inflows, and it grows without bound aloft for non-log profiles; `metadata["turbulence"]["caveats"]` says
@@ -169,7 +168,6 @@ consistent = wind.Turbulence(mixing_length_bound=36.0,           # λ in metres,
 - `inflow_tke` floors QES-Turb's k so that ½ tr(stress) is at least the inflow k at that height. The table
   is interpolated linearly in log height. Give it at the run's inflow speed: it scales with speed squared.
 - `metadata["turbulence"]["inflow_consistency"]` records both options and the number of floored cells.
-- Background and validation are in `TRANSPORT_FIELD_PLAN.md` (P1b).
 
 ## Building parameterizations
 
@@ -205,7 +203,7 @@ carry the same fields. See [the spreading wake](docs/spreading-wake.md).
 across the wind and tapers their downstream transitions. Positive values require
 `wake=2`. The primary experimental value 0.072 comes from a plane mixing-layer
 estimate. It missed the prespecified comfort-map and wind-tunnel accuracy gates.
-Use the default `wake_blend=0` for comfort maps. [Validation results](WAKE_EDGE_BLEND_RESULTS.md)
+Use the default `wake_blend=0` for comfort maps.
 
 `angle_fade` (degrees; experimental, opt-in; default 0) replaces the on/off
 test of the sidewall zone and the upwind cavity at 10° from alignment by a
@@ -226,7 +224,7 @@ building is not reliable with it, and heights must be full-scale metres. See
 `1e-3` of the reference speed, with a grid-dependent SOR factor
 (`relaxation="grid"`), at most 20,000 sweeps and float32 arithmetic. On the AIJ
 cases this takes 150–250 sweeps at 2 m and 325–475 at 1 m
-([study and gates](SOLVER_STOP_RULE.md)). `Solver(stop="multiplier_change")` is
+([stop rules](docs/solver-control.md#stop-rules)). `Solver(stop="multiplier_change")` is
 the former default exactly: tolerance `1e-4` on the multiplier change, at most
 1,000 sweeps, factor 1.78. Stored solver specs without `stop` keep that meaning.
 The velocity estimate is numerical evidence, not a mass residual,
@@ -243,13 +241,10 @@ adaptive = wind.Solver(max_solve_seconds=5, policy="pedestrian-v1",
 ```
 
 A budget plus monitor selects bounded mode; adding `pedestrian-v1` requests
-adaptive assessment. Eligible adaptive runs use method 1.90; other runs use
-1.78. Legacy and bounded runs can opt into another SOR factor
-(`relaxation=1.9`) and into a stop rule on the estimated remaining velocity
-error (`stop="velocity"`, `velocity_tolerance=1e-3` of the reference speed) or
-on fixed work (`stop="fixed"`); see
-[stop rules](docs/solver-control.md#stop-rules-opt-in). These options are not
-yet defaults. Adaptive qualification requires the supported native build, inflow,
+adaptive assessment. Eligible adaptive runs use method 1.90. Legacy and bounded
+runs can choose another SOR factor (`relaxation=1.9`) and stop rule: the
+multiplier change (`stop="multiplier_change"`) or fixed work (`stop="fixed"`);
+see [stop rules](docs/solver-control.md#stop-rules). Adaptive qualification requires the supported native build, inflow,
 precision, grid, geometry, monitor and thread team. `raise_on_failure=True`
 raises for legacy/bounded non-convergence or adaptive unaccepted/not-assessed
 output; known exclusions raise before native preparation. Zero completed
@@ -375,16 +370,11 @@ its direct `wind.run` public-call timer is unavailable.
 
 ## Validation and qualification reports
 
-The [combined plan](COMBINED_FEATURE_PLAN.md) and
-[phase evidence](docs/data/feature-merge/phase7.json) record current gates.
-[Profile integration](docs/wind-profiles-verification.md),
-[precision/grid studies](docs/precision-and-horizontal-verification.md) and
-[solver history](docs/solver-control.md) retain their original scientific scope.
-Frozen S4–S9 reports and `docs/data/*` snapshots are historical evidence; replay
-pinned campaigns from their archived drivers. They do not redefine the current
-API or qualify physical comfort. Native requalification uses the frozen S7
-worker compatibility procedure; the frozen S9 release verifier still requires
-its original source identity.
+[Validation](docs/validation.md) summarizes what has been checked and where the
+evidence is kept. Qualification reports and their data snapshots are historical
+evidence: they do not redefine the current API or qualify physical comfort.
+[Native requalification](docs/solver-control-requalification.md) describes how a
+native change is checked against the frozen solver-policy workers.
 
 ## API migration
 
