@@ -6,4 +6,4 @@ the package also registers ``qes_wind`` and ``qes_wind_comfort`` with DTCC Core.
 
 __version__ = "0.1.0b7"
 
-import dtcc_qes.datasets
+import dtcc_qes.datasets  # noqa: F401  (registers qes_wind and qes_wind_comfort)

@@ -128,9 +128,8 @@ class Solver:
 
     Legacy and bounded solves stop by default when the estimated remaining
     face-velocity error is at most ``velocity_tolerance`` (1e-3) times the
-    reference speed, with a grid-dependent SOR factor and a cap of 20,000 sweeps
-    (SOLVER_STOP_RULE.md, stage 2). ``stop`` chooses the rule: ``"velocity"``
-    (the default), ``"multiplier_change"`` (the former default: ``tolerance`` on
+    reference speed, with a grid-dependent SOR factor and a cap of 20,000
+    sweeps. ``stop`` chooses the rule: ``"velocity"`` (the default), ``"multiplier_change"`` (the former default: ``tolerance`` on
     the Lagrange multiplier change) or ``"fixed"`` (exactly ``max_iterations``
     sweeps, recording the estimate). ``relaxation`` is a number, None (1.78) or
     ``"grid"``: 2 - 16/N for N cells across the shorter horizontal side of the

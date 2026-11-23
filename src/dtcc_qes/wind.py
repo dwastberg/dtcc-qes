@@ -1,6 +1,5 @@
 """Run canonical LOD0 DTCC buildings through the in-memory QES CPU solver."""
 
-from importlib.metadata import distribution
 from copy import deepcopy
 from contextlib import contextmanager
 import time
@@ -8,17 +7,19 @@ import json
 from dataclasses import replace
 import math
 from threading import Lock
-from typing import Literal
+from typing import Literal, NamedTuple
 import numpy as np
 
 from dtcc_core.common import get_python_logger
 from dtcc_core.model import Bounds
 
-from . import __version__, _qes
+from . import _qes, _research
+from ._assembly import _calm_stop, _result_from_native
+from ._assembly import _dtcc_version, _timing_report, _wake_metadata  # noqa: F401  (private API of tools and tests)
 from ._city import extract_city, near_contacts, number, prepare_domain
 from .result import (SamplingSupport, ConvergenceError, SolveDiagnostics, TurbulenceFields, WakeFields, MixingLengthField,
                      WindPointSample, WindResult, WindSample)
-from .turbulence import Turbulence, _resolve_turbulence, _turbulence_metadata
+from .turbulence import Turbulence, _resolve_turbulence
 from .vertical_grid import GridPreview, VerticalGrid
 from .footprints import Footprints
 from .parameterizations import Parameterizations
@@ -26,22 +27,14 @@ from ._validation import integer
 from .solver_control import (Solver, MonitorSpec, Receptor, MassRegion, BudgetExhaustedError,
                              NumericalFailureError, UnacceptedResultError)
 from .profiles import (LogProfile, MeasuredProfile, PowerLawProfile, UniformProfile,
-                       PROFILE_TYPES, profile_from_dict, evaluate, _profile_record,
-                       friction_velocity, INFLOW_TKE_PER_USTAR2, VON_KARMAN)
+                       PROFILE_TYPES, profile_from_dict, evaluate, _profile_record, _pedestrian_sampling)
 
 __all__ = ["run", "prepare", "PreparedWindModel", "preview_grid", "WindResult", "WindSample", "WindPointSample", "SamplingSupport", "GridPreview",
            "SolveDiagnostics", "ConvergenceError", "VerticalGrid", "Turbulence", "TurbulenceFields", "WakeFields", "MixingLengthField",
            "Solver", "MonitorSpec", "Receptor", "MassRegion", "BudgetExhaustedError",
            "NumericalFailureError", "UnacceptedResultError",
            "LogProfile", "MeasuredProfile", "PowerLawProfile", "UniformProfile", "profile_from_dict", "evaluate", "Footprints",
-           "Parameterizations"]
-
-
-def _dtcc_version():
-    installed = distribution("dtcc-core")
-    direct_url = installed.read_text("direct_url.json")
-    details = json.loads(direct_url) if direct_url else {}
-    return dict(version=installed.version, revision=details.get("vcs_info", {}).get("commit_id"))
+           "Parameterizations", "check_geometry"]
 
 
 def run(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformProfile | None = None, *,
@@ -54,112 +47,62 @@ def run(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformP
         height_policy: Literal["measured", "allow_estimated"] = "measured", vertical_grid: VerticalGrid | None = None,
         turbulence: Turbulence | None = None, footprints: Footprints | None = None,
         parameterizations: Parameterizations = Parameterizations()) -> WindResult:
-    """Solve one explicit wind condition without modifying the source city.
+    """Solve one wind condition for a city without modifying the city.
 
-    Supply an immutable profile as the second argument or via ``profile=``.
-    Keyword ``speed=`` and ``direction=`` construct LogProfile with default
-    reference height and roughness. They cannot be combined with a profile.
-    Each profile carries roughness_length for ground and measured lower tails.
-    Measured vectors interpolate in log height by default (physical height is
-    optional); out-of-range evaluation
-    requires an explicit lower tail; the upper default holds the last vector.
-    New profiles are experimental. Turning and turbulence are supported. Profiles
-    initialize the entire background field before building models and correction.
+    Inflow
+        Pass a profile (``LogProfile``, ``MeasuredProfile``, ``PowerLawProfile``
+        or ``UniformProfile``), or ``speed=`` (m/s) and ``direction=``
+        (degrees clockwise from north, the direction the wind comes FROM), which
+        build a ``LogProfile`` with a 10 m reference and 0.1 m roughness. The two
+        forms are mutually exclusive. The profile initializes the whole
+        background field before the building models and the mass-consistent
+        correction. Profiles other than ``LogProfile`` are experimental.
 
-    Speed is in m/s. Direction is clockwise from north and denotes where the
-    wind comes from. Reference height, roughness and cell resolution are metres.
-    With ``vertical_grid=VerticalGrid.from_faces(...)``, resolution sets x/y
-    spacing and the supplied faces set the vertical layers above flat ground.
-    ``VerticalGrid.auto(...)`` generates a provisional geometry-based grid;
-    its policy settings have not yet passed the C2 accuracy/cost study.
-    Nonuniform results retain their coordinates and cannot be exported directly
-    to DTCC's uniform VolumeGrid.
-    Bounds are DTCC Bounds or (xmin, ymin, zmin, xmax, ymax, zmax). A tuple
-    with zmax=None fixes x/y and ground while computing the top using the same
-    wind-only planning and turbulence extension as automatic bounds. Numeric
-    tops and explicit vertical faces remain fixed. Upper edges
-    expand to whole cells horizontally. Automatic vertical grids fit the selected
-    top before native coordinate rounding. Automatic bounds use at least three
-    cells of padding.
-    ``solver=Solver(...)`` owns tolerance, iterations, precision and failure
-    behavior. A budget plus MonitorSpec selects bounded native execution;
-    policy="pedestrian-v1" additionally requests adaptive numerical assessment.
-    Solver() stops on the estimated remaining velocity error (1e-3 of the
-    reference speed, grid-dependent relaxation, at most 20,000 sweeps);
-    Solver(stop="multiplier_change") is the former default. The cooperative budget
-    covers mutex wait, initialization and monitoring, with preparation and final
-    output/turbulence outside the solve budget. A zero-sweep deadline always
-    raises BudgetExhaustedError. Completed-work failures return the available
-    fields with a warning, or raise when solver.raise_on_failure is true.
-    result.solver records the specification, untouched native control record
-    (None in legacy mode) and execution environment separately. Acceptance and
-    legacy multiplier-change convergence remain independent.
+    Geometry
+        The city uses one planar frame in metres. DTCC transforms must be
+        translation-only (absolute, applied once; identity inherits the enclosing
+        frame; conflicts raise). With ``footprints=None`` only single, hole-free,
+        non-touching LOD0 Surfaces are accepted; ``footprints=Footprints(...)``
+        cleans touching, overlapping, multipart and holed footprints into
+        height-preserving solids and records the mapping in metadata. Heights
+        must be measured unless ``height_policy='allow_estimated'``. Ground is
+        flat: without city terrain, consistent footprint bases define it;
+        otherwise pass ``terrain='flat'`` or a numeric elevation. Other city
+        objects are ignored and listed in metadata.
 
-    ``turbulence=Turbulence()`` also returns QES-Turb stresses, TKE, C0*epsilon and
-    mixing lengths. ``Turbulence(mixing_length='wall_distance')`` selects the
-    qualified serial wall method; the provisional default is height. Automatic
-    bounds may grow to provide the reference-height margin. Explicit bounds
-    and faces are checked. Derived streamwise standard deviation and intensity
-    mask uncomputed or invalid covariance and undefined mean directions.
-    This algebraic model has not been validated for pedestrian gusts.
+    Grid
+        ``resolution`` (m) sets the cell size. ``bounds`` are DTCC Bounds or
+        ``(xmin, ymin, zmin, xmax, ymax, zmax)`` in global coordinates; with
+        ``zmax=None`` the top is planned automatically, as are omitted bounds
+        (padding at least three cells). ``vertical_grid=VerticalGrid.from_faces``
+        or ``VerticalGrid.auto()`` sets the vertical layers; nonuniform results
+        cannot be exported to DTCC's uniform VolumeGrid.
 
-    ``footprints=Footprints(...)`` opts into cleaning touching, overlapping,
-    multipart and holed footprints into height-preserving canonical solids.
-    Its default exposure rules suppress parameterizations from hidden walls.
-    Cleaning tolerance is in metres and independent of grid resolution.
-    Source-to-solid mappings and cleaning decisions are recorded in metadata.
+    Models
+        ``solver=Solver(...)`` sets tolerance, iterations, precision, stop rule,
+        budget/monitoring and failure handling; see ``Solver``. A failed solve
+        returns the computed fields with a warning, or raises when
+        ``raise_on_failure`` is true; a zero-sweep deadline always raises
+        ``BudgetExhaustedError``.
+        ``turbulence=Turbulence(...)`` adds QES-Turb stresses, TKE and mixing
+        lengths (algebraic screening, not validated for pedestrian gusts).
+        ``parameterizations=Parameterizations(...)`` selects the empirical
+        building models; non-default values are outside ``pedestrian-v1``.
 
-    ``parameterizations=Parameterizations(...)`` selects the empirical building
-    models (rooftop, upwind cavity, street canyon, wake, high rise, sidewall)
-    and the wall roughness. The defaults are unchanged QES-Winds defaults; any
-    other value is outside ``pedestrian-v1`` (``unqualified_model_settings``).
-    The settings are recorded in ``metadata["model"]``. ``wake=3`` (experimental)
-    adds ``result.wake`` and ``result.scalar_speed()``; its constants and the
-    default inflow turbulence (5.5 u*², u* fitted to the profile up to the
-    domain top) are recorded in ``metadata["wake"]``.
-
-    The input uses one shared planar frame in metres (or an unlabelled local
-    metre frame). With ``footprints=None``, only single, hole-free LOD0 Surfaces
-    are accepted; footprints
-    may not overlap or touch, and building parts are unsupported. Measured
-    heights are required unless ``height_policy='allow_estimated'`` explicitly
-    permits estimates when measurements are absent. Invalid measurements do
-    not fall back to estimates.
-
-    With no city terrain, consistent footprint elevations define flat ground.
-    City terrain or inconsistent bases require explicit ``terrain='flat'``
-    (the bounds' zmin or lowest base) or a numeric ground elevation. Explicit
-    bounds use global coordinates, including any supported input translation.
-
-    DTCC transforms are absolute local-to-global translations. Identity
-    inherits the enclosing frame, repeated equal translations apply once, and
-    conflicting declarations raise. Rotations, scales and shears are rejected.
-    Other city objects are omitted and listed in result metadata.
-
-    Metadata timings nest: public_call_seconds includes city preparation,
-    native execution, output construction and cleanup. Native totals include
-    their phase timers; do not add parents and children. Unavailable native
-    timings are None when the calling path did not measure them.
+    Metadata
+        Settings, provenance and nested timings are recorded in
+        ``result.metadata``. Timings nest: ``public_call_seconds`` includes city
+        preparation, native execution and output; native totals include their
+        phase timers, so do not add parents and children.
     """
     public_started = time.perf_counter()
-    turbulence_spec = _resolve_turbulence(turbulence)
-    if not isinstance(solver, Solver):
-        raise TypeError("solver must be Solver")
-    profile_spec = _resolve_condition(speed, direction, profile)
-    exclusions = _check_solver_inputs(solver, profile_spec, turbulence_spec)
-    if exclusions:
-        _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), turbulence_spec)
-    grid = _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, max_cells,
-                          vertical_grid=vertical_grid)
-    preparation_started = time.perf_counter()
-    geometry, prepared = _prepare_city(city, profile_spec, grid, terrain, height_policy,
-                                        turbulence=turbulence_spec is not None,
-                                        footprints=footprints, parameterizations=parameterizations)
-    preparation_seconds = time.perf_counter() - preparation_started
-    result = _solve_prepared(geometry, prepared, profile_spec, solver, vertical_grid=vertical_grid,
-        turbulence_spec=turbulence_spec, height_policy=height_policy,
-        _known_exclusions=exclusions)
-    result.metadata["timings"]["city_preparation_seconds"] = preparation_seconds
+    request = _prepare_request(city, profile, speed, direction, solver, turbulence, resolution, bounds,
+                               horizontal_padding, vertical_clearance, max_cells, terrain, height_policy,
+                               vertical_grid, footprints, parameterizations)
+    result = _solve_prepared(request.geometry, request.prepared, request.profile, solver,
+        vertical_grid=vertical_grid, turbulence_spec=request.turbulence, height_policy=height_policy,
+        _known_exclusions=request.exclusions)
+    result.metadata["timings"]["city_preparation_seconds"] = request.city_seconds
     result.metadata["timings"]["public_call_seconds"] = time.perf_counter() - public_started
     return result
 
@@ -192,42 +135,78 @@ def prepare(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | Unif
     retain sampled planes instead of full volumes for long direction series.
     """
     started = time.perf_counter()
+    request = _prepare_request(city, profile, speed, direction, solver, turbulence, resolution, bounds,
+                               horizontal_padding, vertical_clearance, max_cells, terrain, height_policy,
+                               vertical_grid, footprints, parameterizations)
+    return _prepared_model(request.geometry, request.prepared, request.profile, solver, vertical_grid,
+                           request.turbulence, height_policy, started, request.city_seconds, request.exclusions)
+
+
+class _Request(NamedTuple):
+    turbulence: Turbulence | None
+    profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformProfile
+    exclusions: list
+    geometry: object
+    prepared: object
+    city_seconds: float
+
+
+def _prepare_request(city, profile, speed, direction, solver, turbulence, resolution, bounds,
+                     horizontal_padding, vertical_clearance, max_cells, terrain, height_policy,
+                     vertical_grid, footprints, parameterizations):
+    """Validate the arguments shared by run and prepare, then prepare the city."""
     turbulence_spec = _resolve_turbulence(turbulence)
     if not isinstance(solver, Solver):
         raise TypeError("solver must be Solver")
     profile_spec = _resolve_condition(speed, direction, profile)
-    exclusions = _check_solver_inputs(solver, profile_spec, turbulence_spec)
-    if exclusions:
-        _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), turbulence_spec)
+    exclusions = _check_and_warn(solver, profile_spec, turbulence_spec)
     grid = _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, max_cells,
                           vertical_grid=vertical_grid)
     city_started = time.perf_counter()
     geometry, prepared = _prepare_city(city, profile_spec, grid, terrain, height_policy,
         turbulence=turbulence_spec is not None, footprints=footprints, parameterizations=parameterizations)
-    city_seconds = time.perf_counter() - city_started
-    return _prepared_model(geometry, prepared, profile_spec, solver, vertical_grid,
-                           turbulence_spec, height_policy, started, city_seconds, exclusions)
+    return _Request(turbulence_spec, profile_spec, exclusions, geometry, prepared,
+                    time.perf_counter() - city_started)
+
+
+def _check_and_warn(solver, profile, turbulence):
+    """Input exclusions for an adaptive solver, warned about once here."""
+    exclusions = _check_solver_inputs(solver, profile, turbulence)
+    if exclusions:
+        _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), turbulence)
+    return exclusions
+
+
+def _check_eligibility(prepared, geometry, solver, turbulence_spec, known_exclusions):
+    """Raise or warn on preflight exclusions; return the exclusions known afterwards."""
+    exclusions = _preflight_eligibility(prepared, geometry, solver, turbulence_spec)["exclusions"]
+    if not exclusions:
+        return known_exclusions
+    if solver.raise_on_failure:
+        raise UnacceptedResultError(None, None, exclusions=exclusions)
+    if not known_exclusions:
+        _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), turbulence_spec)
+    return exclusions
+
+
+def _new_runner(prepared, turbulence_spec):
+    runner = _qes.WindRunner()
+    try:
+        runner.prepare(prepared.grid, prepared.model, **prepared.arrays, dz_layers=prepared.dz_layers,
+                       turbulence=_native_turbulence(turbulence_spec))
+        return runner
+    except BaseException:
+        # A retained exception traceback must not retain a partially built runner.
+        del runner
+        raise
 
 
 def _prepared_model(geometry, prepared, profile_spec, solver, vertical_grid,
                     turbulence_spec, height_policy, started, city_seconds, exclusions=()):
     """Allocate reusable native storage after city/footprint preparation."""
-    eligibility = _preflight_eligibility(prepared, geometry, profile_spec, solver, turbulence_spec)
-    if eligibility["exclusions"]:
-        if solver.raise_on_failure:
-            raise UnacceptedResultError(None, None, exclusions=eligibility["exclusions"])
-        if not exclusions:
-            _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=eligibility["exclusions"])),
-                                 turbulence_spec)
-    runner = _qes.WindRunner()
+    _check_eligibility(prepared, geometry, solver, turbulence_spec, exclusions)
     native_started = time.perf_counter()
-    try:
-        runner.prepare(prepared.grid, prepared.model, **prepared.arrays, dz_layers=prepared.dz_layers,
-                       turbulence=_native_turbulence(turbulence_spec))
-    except BaseException:
-        # A retained exception traceback must not retain a partially built runner.
-        del runner
-        raise
+    runner = _new_runner(prepared, turbulence_spec)
     timings = dict(total_seconds=time.perf_counter() - started,
                    city_preparation_seconds=city_seconds,
                    native_preparation_seconds=time.perf_counter() - native_started)
@@ -362,9 +341,7 @@ class PreparedWindModel:
                                 ("roughness_length", self._roughness_length)):
                 if getattr(profile_spec, name) != value:
                     raise ValueError(f"{name} must match the prepared model; call wind.prepare for new settings")
-            exclusions = _check_solver_inputs(solver, profile_spec, self._turbulence)
-            if exclusions:
-                _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), self._turbulence)
+            exclusions = _check_and_warn(solver, profile_spec, self._turbulence)
             condition_started = time.perf_counter()
             prepared = replace(self._prepared, domain=deepcopy(self._prepared.domain))
             _prepare_profile(prepared, profile_spec)
@@ -408,24 +385,13 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
         native_solver = _native_solver(solver)
         if _calm_stop(solver, profile_record):
             native_solver.stop_rule = "multiplier_change"
-        eligibility = _preflight_eligibility(prepared,geometry,profile,solver,turbulence_spec)
-        if eligibility["exclusions"]:
-            if solver.raise_on_failure:
-                raise UnacceptedResultError(None,None,exclusions=eligibility["exclusions"])
-            if not _known_exclusions:
-                _warn_solver_outcome(str(UnacceptedResultError(None,None,exclusions=eligibility["exclusions"])),turbulence_spec)
-            _known_exclusions = eligibility["exclusions"]
-        runner = _qes.WindRunner() if _runner is None else _runner
-        if _runner is None:
-            runner.prepare(prepared.grid, prepared.model, **prepared.arrays, dz_layers=prepared.dz_layers,
-                           turbulence=_native_turbulence(turbulence_spec))
-        control_options = {} if solver.mode == "legacy" else {"control":solver._native(prepared.origin, geometry.crs)}
+        _known_exclusions = _check_eligibility(prepared, geometry, solver, turbulence_spec, _known_exclusions)
+        runner = _new_runner(prepared, turbulence_spec) if _runner is None else _runner
         if _experiment is None:
+            control_options = {} if solver.mode == "legacy" else {"control":solver._native(prepared.origin, geometry.crs)}
             native = runner.solve(native_condition, native_solver, **control_options)
         else:
-            if solver.mode != "legacy":
-                raise ValueError("Research settings require an unqualified legacy solver")
-            native = runner._solve_experiment(native_condition, native_solver, **_experiment)
+            native = _research.solve(runner, native_condition, native_solver, solver, _experiment)
     finally:
         # Arrays already own their storage. A retained Python exception's
         # traceback must not retain the much larger prepared native domain.
@@ -448,109 +414,6 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
     return _result_from_native(native, diagnostics, geometry, prepared, solver,
         vertical_grid=vertical_grid, turbulence_spec=turbulence_spec,
         height_policy=height_policy, experimental=_experiment is not None)
-
-
-def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
-                        vertical_grid, turbulence_spec, height_policy, experimental):
-    """Assemble owned fields and provenance after execution/failure handling."""
-    profile_record = prepared.domain["profile"]
-    record = native.get("control")
-    model_names = ("wall_roughness", "rooftop_flag", "upwind_cavity_flag", "street_canyon_flag",
-                   "street_intersection_flag", "wake_flag", "high_rise_flag", "sidewall_flag", "angle_fade", "wake_blend",
-                   "tall_buildings_flag")
-    metadata = dict(
-        divergence_diagnostic=dict(unit="s^-1", norm="volume-weighted RMS and maximum",
-            lateral_boundary_cells="excluded", last_solved_band="reported separately",
-            highest_physical_layer="unassessed"),
-        domain=prepared.domain, terrain=prepared.terrain,
-        height_policy=height_policy, ignored_city_objects=geometry.ignored_objects,
-        model=dict(backend=_qes.cpu_backend, log_law_flag=0, mesh_type_flag=0, halo_x=0, halo_y=0,
-                   vertical_stretching=0 if vertical_grid is None else 1,
-                   boundary_layer=profile_record["boundary_layer"], sensor=(prepared.model.sensor_x, prepared.model.sensor_y),
-                   timestamp="2020-01-01T00:00:00", **{name: getattr(prepared.model, name) for name in model_names},
-                   parameterizations=Parameterizations._from_model(prepared.model).to_dict()),
-        versions=dict(dtcc_qes=__version__, qes=dict(version=_qes.qes_version, revision=_qes.qes_revision),
-                      dtcc_core=_dtcc_version(), native_build=dict(compiler_id=_qes.compiler_id,
-                          compiler_version=_qes.compiler_version, build_type=_qes.build_type,
-                          openmp_enabled=_qes.openmp_enabled, fp_contract=_qes.fp_contract,
-                          solver_policy_build_supported=_qes.solver_policy_build_supported)),
-        buildings=[dict(native_id=i, source_id=source_id, height=height, height_source=source,
-                        original_base_range=base_range, redundant_vertices_removed=removed)
-                   for i, (source_id, height, source, base_range, removed) in enumerate(zip(
-                       geometry.source_ids, geometry.heights, geometry.height_sources,
-                       geometry.base_ranges, geometry.removed_vertices))],
-        simplifications=["LOD0 footprints extruded to constant heights", "flat ground",
-                         "stair-step cells" if vertical_grid is None else
-                         f"stair-step cells with {'automatic' if vertical_grid.mode == 'auto' else 'explicit'} vertical layers"],
-        transform_policy="absolute translations applied once; identity inherits enclosing frame",
-        coordinates="local metres; add origin to recover the input global frame",
-        dtcc_cell_order="y, x, z fastest (VolumeGrid.coordinates meshgrid xy)",
-    )
-    if prepared.footprints is not None:
-        final = prepared.footprints
-        metadata["footprints"] = final.metadata
-        metadata["solids"] = final.metadata["solids"]
-        metadata["buildings"] = [dict(row)
-            for row in final.metadata["buildings"]]
-        metadata["model"].update(exposed_faces=prepared.model.exposed_faces,
-            building_geometry="canonical-prisms-v1", exposure_rule="initial-mask-normal-dda-v1")
-    if prepared.near_contacts:
-        metadata["near_contacts"] = list(prepared.near_contacts)
-    metadata["profile"] = profile_record
-    if experimental:
-        metadata["experiment"] = native["experiment"]
-        metadata["physical_model_identity"] = "protected-canyon-v1"
-    turbulence_fields = None
-    metadata["solver"] = dict(spec=solver.to_dict(), record=record,
-        environment=dict(precision=solver.precision, backend=_qes.cpu_backend,
-            sweep_order=_qes.cpu_sweep_order, native_build=dict(metadata["versions"]["native_build"]),
-            source_revision=_qes.qes_revision, shape=list(native["cell_flags"].shape)))
-    if "stop_estimate" in native:
-        metadata["solver"]["stop_estimate"] = native["stop_estimate"]
-    if "relaxation" in native:
-        metadata["solver"]["relaxation"] = native["relaxation"]
-    if _calm_stop(solver, prepared.domain["profile"]):
-        metadata["solver"]["calm_stop"] = "multiplier_change"
-    metadata["timings"] = _timing_report(record,native.get("timings"))
-    if turbulence_spec is not None:
-        fields = native["turbulence"]
-        turbulence_fields = TurbulenceFields(stress=fields["stress"],tke=fields["tke"],co_eps=fields["co_eps"],
-            mixing_length=fields["mixing_length"],computed=fields["state"] > 0,capped=fields["state"] == 2,
-            stress_valid=fields["stress_valid"].astype(bool),friction_velocity=fields["friction_velocity"],
-            reference_speed=fields["reference_speed"],reference_height=fields["reference_height"],
-            roughness_length=fields["roughness_length"],displacement_height=fields["displacement_height"])
-        metadata["turbulence"] = _turbulence_metadata(turbulence_spec,fields,prepared.domain["turbulence"],
-                                                    native["velocity"],bool(geometry.heights))
-        if profile_record["kind"] != "log":
-            metadata["turbulence"]["caveats"] = list(profile_record["caveats"])
-    wake_fields = None
-    if "wake_deficit" in native:
-        wake_fields = WakeFields(deficit=native["wake_deficit"], tke=native["wake_tke"])
-        metadata["wake"] = _wake_metadata(profile_record, native)
-    return WindResult(native["velocity"], native["x"], native["y"], native["z"], native["cell_flags"],
-                      prepared.origin, geometry.crs, prepared.resolution, diagnostics, metadata,
-                      z_faces=native["z_faces"],turbulence=turbulence_fields, wake=wake_fields)
-
-
-def _wake_metadata(profile_record, native):
-    """Constants of the spreading wake and the default inflow TKE (WAKE_UPDATE_V2.md, 3.1 and 3.4)."""
-    profile = profile_from_dict(profile_record["requested"])
-    top = float(native["z_faces"][-1])
-    try:
-        fit = friction_velocity(profile, top, bottom=1.0)
-    except ValueError:
-        # A measured profile without a lower tail is only defined from its
-        # first table height; every cell centre is inside it.
-        fit = friction_velocity(profile, top, bottom=float(native["z"][0]))
-    ustar = fit["friction_velocity"]
-    return dict(model="spreading-v1", constants=dict(_qes.spreading_wake_constants),
-                fields=dict(deficit="max over buildings of G, the four horizontal faces averaged",
-                            tke="turbulence * max over buildings of U_H^2 G (m^2/s^2), the two u faces averaged"),
-                scalar_speed="sqrt(|u|^2 + 2 k), k = k_inflow (1 - D)^2 + k_w",
-                inflow_tke=dict(value=INFLOW_TKE_PER_USTAR2 * ustar ** 2, per_ustar2=INFLOW_TKE_PER_USTAR2,
-                                friction_velocity=ustar, source=fit["source"], von_karman=VON_KARMAN,
-                                fit_window=None if fit["window"] is None else list(fit["window"]),
-                                roughness_length=fit["roughness_length"]))
 
 
 def preview_grid(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformProfile | None = None, *,
@@ -608,7 +471,7 @@ def preview_grid(city, profile: LogProfile | MeasuredProfile | PowerLawProfile |
                        (np.arange(ny, dtype=np.float32) + np.float32(0.5)) * spacing,
                        np.float32(0.5) * (faces[:-1] + faces[1:]), faces, solver_dz,
                        prepared.origin, geometry.crs, prepared.resolution, prepared.domain, prepared.terrain,
-                       None if solver is None else _preflight_eligibility(prepared,geometry,profile_spec,solver,turbulence_spec))
+                       None if solver is None else _preflight_eligibility(prepared,geometry,solver,turbulence_spec))
 
 
 def _prepare_city(city, profile, grid, terrain, height_policy, *, turbulence=False, footprints=None,
@@ -669,7 +532,6 @@ def _prepare_profile(prepared, profile):
             raise
     vertical = prepared.domain["vertical_grid"]
     if vertical["mode"] == "auto":
-        from .profiles import _pedestrian_sampling
         centres = _layer_heights(prepared) if heights is None else heights
         vertical["pedestrian_sampling"] = _pedestrian_sampling(profile, centres,
             vertical["requested_settings"]["pedestrian_height"], prepared.domain["profile"])
@@ -750,7 +612,7 @@ def _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, m
                                 for i, value in enumerate(coordinates))
         except TypeError as error:
             raise ValueError("bounds must contain six finite coordinates") from error
-        if len(coordinates) != 6 or any(coordinates[i + 3] is not None and coordinates[i + 3] <= coordinates[i] for i in range(3)):
+        if any(coordinates[i + 3] is not None and coordinates[i + 3] <= coordinates[i] for i in range(3)):
             raise ValueError("bounds must be (xmin, ymin, zmin, xmax, ymax, zmax) with positive extents")
         bounds = coordinates
     return dict(**values, bounds=bounds, max_cells=max_cells, vertical_grid=vertical_grid)
@@ -773,26 +635,6 @@ def _warn_solver_outcome(message, turbulence):
     if turbulence is not None:
         message += "; requested turbulence is screening output based on this mean wind"
     get_python_logger("dtcc-qes").warning(message)
-
-
-def _timing_report(record,native_timings=None):
-    """Report nested scopes without inventing unavailable native measurements.
-
-    Public-call time belongs to wind.run, including validation, preparation,
-    output construction and cleanup. City preparation includes profile/grid
-    resolution. Native totals include native phase children: do not sum them.
-    Paths bypassing wind.run leave its public-call measurement unavailable.
-    """
-    return dict(public_call_seconds=None, city_preparation_seconds=None,
-        native=deepcopy(record["timings"] if record is not None else native_timings),
-        scopes=dict(public_call="wind.run: validation, city preparation, native execution, output and cleanup",
-            city_preparation="geometry, domain planning and profile preparation; nested in public_call",
-            native="native totals contain phase timers; do not add parent totals and children"))
-
-
-def _calm_stop(solver, profile_record):
-    """A calm condition has no velocity scale; its zero field ends on the multiplier rule."""
-    return solver.stop == "velocity" and not profile_record["reference"]["speed"] > 0
 
 
 def _native_solver(solver):
@@ -819,7 +661,7 @@ def _native_turbulence(turbulence):
     return settings
 
 
-def _preflight_eligibility(prepared,geometry,profile,solver,turbulence):
+def _preflight_eligibility(prepared,geometry,solver,turbulence):
     view=dict(mode=solver.mode,policy=solver.policy,exclusions=[],pending_runtime_checks=[])
     if solver.mode!="adaptive":
         return view
@@ -830,5 +672,5 @@ def _preflight_eligibility(prepared,geometry,profile,solver,turbulence):
     return view
 
 
-# Imported lazily by callers; no geometry work is done by run/preview_grid.
-from .geometry import check_geometry
+# Imported last: geometry imports this module lazily. No geometry work is done by run/preview_grid.
+from .geometry import check_geometry  # noqa: E402
