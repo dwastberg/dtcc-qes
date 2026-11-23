@@ -13,6 +13,9 @@ from ._grid import nearest_index, uniform_faces
 from ._statistics import _stress_validity, _velocity_magnitude, _streamwise_std, _turbulence_intensity, _physical_k
 from ._validation import finite_float
 
+__all__ = ["WindResult", "WindSample", "WindPointSample", "SamplingSupport", "SolveDiagnostics",
+           "ConvergenceError", "TurbulenceFields", "WakeFields", "MixingLengthField"]
+
 WIND_BASIS = ("execution", "legacy_converged", "assessment", "assessment_scope")
 """Solver qualification keys that turbulence output inherits from its mean wind."""
 

@@ -5,6 +5,8 @@ from typing import Literal
 
 from ._city import number
 
+__all__ = ["Footprints"]
+
 
 @dataclass(frozen=True)
 class Footprints:

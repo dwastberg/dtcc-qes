@@ -18,6 +18,8 @@ from ._grid import cell_centres, uniform_centres
 from .result import WindResult, _solid
 from .vertical_grid import GridPreview, VerticalGrid
 
+__all__ = ["GeometryReport", "check_geometry"]
+
 _CHUNK = 65536  # points per vectorized shapely query
 from ._validation import real
 

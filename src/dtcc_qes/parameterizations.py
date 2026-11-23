@@ -2,6 +2,8 @@
 
 from dataclasses import asdict, dataclass
 
+__all__ = ["Parameterizations"]
+
 from ._validation import construct, integer, real, versioned_mapping
 
 # Highest supported code per model; the native bridge enforces the same ranges
@@ -43,8 +45,7 @@ class Parameterizations:
     of its aligned direction, so a whole zone appears between two wind
     directions. With a half-width h the zone has full strength up to 10 - h
     degrees and fades to nothing at 10 + h. ``0`` keeps the switch; ``2.5`` is
-    the validated value (``experiments/validation/docs/ACCURACY_RESULTS.md``). Cell flags keep the
-    switch.
+    the validated value (``docs/angle-fade.md``). Cell flags keep the switch.
 
     ``tall_buildings=1`` (experimental, needs ``wake=3``) adds two things that
     belong together. Far-wake deficits combine by the root sum of squares

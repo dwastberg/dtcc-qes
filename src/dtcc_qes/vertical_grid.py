@@ -12,6 +12,8 @@ import numpy as np
 from ._grid import MAX_AXIS_CELLS, cell_centres
 from ._validation import construct, real, versioned_mapping
 
+__all__ = ["VerticalGrid", "GridPreview"]
+
 GENERATOR_VERSION = "explicit-v1"
 AUTO_GENERATOR_VERSION = "auto-v1-prototype"
 

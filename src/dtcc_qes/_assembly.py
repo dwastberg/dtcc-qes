@@ -100,7 +100,7 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
 
 
 def _wake_metadata(profile_record, native):
-    """Constants of the spreading wake and the default inflow TKE (WAKE_UPDATE_V2.md, 3.1 and 3.4)."""
+    """Constants of the spreading wake and the default inflow TKE (docs/spreading-wake.md)."""
     profile = profile_from_dict(profile_record["requested"])
     top = float(native["z_faces"][-1])
     try:

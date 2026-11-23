@@ -442,7 +442,7 @@ def _pedestrian_sampling(profile, centres, height, record):
     return out
 
 
-# Inflow turbulence for the spreading wake's scalar speed (WAKE_UPDATE_V2.md, section 3.4).
+# Inflow turbulence for the spreading wake's scalar speed (docs/spreading-wake.md).
 VON_KARMAN = 0.4
 # k = 5.5 u*²: neutral surface-layer sigma_u, sigma_v, sigma_w = 2.4, 1.9, 1.25 u*.
 INFLOW_TKE_PER_USTAR2 = 5.5

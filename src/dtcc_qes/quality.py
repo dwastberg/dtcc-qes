@@ -8,6 +8,8 @@ from numbers import Real
 import numpy as np
 
 
+__all__ = ["QualityReport", "quality_report"]
+
 PHYSICAL_K_DEFINITION = ('Half the final covariance trace on computed, currently valid fluid; '
     'unusable NaN; calm zero valid; tolerance-accepted negative energy clamped to zero')
 

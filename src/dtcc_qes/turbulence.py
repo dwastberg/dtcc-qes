@@ -10,6 +10,8 @@ import numpy as np
 from ._validation import construct, finite_float, versioned_mapping
 from ._statistics import _STRESS_RELATIVE_TOLERANCE, _velocity_magnitude
 
+__all__ = ["Turbulence", "HorizontalGradient", "NUMERICS_VERSION"]
+
 HorizontalGradient = Literal["local", "fixed_8m"]
 NUMERICS_VERSION = "dtcc-qes-turbulence-v4"
 
@@ -27,12 +29,12 @@ class Turbulence:
     validation against observations remains outstanding.
 
     Two options make the approach-flow turbulence consistent with the inflow
-    (experimental; ``TRANSPORT_FIELD_PLAN.md`` P1b). Both are off by default, and
+    (experimental). Both are off by default, and
     the defaults are bit-identical to earlier releases. Without them, QES-Turb's
     k comes only from local shear with the mixing length κ d: in wind-tunnel
     approach flows it is 0.2-0.3 of the inflow k near the ground (validation
     P1a, AIJ Cases D and E), and for a non-log profile it grows with height (16
-    times the inflow k at 90 m in AIJ Case A; ``OPENFOAM_RESULTS_PLAN.md``).
+    times the inflow k at 90 m in AIJ Case A).
 
     ``mixing_length_bound`` (λ, metres) bounds the local mixing length in the
     Blackadar (1962) form κ d / (1 + κ d / λ), so it saturates at λ away from
