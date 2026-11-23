@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "pedestrian_policy.h"
 #include "api/build_info.h"
 #include "pedestrian_qualification.h"

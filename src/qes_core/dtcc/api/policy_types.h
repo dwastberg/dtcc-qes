@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@ inline std::string sor_method_id(double relaxation) {
   }
   return std::string("s5c-rb-sor-float-omega-v1-omega-") + digits;
 }
-// Grid-dependent relaxation (SOLVER_STOP_RULE.md, decision D7): 2 - 16/N for N
+// Grid-dependent relaxation (docs/solver-control.md): 2 - 16/N for N
 // physical cells across the shorter horizontal side, clipped to [1.78, 1.98] and
 // rounded to 0.001. Fitted on study E1, where the fastest velocity-rule stops
 // were at 1.93-1.95 for N = 250-290 and at 1.97 for N = 500-580; the upper clip

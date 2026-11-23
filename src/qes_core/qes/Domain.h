@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Derived from QES-Winds (University of Utah, University of Minnesota Duluth); see src/qes_core/PROVENANCE.md.
 #pragma once
 
 #include <tuple>

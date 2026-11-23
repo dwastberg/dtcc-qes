@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
 // Bridge only: bindings include the QES-free wind_config.h instead.

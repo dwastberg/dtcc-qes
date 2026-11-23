@@ -1,4 +1,5 @@
-// QES-derived mass-consistency solver; GPL-3.0-or-later. See cpu_float32.cpp
+// SPDX-License-Identifier: GPL-3.0-only
+// QES-derived mass-consistency solver; GPL-3.0-only. See cpu_float32.cpp
 // for the original University of Utah / Minnesota Duluth contributor notices.
 #pragma once
 
@@ -25,7 +26,7 @@ enum class Termination { None, LegacyTolerance, IterationLimit, FixedBudget, Vel
 
 constexpr SweepOrder default_order() { return SweepOrder::RedBlack; }
 
-// Remaining-velocity-error estimate (SOLVER_STOP_RULE.md 3.1). Every interval
+// Remaining-velocity-error estimate (docs/solver-control.md, stop rules). Every interval
 // sweeps, the largest velocity change over the block is measured on the faces
 // the solver corrects, relative to the reference speed. r is the larger of the
 // last two block-to-block ratios, so a contraction that still rises during the
@@ -46,7 +47,7 @@ struct EstimateCheck {
 };
 inline constexpr double estimate_contraction_limit = 0.99;
 inline constexpr double estimate_safety_factor = 2;
-// Study E1 (validation/SOLVER_STOP_RULE_RESULTS.md): factor 4 delayed floor stops at fast relaxations on
+// Stop-rule study E1: factor 4 delayed floor stops at fast relaxations on
 // 1 m grids; the estimate fell short only at the third and fourth checks, so passes count from the fourth.
 inline constexpr double estimate_floor_factor = 6;
 inline constexpr int estimate_required_passes = 2, estimate_first_counted_check = 4;

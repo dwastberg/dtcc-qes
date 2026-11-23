@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "solver_control.h"
 #include "api/build_info.h"
 #include "util/QESException.h"

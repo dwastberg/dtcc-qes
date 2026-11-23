@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
 // QES-free numerical contract shared by extraction and derived statistics.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Private observational capture. No physical options or acceptance policy.
 #include <array>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "divergence.h"
 #include "winds/WINDSGeneralData.h"
 #include "solver/mass_diagnostics.h"

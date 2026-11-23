@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Complete eligibility decision before any overlay write.
 #pragma once
 namespace {

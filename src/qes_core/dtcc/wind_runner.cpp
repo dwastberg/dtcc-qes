@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "wind_runner.h"
 #include "api/canyon_contract.h"
 #include "model_inputs.h"

@@ -1,4 +1,5 @@
-// QES-derived workspace and phase driver; GPL-3.0-or-later.
+// SPDX-License-Identifier: GPL-3.0-only
+// QES-derived workspace and phase driver; GPL-3.0-only.
 #include "solver.h"
 #include "mass_diagnostics.h"
 #include "winds/WINDSGeneralData.h"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Bitwise W preservation over the complete native face field, including ghosts.
 #include <cstring>
 void joint_horizontal_W_audit(WINDSGeneralData *data,const std::vector<float>& before)

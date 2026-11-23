@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Native boundary for coordinate-only policy queries; no QES/field storage.
 #include "wind_config.h"

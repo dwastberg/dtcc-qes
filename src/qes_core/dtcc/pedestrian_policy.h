@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "api/policy_types.h"
 #include "api/monitor_types.h"

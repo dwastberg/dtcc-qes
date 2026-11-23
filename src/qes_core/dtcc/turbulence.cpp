@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "turbulence.h"
 #include "api/turbulence_reference.h"
 #include "model_inputs.h"

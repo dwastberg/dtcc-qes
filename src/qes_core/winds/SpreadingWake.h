@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
 /** @file SpreadingWake.h
- * @brief Spreading far wake of one building (wake code 3; WAKE_UPDATE_V2.md, section 3.1).
+ * @brief Spreading far wake of one building (wake code 3; docs/spreading-wake.md).
  *
  * Not part of QES-Winds. The building's shadow is diffused across the wind and
  * in height by a mixing layer whose width grows linearly downstream:

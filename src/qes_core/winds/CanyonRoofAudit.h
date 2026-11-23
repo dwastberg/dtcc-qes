@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Research audit of the actual staggered fields, independent of probe interpolation.
 #include <cstring>
 void joint_core_roof_audit(WINDSGeneralData *data, const std::vector<float>& old_u,

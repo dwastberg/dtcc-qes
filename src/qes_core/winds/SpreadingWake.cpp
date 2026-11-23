@@ -1,11 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "SpreadingWake.h"
 
 #include <algorithm>
 #include <cmath>
 
-// The expressions keep the operand types and the order of the research
-// prototype (experiments/fabel_wake/spread_wake.inc), so that the two agree to
-// rounding: float extents and angles, double arithmetic.
+// The expressions keep the operand types and the order of the original research
+// prototype, so that the two agreed to rounding: float extents and angles,
+// double arithmetic.
 
 SpreadingWake::SpreadingWake(const SpreadingWakeFootprint &footprint, const qes::Domain &domain, double spread)
   : domain_(domain), spread_(spread),

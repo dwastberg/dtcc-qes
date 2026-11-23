@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Private canyon validation settings. Never part of production qualification.
 #include "canyon_types.h"

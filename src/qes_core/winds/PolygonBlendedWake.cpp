@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Experimental shear-layer blend of the code-2 Röckle / Fackrell wake.
 #include "BlendedWake.h"
 #include "PolyBuilding.h"

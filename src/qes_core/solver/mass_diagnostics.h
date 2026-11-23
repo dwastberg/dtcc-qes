@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Conservative flux arithmetic extracted from dtcc/divergence.cpp. GPL-3.0.
 #pragma once
 #include "solver.h"

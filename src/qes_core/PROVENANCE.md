@@ -35,9 +35,9 @@ into the extension as `_qes.qes_revision`.
 Six embedded-core changes correct cavity angles, exposed wake blocking,
 incident reference capture, façade simplification, the stress bound and ground
 derivatives. The vendored origin revision above remains the origin, not a claim
-of standalone parity after these changes. [Results](../../../experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md)
-record individual commits and tests (from the repository root, see
-`experiments/validation/docs/PHYSICS_BUG_FIX_RESULTS.md`).
+of standalone parity after these changes. The physics bug-fix results record
+individual commits and tests; they are kept with the qualification evidence,
+outside the source distribution.
 
 Release native identity on AppleClang 17 is
 `b69e655c0ca10190b72b95c2c08c3296e0267c3312b1301a83f9dd0268222761`.
@@ -59,6 +59,23 @@ parity and isolated policy requalification are recorded in the combined plan.
 dtcc-qes layer that drives it (moved from `src/cpp`), with the QES-free headers
 used by the Python bindings in `dtcc/api/`. `LICENSE` is the QES license and
 `CMakeLists.txt` builds the `qesutil`, `qeswindscore` and `qesbridge` targets.
+
+Files in `winds/` added by dtcc-qes rather than vendored (some build on QES
+loops; `SpreadingWake` is not derived from QES):
+
+- wake models: `SpreadingWake.{h,cpp}` (wake code 3), `BlendedWake.{h,cpp}` and
+  `PolygonBlendedWake.cpp` (`wake_blend`), `TallBuildingZone.cpp`
+  (`tall_buildings`), `AngleFade.h` (`angle_fade`), `CavityFrame.h`;
+- geometry: `FacadeRuns.h` (façade runs and polygon predicates);
+- turbulence: `FixedSpan.h` (8 m horizontal derivative span), `LayerProfile.{h,cpp}`;
+- research canyon path (private, unqualified): `canyon_kernel.h`, `CanyonJoin.h`,
+  `CanyonPreflight.h`, `CanyonRoofWriteTrace.h`, `CanyonRoofProtection.h`,
+  `CanyonRoofAudit.h`, `CanyonWAudit.h`, and the staged utilities
+  `PhysicalCanyonGeometry.h` and `PhysicalCanyonCoverage.h` (native tests only).
+
+Plan and result documents named below (for example `SOLVER_STOP_RULE.md` or
+`WAKE_UPDATE_V2.md`) are internal records kept with the qualification evidence;
+they are not part of the source distribution.
 
 ### At vendoring (commit `6c2c65c`)
 
@@ -137,9 +154,9 @@ it says otherwise.
   before native geometry allocation and at direct core entry points. Upwind
   cavity remains independent. These deliberate changes are archived separately
   from S0/S1; the solver arithmetic and ordering are unchanged.
-- **Kept for their own decisions:** cut cells (`CutCell`, `CutBuilding` and the
-  arrays they share with `Wall`), `StreetCanyonModified`, OptiX mixing lengths
-  (`LocalMixingOptix` with the util mesh classes) and the `HAS_CUDA` hooks.
+- **Kept for their own decisions:** cut cells, `StreetCanyonModified`, OptiX
+  mixing lengths and the `HAS_CUDA` hooks. All but `StreetCanyonModified` were
+  removed later (see the main-source cleanup below).
 
 - **Canonical footprints, explicit rings and exposed faces.** `BuildingArrays`
   accepts optional global ring offsets aligned with building vertex offsets.
@@ -176,11 +193,7 @@ it says otherwise.
   Nonfinite wake-length guards and canyon/sidewall bounds checks also protect
   that path; canonical reference fixtures retain their numerical results.
   This is a numerical geometry/exposure correction, not experimental
-  validation of empirical parameterizations at height steps. OptiX is not
-  enabled by this CPU integration.
-
-  (`LocalMixingOptix` with the util mesh classes). The new solver phase contract
-  replaces the old `HAS_CUDA` factory hooks for a separate device-backend task.
+  validation of empirical parameterizations at height steps.
 - **Traffic and storage (S2).** Float32 measures its rounded update change in
   the update pass, with no old-iterate array. The operator owns either exact
   per-cell face masks and per-layer float tables or a checked explicit fallback;
@@ -264,8 +277,8 @@ setup retains its stair-step coefficient arithmetic and removes cut-cell
 reconciliation and redundant neighbor writes. Turbulence methods 0/1 remain.
 
 `StreetCanyonModified` is still used by the protected horizontal overlays and
-by native ring/exposure checks. Non-local mixing remains a callable inherited
-core model; the public bridge continues to disable it. These are not discarded
+by native ring/exposure checks. Non-local mixing was kept here as a callable
+inherited model and removed in the publication cleanup below. These are not discarded
 canopy/wake research implementations. The private canyon contract is now
 `CanyonOptions`/`CanyonData`, with only implemented controls.
 
@@ -281,8 +294,7 @@ synchronized. See `docs/CODE_REVIEW_2026_11.md` for scope and verification.
 - **Re-qualification.** The branch identity
   `1319a43d89ce2abf951c3eae48d8047457049e31c28a9938e10b4722fbcf4bf6` was
   re-qualified by the procedure of `docs/solver-control-requalification.md`
-  (evidence in `docs/data/solver-stop-rule/`; summary in
-  `experiments/validation/docs/SOLVER_STOP_RULE_RESULTS.md`). There are no numerical differences
+  (evidence in `docs/data/solver-stop-rule/`). There are no numerical differences
   from `main`.
 
 ### Wake update v2 (WAKE_UPDATE_V2.md)
@@ -300,8 +312,7 @@ synchronized. See `docs/CODE_REVIEW_2026_11.md` for scope and verification.
   `6e072763067beed0fdced05d906f7be9172fa9f78c85ca72f6eaf3c19e823de3` was
   re-qualified for the default `wake=2` by the procedure of
   `docs/solver-control-requalification.md` (evidence in
-  `docs/data/wake-update-v2/`; summary in
-  `experiments/validation/docs/WAKE_UPDATE_V2_RESULTS.md`). The only numerical differences from
+  `docs/data/wake-update-v2/`). The only numerical differences from
   `main` are the declared W1b exposed-face cases.
 - **Re-qualification with the stop rule.** After `main` (with the stop rule,
   `1319a43d…`) was merged into the wake update, the combined identity
@@ -325,3 +336,35 @@ synchronized. See `docs/CODE_REVIEW_2026_11.md` for scope and verification.
   `docs/solver-control-requalification.md` (evidence
   `docs/data/footprint-reference-point/`). The only numerical differences are
   the declared `courtyard` and `l_shape` cases.
+
+### Publication cleanup (November 2026)
+
+No change to results: every case of `tools/compare_native_builds.py` is bitwise
+identical on both backends; only the native identity changes. Removed because
+the bridge pins the options that select them, so no input reaches them:
+
+- QES-Turb: the stress divergence (`divergenceStress`, `derivativeStress`, the
+  `div_tau_*`/`tmp_dto*dz` arrays and the walls' stress derivatives), which was
+  computed on every turbulence run and never read; log-law walls
+  (`buildingWallFlag`/`terrainWallFlag` 0 and 1) and their member-function
+  dispatch; custom sigma constants (`sigConst`, `util/Vector3Float.h`); background
+  mixing; non-local mixing (`winds/NonLocalMixing.cpp` and its `Building`
+  virtual); the geometry-only `TURBGeneralData` constructor.
+- Unused declarations: `WINDSGeneralData::pi`, `vk`, `base_height`, `id` and the
+  `isSolid`/`isTerrain`/`isBuilding` helpers; `TURBGeneralData` morphometric
+  copies and `mixingLengths`; `Domain(Vector3Int, Vector3Float)` and
+  `util/Vector3Int.h`; `qes::log::writef`; `PolyBuilding()`; `LocalMixing`'s
+  `NetCDFOutput` pointer; progress-bar macros.
+- Comparisons with cell flags 7, 8 and 11 (cut cells, canopy) in the inherited
+  parameterizations, which no code sets any more. `PolygonBlendedWake` keeps its
+  protection of those flags, which a native test exercises.
+- Commented-out code.
+
+Merged without changing any expression: the cavity-length formula of
+`polygonWake` (`PolyBuilding::wakeLength`), the wind-frame vertex projection of
+five parameterizations (`PolyBuilding::projectVertices`), the polygon predicates
+of the bridge (now `facade_runs::`), the runner's float32/float64 workspace
+selection and canyon-counter reset, and the bindings' input snapshots and
+control-error translation. Duplicates whose operand types, overloads or
+floating-point contraction differ (point-in-polygon and shoelace variants, the
+R-scale formula, the canyon reference averaging, `smoothstep`) stay separate.

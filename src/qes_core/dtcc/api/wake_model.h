@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
 namespace dtcc_qes {
-// Constants of the spreading far wake, wake code 3 (WAKE_UPDATE_V2.md,
-// section 3.1). Named here for the kernel and the bindings; not user settings.
+// Constants of the spreading far wake, wake code 3 (docs/spreading-wake.md).
+// Named here for the kernel and the bindings; not user settings.
 struct SpreadingWakeModel
 {
   static constexpr double spread = 0.2; // c_s: sigma = c_s (x - x1)
@@ -23,8 +24,8 @@ struct BlendedWakeModel
   static constexpr double flag_threshold = 0.5, skip = 1e-4, gaussian_cutoff = 6;
 };
 
-// Constants of the tall-building option (Parameterizations.tall_buildings; validation/ACCURACY_RESULTS.md,
-// sections 2, 5 and 6). Named here for the kernel; not user settings.
+// Constants of the tall-building option (Parameterizations.tall_buildings; docs/tall-buildings.md).
+// Named here for the kernel; not user settings.
 struct TallBuildingModel
 {
   // Speed ratios to the undisturbed speed at the same height, against building height in metres at full

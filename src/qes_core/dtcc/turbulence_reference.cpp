@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "api/turbulence_reference.h"
 #include <algorithm>
 #include <cmath>

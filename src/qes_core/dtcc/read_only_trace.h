@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "api/read_only_trace_types.h"
 #include "winds/WINDSGeneralData.h"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "model_inputs.h"
 #include "turbulence.h"
 #include "FacadeRuns.h"

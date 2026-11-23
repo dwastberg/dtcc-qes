@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Tall-building zone (Parameterizations.tall_buildings; docs/tall-buildings.md).
 //
 // Around a building that is much taller than its neighbours the air near the ground is faster beside the

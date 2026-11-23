@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Research-only QES modified-canyon qualification helpers. Not a public model.
 #pragma once
 #include <algorithm>

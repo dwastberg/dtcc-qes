@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
 // Cell-centred vector sampling at a declared physical height. No extrapolation.

@@ -370,7 +370,7 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
 
 void WINDSGeneralData::applySpreadingWake(const std::function<void(const char *,int)> &building_observer)
 {
-  // WAKE_UPDATE_V2.md, section 3.1: (1) every building's geometry from the
+  // docs/spreading-wake.md: (1) every building's geometry from the
   // roof-level wind after the upwind cavity, (2) its shelter from every wake at
   // its roof point, (3) one pass that accumulates the deficit D and U_H^2 G,
   // (4) the cavities with the sheltered roof speed, (5) the deficit applied to

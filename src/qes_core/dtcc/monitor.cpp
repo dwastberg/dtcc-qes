@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "monitor.h"
 #include "util/QESException.h"
 #include <algorithm>

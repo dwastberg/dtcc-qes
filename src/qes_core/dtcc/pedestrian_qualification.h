@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 namespace dtcc_qes {
 // Frozen qualified source/arithmetic identity; changes disable adaptive acceptance.

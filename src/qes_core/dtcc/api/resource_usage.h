@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Scoped ownership accounting, not an allocator profiler or an RSS estimate.
 #include <algorithm>

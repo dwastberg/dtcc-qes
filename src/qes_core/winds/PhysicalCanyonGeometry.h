@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Internal geometry utilities. No velocity law, grid indices or QES state.
 // These helpers do not select or apply a runtime canyon model.

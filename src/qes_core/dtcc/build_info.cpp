@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "build_info.h"
 #include "qes/Domain.h"
 #include "pedestrian_policy.h"
