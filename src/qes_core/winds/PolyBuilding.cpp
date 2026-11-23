@@ -234,15 +234,13 @@ void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
   // Based on Wm. Randolph Franklin, "PNPOLY - Point Inclusion in Polygon Test"
   // Check the center of each cell, if it's inside, set that cell to building
   for (auto j = j_start; j <= j_end; j++) {
-    y_cent = (j + 0.5) * dy;// Center of cell y coordinate
+    const float y_cent = (j + 0.5) * dy;// Center of cell y coordinate
     for (auto i = i_start; i <= i_end; i++) {
-      x_cent = (i + 0.5) * dx;// Center of cell x coordinate
+      const float x_cent = (i + 0.5) * dx;// Center of cell x coordinate
       if (containsXY(x_cent,y_cent)) {
         for (auto k = k_start; k < k_end; k++) {
           long icell_cent = WGD->domain.cell(i, j, k);
-          if (WGD->icellflag[icell_cent] != 7) {
-            WGD->icellflag[icell_cent] = 0;
-          }
+          WGD->icellflag[icell_cent] = 0;
           if (WGD->ibuilding_flag[icell_cent] == -1) {
             WGD->ibuilding_flag[icell_cent] = building_number;
           }
@@ -278,7 +276,7 @@ bool PolyBuilding::faceExposed(const WINDSGeneralData *WGD, std::size_t edge, do
     if (i < 0 || j < 0 || i >= WGD->domain.nx() - 1 || j >= WGD->domain.ny() - 1)
       return false;
     const auto flag = WGD->icellflag_initial[WGD->domain.cell(i, j, k)];
-    const bool solid = flag == 0 || flag == 2 || flag == 7;
+    const bool solid = flag == 0 || flag == 2;
     if (!containsXY((i + .5) * dx, (j + .5) * dy))
       return !solid;
     // Own solid ahead of the face is an opposite courtyard wall or concave

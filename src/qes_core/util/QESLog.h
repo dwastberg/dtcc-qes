@@ -75,9 +75,4 @@ inline Message info() { return Message(Level::info); }
 inline Message warning() { return Message(Level::warning); }
 inline Message error() { return Message(Level::error); }
 
-// vsnprintf formats into memory only; no stdio output or descriptor changes.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 2, 3)))
-#endif
-void writef(Level, const char *format, ...);
 }

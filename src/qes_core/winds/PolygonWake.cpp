@@ -676,14 +676,10 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
                     && WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
                   if (xw > dn_w) {
                     if (canyon_factor == 1 && !spreading) {
-                      if ((WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
-                        WGD->icellflag[icell_cent] = 5;
-                      }
+                      WGD->icellflag[icell_cent] = 5;
                     }
                   } else {
-                    if ((WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
-                      WGD->icellflag[icell_cent] = 4;
-                    }
+                    WGD->icellflag[icell_cent] = 4;
                   }
                 }
                 if (u_wake_flag == 0 && v_wake_flag == 0 && w_wake_flag == 0) {

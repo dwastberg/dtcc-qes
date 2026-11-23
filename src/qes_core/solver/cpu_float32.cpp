@@ -46,10 +46,8 @@ template<class Real> template<bool Compact> void SolverState<Real>::rhs32() {
     for (int k = 1; k < domain.nz() - 2; ++k) {
       for (int j = 0; j < domain.ny() - 1; ++j) {
         for (int i = 0; i < domain.nx() - 1; ++i) {
-          // icell_cent = i + j * (WGD->nx - 1) + k * (WGD->nx - 1) * (WGD->ny - 1);
           icell_cent = domain.cell(i, j, k);
           const auto a = operator_.stencil<Compact>(icell_cent,k);
-          // icell_face = i + j * WGD->nx + k * WGD->nx * WGD->ny;
           icell_face = domain.face(i, j, k);
           // Calculate divergence of initial velocity field
         // m/n already include 1/(dz * centre separation). Cancel only the
@@ -83,7 +81,6 @@ template<class Real> template<bool Compact, bool Trend> Real SolverState<Real>::
     for (int k = 1; k < domain.nz() - 2; ++k) {
       for (int j = 1; j < domain.ny() - 2; ++j) {
         for (int i = 1; i < domain.nx() - 2; ++i) {
-          // icell_cent = i + j * (WGD->nx - 1) + k * (WGD->nx - 1) * (WGD->ny - 1);
           icell_cent = domain.cell(i, j, k);
           const auto a = operator_.stencil<Compact>(icell_cent,k);
           const float previous = lambda[icell_cent];
@@ -107,7 +104,6 @@ template<class Real> template<bool Compact, bool Trend> Real SolverState<Real>::
     // Mirror boundary condition (lambda (@k=0) = lambda (@k=1))
     for (int j = 0; j < domain.ny() - 1; ++j) {
       for (int i = 0; i < domain.nx() - 1; ++i) {
-        // icell_cent = i + j * (WGD->nx - 1);// Lineralized index for cell centered values
         icell_cent = domain.cell(i, j, 0);
         lambda[icell_cent] = lambda[domain.cellAdd(icell_cent, 0, 0, 1)];
       }
@@ -140,7 +136,6 @@ template<class Real> template<bool Compact, bool Trend> Real SolverState<Real>::
           for (int i = 1; i < domain.nx() - 2; ++i) {
 
             if (((i + j + k) % 2) == 0) {
-              // icell_cent = i + j * (WGD->nx - 1) + k * (WGD->nx - 1) * (WGD->ny - 1);
               icell_cent = domain.cell(i, j, k);
           const auto a = operator_.stencil<Compact>(icell_cent,k);
               const float previous = lambda[icell_cent];
@@ -169,7 +164,6 @@ template<class Real> template<bool Compact, bool Trend> Real SolverState<Real>::
         for (int j = 1; j < domain.ny() - 2; ++j) {
           for (int i = 1; i < domain.nx() - 2; ++i) {
             if (((i + j + k) % 2) == 1) {
-              // icell_cent = i + j * (WGD->nx - 1) + k * (WGD->nx - 1) * (WGD->ny - 1);
               icell_cent = domain.cell(i, j, k);
           const auto a = operator_.stencil<Compact>(icell_cent,k);
               const float previous = lambda[icell_cent];
@@ -196,7 +190,6 @@ template<class Real> template<bool Compact, bool Trend> Real SolverState<Real>::
 #pragma omp for
       for (int j = 0; j < domain.ny() - 1; ++j) {
         for (int i = 0; i < domain.nx() - 1; ++i) {
-          // icell_cent = i + j * (WGD->nx - 1);// Lineralized index for cell centered values
           icell_cent = domain.cell(i, j, 0);
           lambda[icell_cent] = lambda[domain.cellAdd(icell_cent, 0, 0, 1)];
         }

@@ -40,7 +40,6 @@
 #include <vector>
 #include <chrono>
 #include <limits>
-class NetCDFOutput;
 
 /*
   Author: Fabien Margairaz
@@ -57,11 +56,6 @@ class WINDSGeneralData;
  */
 class LocalMixing
 {
-private:
-  NetCDFOutput *mixLengthOut; /**< :document this: */
-
-protected:
-
 public:
   LocalMixing()
   {}

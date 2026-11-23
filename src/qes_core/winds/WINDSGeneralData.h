@@ -68,9 +68,8 @@ private:
   void validateInflow(const InflowCondition &) const;
   std::vector<std::unique_ptr<Building>> ownedBuildings_;
 
-  WINDSGeneralData() : domain(1, 1, 1, 1, 1, 1) {}// do not allow empty domain to be created
-
 public:
+  /** Geometry-only model: allocated fields on the domain, no buildings or profile (test fixtures). */
   explicit WINDSGeneralData(qes::Domain domain_in);
   /**
    * Prepares the wind model on flat ground. Builds one stair-step building per
@@ -112,16 +111,6 @@ public:
 
   void resetICellFlag();
   void ensureMixingLengthStorage();
-  bool isSolid(const int &);
-  bool isTerrain(const int &);
-  bool isBuilding(const int &);
-
-  ////////////////////////////////////////////////////////////////////////////
-  //////// Variables and constants needed only in other functions-- Behnam
-  //////// This can be moved to a new class (WINDSGeneralData)
-  ////////////////////////////////////////////////////////////////////////////
-  const float pi = 4.0f * atan(1.0); /**< pi constant */
-  const float vk = 0.4; /**< Von Karman's constant */
 
   float cavity_factor = 1.0; /**< :document this: */
   float wake_factor = 0.0; /**< :document this: */
@@ -150,16 +139,13 @@ public:
 
   // The following are mostly used for output
   std::vector<int> icellflag;
-  /**< Cell index flag (0 = Building, 1 = Fluid, 2 = Terrain, 3 = Upwind cavity
-                        4 = Cavity, 5 = Farwake, 6 = Street canyon, 7 = Building cut-cells,
-                        8 = Terrain cut-cells, 9 = Sidewall, 10 = Rooftop,
-                        11 = Canopy vegetation, 12 = Fire) */
+  /**< Cell index flag (0 = Building, 1 = Fluid, 2 = Terrain, 3 = Upwind cavity,
+                        4 = Cavity, 5 = Farwake, 6 = Street canyon, 9 = Sidewall, 10 = Rooftop) */
   std::vector<int> icellflag_initial;
 
   std::vector<float> terrain; /**< :document this: */
   std::vector<int> terrain_face_id; /**< Sensor function (inputWindProfile) */
 
-  std::vector<float> base_height; /**< Base height of buildings */
   std::vector<float> effective_height; /**< Effective height of buildings */
 
   // Initial wind conditions
@@ -178,8 +164,6 @@ public:
 
   // local Mixing class and data
   std::vector<double> mixingLengths; /**< :document this: */
-
-  int id{}; /**< :document this: */
 
   float max_velmag{}; /**< In polygonWake */
 
@@ -201,17 +185,3 @@ protected:
   void allocateMemory();
 };
 
-inline bool WINDSGeneralData::isBuilding(const int &cellID)
-{
-  return (icellflag[cellID] == 0);
-}
-
-inline bool WINDSGeneralData::isTerrain(const int &cellID)
-{
-  return (icellflag[cellID] == 2);
-}
-
-inline bool WINDSGeneralData::isSolid(const int &cellID)
-{
-  return (icellflag[cellID] == 0 || icellflag[cellID] == 2);
-}

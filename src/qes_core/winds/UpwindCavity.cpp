@@ -264,8 +264,7 @@ void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
                 if ((x_w - x_intersect_w >= x_ellipse_w) && (x_w - x_intersect_w <= 0.1 * dxy)
                     && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
                   WGD->w0[icell_face] = 0.0;
-                  if (i < nx - 1 && j < ny - 1 && k < nz - 2
-                      && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                  if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
                     WGD->icellflag[icell_cent] = 3;
                   }
                 }
@@ -273,8 +272,7 @@ void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
                 if ((x_w - x_intersect_w >= x_ellipse_w) && (x_w - x_intersect_w < length_factor * x_ellipse_w)
                     && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
                   WGD->w0[icell_face] *= retarding_factor;
-                  if (i < nx - 1 && j < ny - 1 && k < nz - 2
-                      && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                  if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
                     WGD->icellflag[icell_cent] = 3;
                   }
                 }
@@ -282,8 +280,7 @@ void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
                     && (x_w - x_intersect_w <= 0.1 * dxy) && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
                   WGD->w0[icell_face] = -sqrt(pow(u0_h, 2.0) + pow(v0_h, 2.0))
                                         * (0.1 * cos(M_PI * abs(x_w - x_intersect_w) / (length_factor * Lf_face[counter])) - 0.05);
-                  if (i < nx - 1 && j < ny - 1 && k < nz - 2
-                      && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                  if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
                     WGD->icellflag[icell_cent] = 3;
                   }
                 }

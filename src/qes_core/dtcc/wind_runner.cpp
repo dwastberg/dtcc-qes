@@ -179,7 +179,7 @@ struct WindRunner::Impl {
     std::size_t bytes=0;
     for (const auto *a : {&d.z0_domain_u,&d.z0_domain_v,&d.e,&d.f,&d.g,&d.h,&d.m,&d.n,
                          &d.terrain,
-                         &d.base_height,&d.effective_height,&d.u0,&d.v0,&d.w0,&d.u,&d.v,&d.w})
+                         &d.effective_height,&d.u0,&d.v0,&d.w0,&d.u,&d.v,&d.w})
       bytes+=a->capacity()*sizeof(float);
     for (const auto *a : {&d.ibuilding_flag,&d.building_id,&d.icellflag,&d.icellflag_initial,&d.terrain_face_id})
       bytes+=a->capacity()*sizeof(int);

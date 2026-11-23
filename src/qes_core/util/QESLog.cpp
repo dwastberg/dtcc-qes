@@ -29,7 +29,6 @@
  ****************************************************************************/
 
 #include "QESLog.h"
-#include <cstdarg>
 
 namespace qes::log {
 namespace { Handler handler; }
@@ -45,28 +44,5 @@ void emit(Level level, const std::string &message) noexcept
   } catch (...) {
     // A diagnostic callback cannot terminate the host or replace solver errors.
   }
-}
-void writef(Level level, const char *format, ...)
-{
-  va_list args, copy;
-  va_start(args, format);
-  va_copy(copy, args);
-  const int n = std::vsnprintf(nullptr, 0, format, copy);
-  va_end(copy);
-  if (n < 0) {
-    va_end(args);
-    throw RuntimeError("Could not format QES diagnostic");
-  }
-  std::string message;
-  try {
-    message.resize(static_cast<size_t>(n) + 1);
-  } catch (...) {
-    va_end(args);
-    throw;
-  }
-  std::vsnprintf(message.data(), message.size(), format, args);
-  va_end(args);
-  message.resize(static_cast<size_t>(n));
-  emit(level, message);
 }
 }

@@ -45,26 +45,11 @@
 #include <utility>
 #include "util/QESException.h"
 
-#define PBSTR "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
-#define PBWIDTH 60
-#define LIMIT 99999999.0f
-
 WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in)
   : domain(std::move(domain_in))
 {
   qes::log::info() << "-------------------------------------------------------------------" << std::endl;
   qes::log::info() << "[QES-WINDS]\t Initialization of wind model...\n";
-
-  // tie(nx, ny, nz) = domain.getDomainCellNum();
-  // tie(dx, dy, dz) = domain.getDomainSize();// Grid resolution in x-direction
-  // dxy = domain.minDxy();// MIN_S(dx, dy);
-
-  // numcell_cout = domain.numCellCentered();  // (nx - 1) * (ny - 1) * (nz - 2);// Total number of cell-centered values in domain
-  // numcell_cout_2d = domain.numHorizontalCellCentered();// (nx - 1) * (ny - 1);// Total number of horizontal cell-centered values in domain
-  // numcell_cent = domain.numCellCentered();// (nx - 1) * (ny - 1) * (nz - 1);// Total number of cell-centered values in domain
-  // numcell_face = domain.numFaceCentered();// nx * ny * nz;// Total number of face-centered values in domain
-
-
   allocateMemory();
 }
 
@@ -89,15 +74,13 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
   // /////////////////////////
   // Uniform z0 for the whole domain, from the inflow roughness
   // /////////////////////////
-  z0 = 0.1;
   z0_domain_u.resize(domain.nx() * domain.ny());
   z0_domain_v.resize(domain.nx() * domain.ny());
   for (auto i = 0; i < domain.nx(); i++) {
     for (auto j = 0; j < domain.ny(); j++) {
-      id = i + j * domain.nx();
+      const int id = i + j * domain.nx();
       z0_domain_u[id] = site_z0;
       z0_domain_v[id] = site_z0;
-      z0 = site_z0;
     }
   }
 
@@ -178,77 +161,13 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
 }
 
 
-// should not be a constructor -- reuse the other constructor...
-
-
-/*void WINDSGeneralData::defineVerticalStretching(const float &dz_value)
-{
-  // vertical grid (can be uniform or stretched)
-  dz_array.resize(nz - 1, 0.0);
-  // Uniform vertical grid
-  for (float &k : dz_array) {
-    k = dz_value;
-  }
-}*/
-
-/*void WINDSGeneralData::defineVerticalStretching(const std::vector<float> &dz_value)
-{
-  // vertical grid (can be uniform or stretched)
-  dz_array.resize(nz - 1, 0.0);
-  // Stretched vertical grid
-  for (size_t k = 1; k < dz_array.size(); ++k) {
-    dz_array[k] = dz_value[k - 1];// Read in custom dz values and set them to dz_array
-  }
-  dz_array[0] = dz_array[1];// Value for ghost cell below the surface
-  dz = *std::min_element(dz_array.begin(), dz_array.end());// Set dz to minimum value of
-}*/
-
-/*void WINDSGeneralData::defineVerticalGrid()
-{
-  // Location of face in z-dir
-  z_face.resize(nz, 0.0);
-  z_face[0] = -dz_array[0];
-  z_face[1] = 0.0;
-  for (size_t k = 2; k < z_face.size(); ++k) {
-    z_face[k] = z_face[k - 1] + dz_array[k - 1];
-  }
-
-  // Location of cell centers in z-dir
-  z.resize(nz - 1, 0.0);
-  z[0] = -0.5f * dz_array[0];
-  for (size_t k = 1; k < z.size(); ++k) {
-    z[k] = 0.5f * (z_face[k] + z_face[k + 1]);
-  }
-}*/
-
-/*void WINDSGeneralData::defineHorizontalGrid()
-{
-  // horizontal grid (x-direction)
-  x.resize(nx - 1);
-  for (auto i = 0; i < nx - 1; ++i) {
-    x[i] = ((float)i + 0.5f) * dx;// Location of face centers in x-dir
-  }
-
-  // horizontal grid (y-direction)
-  y.resize(ny - 1);
-  for (auto j = 0; j < ny - 1; ++j) {
-    y[j] = ((float)j + 0.5f) * dy;// Location of face centers in y-dir
-  }
-}*/
-
 void WINDSGeneralData::allocateMemory()
 {
   qes::log::info() << "[QES-WINDS]\t Allocating Memory..." << std::flush;
 
-  // long numcell_cout = domain.numCellCentered();  // (nx - 1) * (ny - 1) * (nz - 2);// Total number of cell-centered values in domain
-  long numcell_cout_2d = domain.numHorizontalCellCentered();// (nx - 1) * (ny - 1);// Total number of horizontal cell-centered values in domain
-  long numcell_cent = domain.numCellCentered();// (nx - 1) * (ny - 1) * (nz - 1);// Total number of cell-centered values in domain
-  long numcell_face = domain.numFaceCentered();// nx * ny * nz;// Total number of face-centered values in domain
-
-  // numcell_cout = (nx - 1) * (ny - 1) * (nz - 2);// Total number of cell-centered values in domain
-  // numcell_cout_2d = (nx - 1) * (ny - 1);// Total number of horizontal cell-centered values in domain
-  // numcell_cent = (nx - 1) * (ny - 1) * (nz - 1);// Total number of cell-centered values in domain
-  // numcell_face = nx * ny * nz;// Total number of face-centered values in domain
+  long numcell_cout_2d = domain.numHorizontalCellCentered(); // (nx - 1) * (ny - 1)
+  long numcell_cent = domain.numCellCentered(); // (nx - 1) * (ny - 1) * (nz - 1)
+  long numcell_face = domain.numFaceCentered(); // nx * ny * nz
 
   // Resize the coefficients for use with the solver
   e.resize(numcell_cent, 1.0);

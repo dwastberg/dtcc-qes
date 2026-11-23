@@ -196,7 +196,6 @@ void TURBGeneralData::allocateMemory()
   energyCapped.resize(numcell_cent, 0);
   CoEps.resize(numcell_cent, 0);
   nuT.resize(numcell_cent, 0);
-  // qes::log::info() << "\t\t Memory allocation completed.\n";
 
 }
 
@@ -214,14 +213,12 @@ void TURBGeneralData::run()
 
   qes::log::info() << "[QES-TURB]\t Computing Derivatives (Strain Rate)..." << std::endl;
   derivativeVelocity();
-  // qes::log::info()<<"\t\t Derivatives computed."<<std::endl;
 
   qes::log::info() << "[QES-TURB]\t Computing local mixing length model..." << std::endl;
   getTurbulentViscosity();
 
   qes::log::info() << "[QES-TURB]\t Computing Stess Tensor..." << std::endl;
   stressTensor();
-  // qes::log::info()<<"\t\t Stress Tensor computed."<<std::endl;
 
   qes::log::info() << "[QES-TURB]\t Checking Upper Bound of Turbulence Fields..." << std::endl;
   boundTurbFields();
@@ -271,12 +268,7 @@ void TURBGeneralData::derivativeVelocity()
   for (int cellID : icellfluid) {
     // linearized index: cellID = i + j*(nx-1) + k*(nx-1)*(ny-1);
     //  i,j,k -> inverted linearized index
-    // int k = (int)(cellID / ((nx - 1) * (ny - 1)));
-    // int j = (int)((cellID - k * (nx - 1) * (ny - 1)) / (nx - 1));
-    // int i = cellID - j * (nx - 1) - k * (nx - 1) * (ny - 1);
-    // int faceID = i + j * nx + k * nx * ny;
     auto [i, j, k] = domain.getCellIdx(cellID);
-    // long faceID = domain.face(i, j, k);
 
     // - Diagonal componants of the velocity gradient tensor naturally fall at the cell-center
     // - Off-diagonal componants of the  velocity gradient tensor require extra interpolation
@@ -366,11 +358,9 @@ void TURBGeneralData::derivativeVelocity()
     }
   }
 
-  // qes::log::info() << "[QES-TURB]\t Imposing Wall BC (log law)..." << std::endl;
   for (auto &wall : wallVec) {
     wall->setWallsVelocityDeriv(m_WGD, this);
   }
-  // qes::log::info()<<"\t\t Wall BC done."<<std::endl;
 }
 
 float TURBGeneralData::ambientTkeAt(float height) const
@@ -491,10 +481,6 @@ void TURBGeneralData::stressTensor()
   double P11, P12, P13, P21, P22, P23, P31, P32, P33;// P = tau*inv(R)
 
   for (int cellID : icellfluid) {
-    // int k = (int)(cellID / ((nx - 1) * (ny - 1)));
-    // int j = (int)((cellID - k * (nx - 1) * (ny - 1)) / (nx - 1));
-    // int i = cellID - j * (nx - 1) - k * (nx - 1) * (ny - 1);
-    // int faceID = i + j * nx + k * nx * ny;
     auto [i, j, k] = domain.getCellIdx(cellID);
     long faceID = domain.face(i, j, k);
 
@@ -505,8 +491,6 @@ void TURBGeneralData::stressTensor()
     float Sxz = 0.5 * (Gxz[cellID] + Gzx[cellID]);
     float Syz = 0.5 * (Gyz[cellID] + Gzy[cellID]);
 
-    // float NU_T = 0.0;
-    // float TKE = 0.0;
     float NU_T = nuT[cellID];
     float TKE = tke[cellID];
     float LM = Lm[cellID];
@@ -514,14 +498,11 @@ void TURBGeneralData::stressTensor()
     //
     float SijSij = Sxx * Sxx + Syy * Syy + Szz * Szz + 2.0 * (Sxy * Sxy + Sxz * Sxz + Syz * Syz);
 
-    // NU_T = LM * LM * sqrt(2.0 * SijSij);
-    // TKE = pow((NU_T / (cPope * LM)), 2.0);
 
     if (TKE > tkeBound)
       TKE = tkeBound;
 
     CoEps[cellID] = 5.7 * pow(sqrt(TKE) * cPope, 3.0) / (LM);
-    // tke[cellID] = TKE;
 
     txx[cellID] = (2.0 / 3.0) * TKE - 2.0 * (NU_T * Sxx);
     tyy[cellID] = (2.0 / 3.0) * TKE - 2.0 * (NU_T * Syy);

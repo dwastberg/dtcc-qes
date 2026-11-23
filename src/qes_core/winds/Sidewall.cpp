@@ -194,12 +194,12 @@ void PolyBuilding::sideWall(WINDSGeneralData *WGD)
                 icell_cent = WGD->domain.cell(i, j, k);
                 icell_face = WGD->domain.face(i, j, k);
                 // If the cell is building
-                if (WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 7) {
+                if (WGD->icellflag[icell_cent] == 0) {
                   u0_right = WGD->u0[icell_face];
                   v0_right = WGD->v0[icell_face];
                 }
                 // If the cell is air, upwind or canopy vegetation
-                else if (WGD->icellflag[icell_cent] == 1 || WGD->icellflag[icell_cent] == 3 || WGD->icellflag[icell_cent] == 11) {
+                else if (WGD->icellflag[icell_cent] == 1 || WGD->icellflag[icell_cent] == 3) {
                 }
                 // If the cell is anything else (not eligible for the sidewall)
                 else {
@@ -275,7 +275,7 @@ void PolyBuilding::sideWall(WINDSGeneralData *WGD)
                     // Shell width calculated for local x location of cell center
                     shell_width_calc = 1 - pow((0.5 * R_cx_side - xp_c) / (0.5 * R_cx_side), 2.0);
                     internal_BL_width = y_pref * sqrt(xp_c);
-                    if ((abs(yp_c) <= shell_width || abs(yp_c) <= internal_BL_width) && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                    if ((abs(yp_c) <= shell_width || abs(yp_c) <= internal_BL_width)) {
                       if (released_face && released_neighbour) WGD->icellflag[icell_cent] = 9;// Cell marked as sidewall cell
                     }
                   }
@@ -293,12 +293,12 @@ void PolyBuilding::sideWall(WINDSGeneralData *WGD)
                 icell_cent = WGD->domain.cell(i, j, k);
                 icell_face = WGD->domain.face(i, j, k);
                 // If the cell is solid (building or terrain)
-                if (WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 7) {
+                if (WGD->icellflag[icell_cent] == 0) {
                   u0_left = WGD->u0[icell_face];
                   v0_left = WGD->v0[icell_face];
                 }
                 // If the cell is air, upwind or canopy vegetation
-                else if (WGD->icellflag[icell_cent] == 1 || WGD->icellflag[icell_cent] == 3 || WGD->icellflag[icell_cent] == 11) {
+                else if (WGD->icellflag[icell_cent] == 1 || WGD->icellflag[icell_cent] == 3) {
                 }
                 // If the cell anything else (not eligible for the parameterization)
                 else {
@@ -374,7 +374,7 @@ void PolyBuilding::sideWall(WINDSGeneralData *WGD)
                     // Shell width calculated for local x location of cell center
                     shell_width_calc = 1 - pow((0.5 * R_cx_side - xp_c) / (0.5 * R_cx_side), 2.0);
                     internal_BL_width = y_pref * sqrt(xp_c);
-                    if ((abs(yp_c) <= shell_width || abs(yp_c) <= internal_BL_width) && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                    if ((abs(yp_c) <= shell_width || abs(yp_c) <= internal_BL_width)) {
                       if (released_face && released_neighbour) WGD->icellflag[icell_cent] = 9;// Cell marked as sidewall cell
                     }
                   }

@@ -48,7 +48,6 @@
 void PolyBuilding::rooftop(WINDSGeneralData *WGD)
 {
   float tol = 30 * M_PI / 180.0;// Rooftop criteria for vortex parameterization
-  // unused-variable:float wing_tol = 70 * M_PI / 180.0;// Rooftop criteria for delta wing parameterization
 
   auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
   const float dx = WGD->domain.dx(), dy = WGD->domain.dy();
@@ -64,14 +63,10 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
   int u_flag, v_flag, w_flag;
   float x_u, y_u;
   float x_v, y_v;
-  // unused-variable:float x_w, y_w;
   float h_x, h_y, hd_u, hd_v;
-  // unused-variable:float h_xu, h_yu, h_xv, h_yv, h_xw, h_yw;
-  // unused-variable:float hd_wx, hd_wy;
   float z_ref_u, z_ref_v;
   int k_shell_u, k_shell_v;// k_shell_w;
   float denom_u, denom_v;
-  // unused-variable:float velocity_mag;
   float velocity_mag_u, velocity_mag_v;
   float z_roof;
   float shell_heightu_part, shell_heightv_part;
@@ -79,7 +74,6 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
   long icell_face, icell_cent;
   std::vector<int> perpendicular_flag;
 
-  // unused-variable:float roof_angle;
   float u0_roof(0.0), v0_roof(0.0);
 
   // check which rooftop method to use
@@ -113,7 +107,6 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
 
   float x_front = 0.0;
   float y_front = 0.0;
-  // unused-variable:int ns_flag = 0;
 
   // Loop to calculate x and y values of each polygon point in rotated coordinates
   for (size_t id = 0; id < polygonVertices.size(); id++) {
@@ -141,9 +134,6 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
     // Larger of H and the effective cross-wind width (Weff)
     long_dimension = MAX_S(width_eff, H);
     R_scale = pow(small_dimension, (2.0 / 3.0)) * pow(long_dimension, (1.0 / 3.0));// Scaling length
-    // R_scale = 2.0 / 3.0 * small_dimension + 1.0 / 3.0 * long_dimension;// Scaling length
-    // R_cx = 0.9 * R_scale;// Normalized cavity length
-    // vd = 0.5 * 0.22 * R_scale;// Cavity height
     R_cx = 0.99 * R_scale;// Normalized cavity length
     vd = 0.22 * R_scale;// Cavity height
     z_ref = (vd / sqrt(0.5 * R_cx));
@@ -164,7 +154,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
           v_flag = 0;
           w_flag = 0;
           icell_cent = WGD->domain.cell(i, j, k_end - 1);
-          if (WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 7)// Cell below is building
+          if (WGD->icellflag[icell_cent] == 0)// Cell below is building
           {
             u_flag = 1;
             v_flag = 1;
@@ -172,12 +162,12 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
           } else// No building in cell below
           {
             icell_cent = WGD->domain.cell(i - 1, j, k_end - 1);
-            if (WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 7)// Cell behind is building
+            if (WGD->icellflag[icell_cent] == 0)// Cell behind is building
             {
               u_flag = 1;
             }
             icell_cent = WGD->domain.cell(i, j - 1, k_end - 1);
-            if (WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 7)// Cell on right is building
+            if (WGD->icellflag[icell_cent] == 0)// Cell on right is building
             {
               v_flag = 1;
             }
@@ -263,7 +253,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                     icell_face = WGD->domain.face(i, j, k);
                     WGD->u0[icell_face] = velocity_mag_u * log(z_roof / WGD->z0) * denom_u;
                     k_shell_u = 1;
-                    if (w_flag == 1 && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                    if (w_flag == 1) {
                       icell_cent = WGD->domain.cell(i, j, k);
                       WGD->icellflag[icell_cent] = 10;
                     }
@@ -274,7 +264,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                     icell_face = WGD->domain.face(i, j, k);
                     WGD->v0[icell_face] = velocity_mag_v * log(z_roof / WGD->z0) * denom_v;
                     k_shell_v = 1;
-                    if (w_flag == 1 && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                    if (w_flag == 1) {
                       icell_cent = WGD->domain.cell(i, j, k);
                       WGD->icellflag[icell_cent] = 10;
                     }
@@ -421,7 +411,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                         u0_roof = WGD->u0[icell_face];
                         WGD->u0[icell_face] = velocity_mag_u * log(z_roof / WGD->z0) * denom_u;
                         k_shell_u = 1;
-                        if (w_flag == 1 && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                        if (w_flag == 1) {
                           icell_cent = WGD->domain.cell(i, j, k);
                           WGD->icellflag[icell_cent] = 10;
                         }
@@ -430,7 +420,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                         icell_face = WGD->domain.face(i, j, k);
                         WGD->u0[icell_face] = -u0_roof * abs((shell_height_u - z_roof) / vd);
                         k_shell_u = 1;
-                        if (w_flag == 1 && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                        if (w_flag == 1) {
                           icell_cent = WGD->domain.cell(i, j, k);
                           WGD->icellflag[icell_cent] = 10;
                         }
@@ -442,7 +432,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                         v0_roof = WGD->v0[icell_face];
                         WGD->v0[icell_face] = velocity_mag_v * log(z_roof / WGD->z0) * denom_v;
                         k_shell_v = 1;
-                        if (w_flag == 1 && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                        if (w_flag == 1) {
                           icell_cent = WGD->domain.cell(i, j, k);
                           WGD->icellflag[icell_cent] = 10;
                         }
@@ -451,7 +441,7 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                         icell_face = WGD->domain.face(i, j, k);
                         WGD->v0[icell_face] = -v0_roof * abs((shell_height_v - z_roof) / vd);
                         k_shell_v = 1;
-                        if (w_flag == 1 && (WGD->icellflag[icell_cent] != 7) && (WGD->icellflag[icell_cent] != 8)) {
+                        if (w_flag == 1) {
                           icell_cent = WGD->domain.cell(i, j, k);
                           WGD->icellflag[icell_cent] = 10;
                         }

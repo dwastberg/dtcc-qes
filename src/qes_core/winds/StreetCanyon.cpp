@@ -341,7 +341,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                 int jc = ceil(((xc - 0.5 * dxy + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y - 0.001) / dy) - 1;
 
                 if (WGD->ibuilding_flag[WGD->domain.cell(ic, jc, k)] >= 0) {
-                  // qes::log::info() << "error" << std::endl;
                   if(observe)event("downstream_previous_owned",{double(id),double(y_id),double(k),double(d_build),double(ic),double(jc)});
                   continue;
                 }
@@ -457,24 +456,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                   s = 0;
                   top_flag = 0;
                 }
-
-                /* FM old version where cross_dir depend on direction of the flow
-                  if (reverse_flag == 1) {
-                  // angle need to be (-0.25*pi;0.25*pi)
-                  //if (cos(cross_dir - perpendicular_dir[id]) < -cos(angle_tol)) {
-                  if (cos(cross_dir - perpendicular_dir[id]) > cos(angle_tol)) {
-                    canyon_flag = 0;
-                    s = 0;
-                    top_flag = 0;
-                  }
-                  } else {
-                  // angle need to be (-pi;-0.75*pi) or (0.75*pi;pi)
-                  if (cos(cross_dir - perpendicular_dir[id]) > cos(angle_tol)) {
-                    canyon_flag = 0;
-                    s = 0;
-                    top_flag = 0;
-                  }
-                } */
                 break;// exit LoopX1
               }
             }
@@ -508,8 +489,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               int i = ceil(((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x - 0.001) / dx) - 1;
               int j = ceil(((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y - 0.001) / dy) - 1;
 
-              // icell_cent = i + j * (WGD->nx - 1) + k * (WGD->nx - 1) * (WGD->ny - 1);
-              // if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
 
               /* u-velocity parameterization (face)
                 i_u x-index of u-face (j does not need correction cell)
@@ -528,7 +507,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                 x_wall_u = xi[id];
               }
               x_pos = x_u - x_wall_u;
-              // if (x_pos <= s + 0.001 && x_pos > -0.5 * dxy) {
               if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i_u, j, k);
                 const float observed_before=observe?WGD->u0[icell_face]:0.f;
@@ -554,7 +532,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                 x_wall_v = xi[id];
               }
               x_pos = x_v - x_wall_v;
-              // if (x_pos <= s + 0.001 && x_pos > -0.5 * dxy) {
               if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i, j_v, k);
                 const float observed_before=observe?WGD->v0[icell_face]:0.f;
@@ -580,7 +557,6 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               }
               x_pos = x_w - x_wall_w;
 
-              // if (x_pos <= s + 0.001 && x_pos > -0.5 * dxy) {
               if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_cent = WGD->domain.cell(i, j, k);
                 if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2
@@ -599,8 +575,7 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                 }
                 // Condition labels classify existing fluid; the prepared wall
                 // operator and solid-owned faces must keep the geometry mask.
-                if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2
-                    && WGD->icellflag[icell_cent] != 7 && WGD->icellflag[icell_cent] != 8) {
+                if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
                   WGD->icellflag[icell_cent] = 6;
                 }
               }

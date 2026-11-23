@@ -67,10 +67,6 @@ protected:
   /** Position value of the building */
   float x_min{}, x_max{}, y_min{}, y_max{};
   ///@}
-  ///@{
-  /** Center of a cell. */
-  float x_cent{}, y_cent{};
-  ///@}
   float polygon_area{}; /**< Polygon area */
 
 
@@ -106,13 +102,6 @@ public:
     rooftop_flag = 0;
     incident_u = incident_v = 0;
     incident_dir = 0;
-  }
-
-  PolyBuilding()
-    : Building()
-  {
-    // What should go here ???  Good to consider this case so we
-    // don't have problems down the line.
   }
 
   virtual ~PolyBuilding()

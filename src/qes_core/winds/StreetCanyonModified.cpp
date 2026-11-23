@@ -101,8 +101,6 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
   // FM -> needed for generalization (TODO)
   float canyon_center=0.;
   float canyon_width(0.0);
-  // float canyon_R(0.0), canyon_L(0.0);
-  // int canyon_R_flag(0), canyon_L_flag(0);// flag: 0 = undefined, 1=shear, 2=blending
   float x_pos, y_pos, z_pos;
 
   const float gamma = 0.3;
@@ -172,8 +170,6 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
       }
 
       // FM -> needed for generalization (TODO)
-      // canyon_L_flag = -1;
-      // canyon_R_flag = -1;
 
       canyon_width = std::abs(yi[id] - yi[id + 1]);
       canyon_center = 0.5 * (yi[id] + yi[id + 1]);
@@ -184,8 +180,6 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
         yc = MIN_S(yi[id], yi[id + 1]) + 0.5 * y_id * dxy;
 
         /* FM -> needed for general case (TODO)
-           //canyon_R = MIN_S(yi[id], yi[id + 1]);
-           //canyon_L = MAX_S(yi[id], yi[id + 1]);
 
            if (canyon_R_flag < 0 && canyon_L_flag < 0) {
            canyon_R = yc;
@@ -539,7 +533,6 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
              }
           */
 
-          // qes::log::info() << "along_dir:   " << along_dir << std::endl;
           if (canyon_flag == 1 && s > 0.9 * dxy) {
             // along velocity adjusted for height (assuming log profile) (WILL NOT WORK OVER TERRAIN)
             along_vel_mag = std::abs(velocity_mag * cos(canyon_dir - along_dir)) * log(WGD->domain.z[k] / WGD->z0) / log(WGD->domain.z[k_ref] / WGD->z0);
@@ -691,8 +684,6 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
         }
         */
       }
-      // canyon_width = std::abs(canyon_L - canyon_R);
-      // canyon_center = 0.5 * (canyon_L + canyon_R);
     }
   }
 }
