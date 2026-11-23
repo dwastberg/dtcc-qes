@@ -271,6 +271,12 @@ nb::dict transfer_result(WindRunner &runner, const WindData &data) {
     return value;
   } catch (...) { runner.output_transfer(data.operation_id,false,true); throw; }
 }
+// Raise dtcc_qes.solver_control.<name>(record) for a native control failure.
+[[noreturn]] void raise_control_error(const char *name, const ControlRecord &record) {
+  auto cls=nb::module_::import_("dtcc_qes.solver_control").attr(name);
+  auto error=cls(control_binding::encode(record));
+  PyErr_SetObject(cls.ptr(),error.ptr());throw nb::python_error();
+}
 }
 
 NB_MODULE(_qes, m)
@@ -363,17 +369,26 @@ NB_MODULE(_qes, m)
     out["reference_index"]=std::lower_bound(faces.begin(),faces.end(),reference)-faces.begin()+1;
     out["maximum_index"]=faces.size()-3;return out;
   });
+  // Snapshot Python inputs while holding the GIL. Native work never borrows
+  // mutable NumPy buffers or configuration objects from another Python thread.
+  const auto snapshot_grid=[](const GridConfig &grid,Floats dz_layers) {
+    GridConfig value=grid;if(dz_layers.is_valid())value.dz_layers=copy_input(dz_layers);return value;
+  };
+  const auto snapshot_buildings=[](Vertices vertices,Integers offsets,Floats heights,Floats base_heights,
+                                   Integers ids,Integers ring_offsets) {
+    return BuildingArrays{copy_input(vertices),copy_input(offsets),copy_input(ids),copy_input(heights),
+      copy_input(base_heights),ring_offsets.is_valid()?copy_input(ring_offsets):std::vector<std::int64_t>{}};
+  };
   m.def("_pedestrian_input_exclusions", &pedestrian_input_exclusions,
         "kind"_a,"options"_a,"turbulence"_a,"threads"_a=nb::none());
-  m.def("_pedestrian_preflight", [](const GridConfig &grid,const ModelSettings &model,
+  m.def("_pedestrian_preflight", [snapshot_grid,snapshot_buildings](const GridConfig &grid,const ModelSettings &model,
       const WindCondition &condition,const SolverOptions &options,nb::dict control,
       Vertices vertices,Integers offsets,Floats heights,Floats base_heights,Integers ids,
       Floats dz_layers,const TurbulenceSettings *turbulence,Integers ring_offsets,std::optional<int> threads) {
-    GridConfig g=grid;if(dz_layers.is_valid())g.dz_layers=copy_input(dz_layers);
+    const GridConfig g=snapshot_grid(grid,dz_layers);
     const ModelSettings m=model;const WindCondition c=condition;const SolverOptions o=options;
     const auto t=turbulence?*turbulence:TurbulenceSettings{};
-    const BuildingArrays b{copy_input(vertices),copy_input(offsets),copy_input(ids),copy_input(heights),
-      copy_input(base_heights),ring_offsets.is_valid()?copy_input(ring_offsets):std::vector<std::int64_t>{}};
+    const BuildingArrays b=snapshot_buildings(vertices,offsets,heights,base_heights,ids,ring_offsets);
     const auto spec=control_binding::parse(control);
     const auto value=native_call([&](Messages &) {return pedestrian_preflight(g,m,b,t,c,o,spec.monitor,threads);});
     nb::dict out;out["exclusions"]=value.exclusions;out["pending_runtime_checks"]=value.pending_runtime_checks;return out;
@@ -385,18 +400,13 @@ NB_MODULE(_qes, m)
   nb::class_<WindRunner>(m, "WindRunner")
     .def(nb::init<>())
     .def_prop_ro("_progress", &progress_record)
-    .def("prepare", [](WindRunner &runner, const GridConfig &grid, const ModelSettings &model,
+    .def("prepare", [snapshot_grid,snapshot_buildings](WindRunner &runner, const GridConfig &grid, const ModelSettings &model,
                        Vertices vertices, Integers offsets, Floats heights, Floats base_heights, Integers ids,
                        Floats dz_layers, const TurbulenceSettings *turbulence, Integers ring_offsets) {
-      // Snapshot Python inputs while holding the GIL. Native work never borrows
-      // mutable NumPy buffers or configuration objects from another Python thread.
-      GridConfig grid_value = grid;
-      if (dz_layers.is_valid()) grid_value.dz_layers = copy_input(dz_layers);
+      const GridConfig grid_value = snapshot_grid(grid, dz_layers);
       const ModelSettings model_value = model;
       const TurbulenceSettings turbulence_value = turbulence ? *turbulence : TurbulenceSettings{};
-      const BuildingArrays buildings{copy_input(vertices), copy_input(offsets), copy_input(ids),
-                                     copy_input(heights), copy_input(base_heights),
-                                     ring_offsets.is_valid() ? copy_input(ring_offsets) : std::vector<std::int64_t>{}};
+      const BuildingArrays buildings = snapshot_buildings(vertices, offsets, heights, base_heights, ids, ring_offsets);
       native_call([&](Messages &messages) {
         runner.prepare(grid_value, model_value, buildings, turbulence_value, messages);
         return 0;
@@ -478,13 +488,9 @@ NB_MODULE(_qes, m)
       try {
         return transfer_result(runner,native_call([&](Messages &messages) { return runner.solve(wind, solver, messages,settings ? &*settings : nullptr,clock); }));
       } catch (const BudgetExhausted &failure) {
-        auto cls=nb::module_::import_("dtcc_qes.solver_control").attr("BudgetExhaustedError");
-        auto error=cls(control_binding::encode(failure.record));
-        PyErr_SetObject(cls.ptr(),error.ptr());throw nb::python_error();
+        raise_control_error("BudgetExhaustedError",failure.record);
       } catch (const NumericalFailure &failure) {
-        auto cls=nb::module_::import_("dtcc_qes.solver_control").attr("NumericalFailureError");
-        auto error=cls(control_binding::encode(failure.record));
-        PyErr_SetObject(cls.ptr(),error.ptr());throw nb::python_error();
+        raise_control_error("NumericalFailureError",failure.record);
       }
     }, "condition"_a, "options"_a = SolverOptions{},nb::kw_only(),"control"_a=nb::none(),"_test_clock_steps"_a=nb::none());
 }

@@ -103,6 +103,12 @@ public:
   std::size_t canyon_core_u=0,canyon_core_v=0,canyon_core_w=0,canyon_roof_skipped=0;
   std::size_t canyon_changed_faces=0,canyon_roof_changes=0,canyon_audit_zones=0,canyon_W_changes=0;
   std::size_t canyon_qualified=0,canyon_fallback=0,canyon_writes=0;
+  void resetCanyonCounters() {
+    canyon_voxel_roof_changes=0;
+    canyon_core_u=canyon_core_v=canyon_core_w=canyon_roof_skipped=0;
+    canyon_changed_faces=canyon_roof_changes=canyon_audit_zones=canyon_W_changes=0;
+    canyon_qualified=canyon_fallback=canyon_writes=0;
+  }
 
   float groundRoughness = 0.1; // Inflow roughness; z0 below is overwritten by wall roughness.
   float profileDirection = 0; // Calm-layer fallback, in the log-profile convention.

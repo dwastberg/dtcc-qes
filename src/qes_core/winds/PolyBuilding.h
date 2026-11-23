@@ -183,6 +183,12 @@ public:
    */
   void prepareWake(WINDSGeneralData *WGD, WakePreamble &wake);
 
+  /** Vertices relative to the centroid in the wind frame (x along upwind_dir) into xi, yi. */
+  void projectVertices();
+
+  /** Clamped aspect ratios and cavity length Lr for one wake height (Fackrell 1984; tall form when H/L >= 2). */
+  void wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag);
+
   /**
    * Cavity and far-wake loop of polygonWake, after prepareWake. With
    * spreading=true (wake code 3) it writes the cavity only, records the faces

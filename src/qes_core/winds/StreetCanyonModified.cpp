@@ -126,10 +126,7 @@ void PolyBuilding::streetCanyonModified(WINDSGeneralData *WGD)
   // Wind direction of initial velocity at the height of building at the centroid
   useLaterReference();
   // Loop through to calculate projected location for each polygon node in rotated coordinates
-  for (size_t id = 0; id < polygonVertices.size(); id++) {
-    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
-    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
-  }
+  projectVertices();
 
   // Loop over face of current building
   for (size_t id = 0; id < polygonVertices.size() - 1; id++) {

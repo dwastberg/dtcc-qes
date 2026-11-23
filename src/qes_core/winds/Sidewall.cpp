@@ -108,10 +108,7 @@ void PolyBuilding::sideWall(WINDSGeneralData *WGD)
   yi.resize(polygonVertices.size(), 0.0);// Difference of y values of the centroid and each node
 
   // Loop to calculate x and y values of each polygon point in rotated coordinates
-  for (size_t id = 0; id < polygonVertices.size(); id++) {
-    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
-    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
-  }
+  projectVertices();
 
   for (size_t id = 0; id < polygonVertices.size() - 1; id++) {
     if (!isFace(id)) continue;

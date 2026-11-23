@@ -13,6 +13,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <chrono>
 #ifdef _OPENMP
 #include <omp.h>
@@ -372,12 +373,9 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.data->research_aligned_canyon=false;
       state.data->canyon_trace_roof=false;state.data->canyon_roof_trace.clear();
       state.data->canyon_decision_observer={};state.data->canyon_decision_buildings.clear();
-      state.data->canyon_voxel_roof_changes=0;
       state.data->canyon_incident_u.clear();state.data->canyon_incident_v.clear();
       state.data->canyon_fallback_reasons.clear();
-      state.data->canyon_core_u=state.data->canyon_core_v=state.data->canyon_core_w=state.data->canyon_roof_skipped=0;
-      state.data->canyon_changed_faces=state.data->canyon_roof_changes=state.data->canyon_audit_zones=state.data->canyon_W_changes=0;
-      state.data->canyon_qualified=state.data->canyon_fallback=state.data->canyon_writes=0;
+      state.data->resetCanyonCounters();
       state.refresh_memory();
 
       if (!success) { state.solver.reset(); state.precision_solver.reset(); }
@@ -392,10 +390,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   data.research_canyon_model=experiment ? experiment->canyon_model : CanyonModel::Legacy;
   data.research_aligned_canyon=data.research_canyon_model!=CanyonModel::Legacy;
   data.canyon_trace_roof=experiment && experiment->canyon_trace_roof;
-  data.canyon_voxel_roof_changes=0;
-  data.canyon_core_u=data.canyon_core_v=data.canyon_core_w=data.canyon_roof_skipped=0;
-  data.canyon_changed_faces=data.canyon_roof_changes=data.canyon_audit_zones=data.canyon_W_changes=0;
-  data.canyon_qualified=data.canyon_fallback=data.canyon_writes=0;
+  data.resetCanyonCounters();
 #ifdef DTCC_QES_CANYON_TEST_HOOKS
   if(experiment && experiment->test_canyon_failure)
     throw std::runtime_error("canyon validation: deliberate failure after state attachment");
@@ -535,27 +530,21 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     };
     const double allocation_started = now();
     const float relaxation=solver_relaxation(options,controller && controller->adaptive_enabled(),short_side_cells);
-    if (options.precision == "float64") {
-      state.solver.reset();
-      if (!state.precision_solver || state.tolerance != tolerance || state.relaxation!=relaxation) {
+    // Keep one workspace of the requested precision; reuse it while its settings match.
+    const auto solve_with=[&](auto &active, auto &other) {
+      using Workspace=typename std::remove_reference_t<decltype(active)>::element_type;
+      other.reset();
+      if (!active || state.tolerance != tolerance || state.relaxation!=relaxation) {
         progress_phase("workspace_release");
-        state.precision_solver.reset();
+        active.reset();
         progress_phase("workspace_allocation");
-        state.precision_solver = std::make_unique<solver::SolverState<double>>(*state.poisson,tolerance,solver::default_order(),relaxation);
+        active = std::make_unique<Workspace>(*state.poisson,tolerance,solver::default_order(),relaxation);
       }
       timings.workspace_seconds = now()-allocation_started;
-      diagnostics = run(*state.precision_solver);
-    } else {
-      state.precision_solver.reset();
-      if (!state.solver || state.tolerance != tolerance || state.relaxation!=relaxation) {
-        progress_phase("workspace_release");
-        state.solver.reset();
-        progress_phase("workspace_allocation");
-        state.solver = std::make_unique<solver::SolverState<float>>(*state.poisson,tolerance,solver::default_order(),relaxation);
-      }
-      timings.workspace_seconds = now()-allocation_started;
-      diagnostics = run(*state.solver);
-    }
+      return run(*active);
+    };
+    diagnostics = options.precision == "float64" ? solve_with(state.precision_solver, state.solver)
+                                                 : solve_with(state.solver, state.precision_solver);
     state.tolerance = tolerance;
     state.relaxation = relaxation;
   } catch (const qes::RuntimeError &error) {

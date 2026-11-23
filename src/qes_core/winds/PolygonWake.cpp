@@ -60,6 +60,36 @@ void PolyBuilding::polygonWake(WINDSGeneralData *WGD, int building_id)
     applyWake(WGD, building_id, wake);
 }
 
+void PolyBuilding::wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag)
+{
+  L_over_H = length_eff / wake_height;// Length over height
+  W_over_H = width_eff / wake_height;// Width over height
+  H_over_L = wake_height / length_eff;
+
+  if (H_over_L >= 2.0 && WGD->parameterizations.highRiseFlag == 1) {
+    tall_flag = 1;
+  }
+
+  // Checking bounds of length over height and width over height
+  if (L_over_H > 3.0) {
+    L_over_H = 3.0;
+  }
+  if (L_over_H < 0.3) {
+    L_over_H = 0.3;
+  }
+  if (W_over_H > 10.0) {
+    W_over_H = 10.0;
+  }
+
+  // If the building is not tall enough
+  if (tall_flag == 0) {
+    // Calculating length of the downwind wake based on Fackrell (1984) formulation
+    Lr = 1.8 * wake_height * W_over_H / (pow(L_over_H, 0.3) * (1 + 0.24 * W_over_H));
+  } else {// New tall building parameterization
+    Lr = 2.34 * wake_height * W_over_H / (pow(L_over_H, -1.37) * (-0.27 + 1.86 * W_over_H));
+  }
+}
+
 void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
 {
   auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
@@ -99,10 +129,7 @@ void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
   yi.resize(polygonVertices.size(), 0.0);// Difference of y values of the centroid and each node
   polygon_area = 0.0;
 
-  for (size_t id = 0; id < polygonVertices.size(); id++) {
-    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
-    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
-  }
+  projectVertices();
 
   // Loop to calculate polygon area, projections of x and y values of each point wrt upwind wind
   for (size_t id = 0; id < polygonVertices.size() - 1; id++) {
@@ -141,32 +168,7 @@ void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
     }
   }
 
-  L_over_H = length_eff / wake_height;// Length over height
-  W_over_H = width_eff / wake_height;// Width over height
-  H_over_L = wake_height / length_eff;
-
-  if (H_over_L >= 2.0 && WGD->parameterizations.highRiseFlag == 1) {
-    tall_flag = 1;
-  }
-
-  // Checking bounds of length over height and width over height
-  if (L_over_H > 3.0) {
-    L_over_H = 3.0;
-  }
-  if (L_over_H < 0.3) {
-    L_over_H = 0.3;
-  }
-  if (W_over_H > 10.0) {
-    W_over_H = 10.0;
-  }
-
-  // If the building is not tall enough
-  if (tall_flag == 0) {
-    // Calculating length of the downwind wake based on Fackrell (1984) formulation
-    Lr = 1.8 * wake_height * W_over_H / (pow(L_over_H, 0.3) * (1 + 0.24 * W_over_H));
-  } else {// New tall building parameterization
-    Lr = 2.34 * wake_height * W_over_H / (pow(L_over_H, -1.37) * (-0.27 + 1.86 * W_over_H));
-  }
+  wakeLength(WGD, wake_height, tall_flag);
 
 
   // if rectangular building and rooftop vortex, recalculate the top of the wake
@@ -239,32 +241,7 @@ void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
         }
 
         // recaluclate based one new height
-        L_over_H = length_eff / wake_height;// Length over height
-        W_over_H = width_eff / wake_height;// Width over height
-        H_over_L = wake_height / length_eff;
-
-        if (H_over_L >= 2.0 && WGD->parameterizations.highRiseFlag == 1) {
-          tall_flag = 1;
-        }
-
-        // Checking bounds of length over height and width over height
-        if (L_over_H >= 3.0) {
-          L_over_H = 3.0;
-        }
-        if (L_over_H < 0.3) {
-          L_over_H = 0.3;
-        }
-        if (W_over_H > 10.0) {
-          W_over_H = 10.0;
-        }
-
-        // If the building is not tall enough
-        if (tall_flag == 0) {
-          // Calculating length of the downwind wake based on Fackrell (1984) formulation
-          Lr = 1.8 * wake_height * W_over_H / (pow(L_over_H, 0.3) * (1 + 0.24 * W_over_H));
-        } else {// New tall building parameterization
-          Lr = 2.34 * wake_height * W_over_H / (pow(L_over_H, -1.37) * (-0.27 + 1.86 * W_over_H));
-        }
+        wakeLength(WGD, wake_height, tall_flag);
       }
     }
   }

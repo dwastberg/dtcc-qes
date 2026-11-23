@@ -100,10 +100,7 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
   useLaterReference();
   if(observe)event("incident",{double(i_building_cent),double(j_building_cent),double(k_end),u0_h,v0_h,upwind_dir,Lr,dx,dy,dxy});
   // Loop through to calculate projected location for each polygon node in rotated coordinates
-  for (size_t id = 0; id < polygonVertices.size(); id++) {
-    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
-    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
-  }
+  projectVertices();
 
   // Loop over face of current building
   for (size_t id = 0; id < polygonVertices.size() - 1; id++) {

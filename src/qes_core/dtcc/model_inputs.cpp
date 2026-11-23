@@ -1,5 +1,6 @@
 #include "model_inputs.h"
 #include "turbulence.h"
+#include "FacadeRuns.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -30,19 +31,7 @@ void flag(int value, int maximum, const char *name)
     throw std::invalid_argument(std::string("Unsupported ") + name);
 }
 
-double cross(const polyVert &a, const polyVert &b, const polyVert &c) {
-  return (double(b.x_poly) - a.x_poly) * (double(c.y_poly) - a.y_poly) -
-         (double(b.y_poly) - a.y_poly) * (double(c.x_poly) - a.x_poly);
-}
-bool on_segment(const polyVert &a, const polyVert &b, const polyVert &p) {
-  return cross(a, b, p) == 0 && p.x_poly >= std::min(a.x_poly, b.x_poly) && p.x_poly <= std::max(a.x_poly, b.x_poly) &&
-         p.y_poly >= std::min(a.y_poly, b.y_poly) && p.y_poly <= std::max(a.y_poly, b.y_poly);
-}
-bool intersects(const polyVert &a, const polyVert &b, const polyVert &c, const polyVert &d) {
-  const auto ab_c = cross(a, b, c), ab_d = cross(a, b, d), cd_a = cross(c, d, a), cd_b = cross(c, d, b);
-  return (((ab_c > 0 && ab_d < 0) || (ab_c < 0 && ab_d > 0)) && ((cd_a > 0 && cd_b < 0) || (cd_a < 0 && cd_b > 0))) ||
-         on_segment(a, b, c) || on_segment(a, b, d) || on_segment(c, d, a) || on_segment(c, d, b);
-}
+using facade_runs::intersects;
 bool in_ring(const std::vector<polyVert> &v, std::size_t begin, std::size_t end, const polyVert &p) {
   bool inside = false;
   for (auto i = begin; i + 1 < end; ++i) {

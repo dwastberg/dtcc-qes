@@ -109,9 +109,8 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
   float y_front = 0.0;
 
   // Loop to calculate x and y values of each polygon point in rotated coordinates
+  projectVertices();
   for (size_t id = 0; id < polygonVertices.size(); id++) {
-    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
-    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
     if (xi[id] < x_front) {
       x_front = xi[id];
     }

@@ -325,3 +325,11 @@ void PolyBuilding::prepareParameterFaces(WINDSGeneralData *WGD) {
   ringOffsets = std::move(offsets);
   setPolyBuilding(WGD);
 }
+
+void PolyBuilding::projectVertices()
+{
+  for (size_t id = 0; id < polygonVertices.size(); id++) {
+    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
+    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
+  }
+}
