@@ -91,6 +91,8 @@ class _TurbulencePayload(TypedDict):
     schema_version: Annotated[int, Argument(strict=True, ge=1, le=1)]
     horizontal_gradient: NotRequired[HorizontalGradient]
     mixing_length: NotRequired[Literal["height", "wall_distance"]]
+    mixing_length_bound: NotRequired[float]
+    inflow_tke: NotRequired[float | list[list[float]]]
 
 
 class QESWindArgs(DatasetBaseArgs):

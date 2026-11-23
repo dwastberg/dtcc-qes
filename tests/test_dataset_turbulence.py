@@ -14,7 +14,9 @@ pytestmark=pytest.mark.usefixtures("dtcc_logger")
 
 
 @pytest.mark.parametrize("payload",[dict(schema_version=1),wind.Turbulence().to_dict(),
-    wind.Turbulence("wall_distance").to_dict(),dict(schema_version=True),dict(schema_version=2),
+    wind.Turbulence("wall_distance").to_dict(),wind.Turbulence(mixing_length_bound=12.).to_dict(),
+    wind.Turbulence(inflow_tke=.5).to_dict(),wind.Turbulence(inflow_tke=([2.,20.],[.8,.4])).to_dict(),
+    dict(schema_version=1,mixing_length_bound=-1.),dict(schema_version=True),dict(schema_version=2),
     dict(schema_version=1,mixing_length="bad"),dict(schema_version=1,extra=True)])
 def test_turbulence_schema_matches_spec_and_binds_identity(payload):
     try:
