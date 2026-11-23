@@ -16,6 +16,19 @@ def versioned_mapping(payload, name, *, schema_name=None):
     return fields
 
 
+def finite_float(value, message) -> float:
+    """float(value) for a finite real (not bool) scalar; otherwise ValueError(message)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise ValueError(message)
+    try:
+        result = float(value)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    if not math.isfinite(result):
+        raise ValueError(message)
+    return result
+
+
 def real(value,name,*,positive=False,nonnegative=False,float32=False) -> float:
     """Return a finite real scalar; optional narrowing checks do not round it."""
     if isinstance(value,(bool,np.bool_)) or not isinstance(value,Real):

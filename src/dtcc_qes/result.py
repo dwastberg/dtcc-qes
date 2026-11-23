@@ -9,9 +9,26 @@ from numbers import Real
 import numpy as np
 from dtcc_core.model import Bounds, Field, Transform, VolumeGrid
 from . import _qes
-
-
+from ._grid import nearest_index, uniform_faces
 from ._statistics import _stress_validity, _velocity_magnitude, _streamwise_std, _turbulence_intensity, _physical_k
+from ._validation import finite_float
+
+WIND_BASIS = ("execution", "legacy_converged", "assessment", "assessment_scope")
+"""Solver qualification keys that turbulence output inherits from its mean wind."""
+
+
+def _solid(flags):
+    """QES classifications 0 (building) and 2 (terrain); wake/cavity flags describe air."""
+    return (flags == 0) | (flags == 2)
+
+
+def _no_turbulence(owner):
+    return ValueError(f"{owner} has no turbulence; run with turbulence=Turbulence()")
+
+
+def _dtcc_order(values):
+    """(z, y, x[, component]) values as an owned copy in DTCC's y, x, z-fastest cell order."""
+    return values.transpose(1, 2, 0, *range(3, values.ndim)).reshape(-1, *values.shape[3:]).copy()
 
 
 def _qualification(metadata, diagnostics):
@@ -48,8 +65,7 @@ def _qualification(metadata, diagnostics):
                      caveats=profile.get("caveats", [])),
         turbulence=None if turbulence is None else dict(status="screening",
             mixing_length=turbulence.get("mixing_length"), numerics_version=turbulence.get("numerics_version"),
-            caveats=turbulence.get("caveats", []), wind_basis={key:solver_view[key] for key in
-                ("execution", "legacy_converged", "assessment", "assessment_scope")}),
+            caveats=turbulence.get("caveats", []), wind_basis={key:solver_view[key] for key in WIND_BASIS}),
         vertical_grid=dict(mode=grid.get("mode", "uniform"),
                            policy_status=grid.get("policy_status", "fixed"))))
 
@@ -205,6 +221,15 @@ class ConvergenceError(RuntimeError):
 class _SampleStatistics:
     """Derived values recheck mutable tensors and retain contributor validity."""
 
+    def _usable(self):
+        """Valid samples whose stress contributors were valid when sampled."""
+        if self.stress is None:
+            raise _no_turbulence("Sample")
+        contributors = self._stress_contributors_valid
+        if contributors is None:
+            contributors = self.stress_valid if self.stress_valid is not None else True
+        return self.valid & contributors
+
     @property
     def physical_k(self):
         """Half the final covariance trace in m²/s²; unusable samples are NaN.
@@ -212,21 +237,11 @@ class _SampleStatistics:
         Retains source-contributor invalidity, rechecks edited tensors, and
         accepts calm zero. Tolerance-accepted negative energy clamps to zero.
         """
-        if self.stress is None:
-            raise ValueError("Sample has no turbulence; run with turbulence=Turbulence()")
-        contributors = self._stress_contributors_valid
-        if contributors is None:
-            contributors = self.stress_valid if self.stress_valid is not None else True
-        return _physical_k(self.stress, self.valid & contributors)
+        return _physical_k(self.stress, self._usable())
 
     @property
     def streamwise_std(self):
-        if self.stress is None:
-            raise ValueError("Sample has no turbulence; run with turbulence=Turbulence()")
-        contributors = self._stress_contributors_valid
-        if contributors is None:
-            contributors = self.stress_valid if self.stress_valid is not None else True
-        return _streamwise_std(self.stress,self.velocity,self.valid & contributors)
+        return _streamwise_std(self.stress,self.velocity,self._usable())
 
     @property
     def turbulence_intensity(self):
@@ -441,7 +456,7 @@ class WindResult:
     @property
     def streamwise_std(self):
         if self.turbulence is None:
-            raise ValueError("Result has no turbulence; run with turbulence=Turbulence()")
+            raise _no_turbulence("Result")
         return _streamwise_std(self.turbulence.stress,self.velocity,
                                self.turbulence.computed & ~self.solid_mask)
 
@@ -454,7 +469,7 @@ class WindResult:
         is valid; tolerance-accepted negative energy clamps to zero.
         """
         if self.turbulence is None:
-            raise ValueError("Result has no turbulence; run with turbulence=Turbulence()")
+            raise _no_turbulence("Result")
         return _physical_k(self.turbulence.stress, self.turbulence.computed & ~self.solid_mask)
 
     @property
@@ -466,8 +481,7 @@ class WindResult:
         """Effective physical layer heights from the returned face coordinates."""
         if self.z_faces is not None:
             return np.diff(self.z_faces)
-        return np.diff(np.r_[np.float32(0), np.cumsum(
-            np.full(len(self.z), self.resolution, dtype=np.float32), dtype=np.float32)])
+        return np.diff(uniform_faces(len(self.z), self.resolution))
 
     @property
     def vertical_uniform(self):
@@ -479,7 +493,7 @@ class WindResult:
 
     @property
     def solid_mask(self):
-        return (self.cell_flags == 0) | (self.cell_flags == 2)
+        return _solid(self.cell_flags)
 
     def sample(self, height, method="nearest", *, inflow_tke=None) -> WindSample:
         """Sample a horizontal plane at a height above flat ground.
@@ -501,14 +515,7 @@ class WindResult:
             raise ValueError("inflow_tke requires wake fields; run with Parameterizations(wake=3)")
         if not isinstance(method, str) or method not in ("nearest", "linear"):
             raise ValueError("method must be 'nearest' or 'linear'")
-        if isinstance(height, (bool, np.bool_)) or not isinstance(height, Real):
-            raise ValueError("height must be a finite number")
-        try:
-            requested = float(height)
-        except (ValueError, OverflowError) as error:
-            raise ValueError("height must be a finite number") from error
-        if not np.isfinite(requested):
-            raise ValueError("height must be a finite number")
+        requested = finite_float(height, "height must be a finite number")
         # Widen the stored coordinates, not the request: NumPy's weak scalar
         # promotion would otherwise round a Python float to a float32 centre.
         centres = np.asarray(self.z, dtype=np.float64)
@@ -518,10 +525,7 @@ class WindResult:
         shape = (len(centres), len(self.y), len(self.x))
         if self.velocity.shape != shape + (3,) or self.cell_flags.shape != shape:
             raise ValueError("Velocity and cell flags must match the result's coordinate axes")
-        if self.z_faces is None:
-            faces = np.cumsum(np.full(len(centres), self.resolution, dtype=np.float32), dtype=np.float32)
-        else:
-            faces = np.asarray(self.z_faces)
+        faces = uniform_faces(len(centres), self.resolution) if self.z_faces is None else np.asarray(self.z_faces)
         top = float(faces[-1])
         if not np.isfinite(top) or not 0 <= requested <= top:
             raise ValueError("height must be inside the physical domain above flat ground")
@@ -530,12 +534,7 @@ class WindResult:
         sampled = None
         indices = None
         if method == "nearest":
-            if upper == 0:
-                selected = 0
-            elif upper == len(centres):
-                selected = upper - 1
-            else:
-                selected = upper - 1 if requested - centres[upper-1] <= centres[upper] - requested else upper
+            selected = int(nearest_index(centres, requested))
             indices = (selected, selected)
             sampled = float(centres[selected])
         elif upper < len(centres) and requested == centres[upper]:
@@ -552,12 +551,10 @@ class WindResult:
         else:
             lo, hi = indices
             velocity = self.velocity[lo].astype(np.float64, copy=True)
-            flags = self.cell_flags[lo]
-            valid = (flags != 0) & (flags != 2) & np.isfinite(velocity).all(axis=-1)
+            valid = ~_solid(self.cell_flags[lo]) & np.isfinite(velocity).all(axis=-1)
             if hi != lo:
                 other = self.velocity[hi].astype(np.float64)
-                flags = self.cell_flags[hi]
-                valid &= (flags != 0) & (flags != 2) & np.isfinite(other).all(axis=-1)
+                valid &= ~_solid(self.cell_flags[hi]) & np.isfinite(other).all(axis=-1)
                 weight = (requested - centres[lo]) / (centres[hi] - centres[lo])
                 with np.errstate(invalid="ignore", over="ignore"):
                     velocity += weight * (other - velocity)
@@ -664,17 +661,11 @@ class WindResult:
         shape = tuple(len(axis) for axis in reversed(axes))
         if self.velocity.shape != (*shape, 3) or self.cell_flags.shape != shape:
             raise ValueError("Velocity and cell flags must match the result's coordinate axes")
-        if isinstance(self.resolution, (bool, np.bool_)) or not isinstance(self.resolution, Real):
-            raise ValueError("resolution must be finite and positive")
-        try:
-            spacing = float(self.resolution)
-        except (ValueError, OverflowError) as error:
-            raise ValueError("resolution must be finite and positive") from error
-        if not np.isfinite(spacing) or spacing <= 0:
+        spacing = finite_float(self.resolution, "resolution must be finite and positive")
+        if spacing <= 0:
             raise ValueError("resolution must be finite and positive")
         if self.z_faces is None:
-            top = float(np.cumsum(np.full(len(self.z), self.resolution, dtype=np.float32),
-                                  dtype=np.float32)[-1])
+            top = float(uniform_faces(len(self.z), self.resolution)[-1])
         else:
             faces = np.asarray(self.z_faces, dtype=np.float64)
             if (faces.shape != (len(self.z) + 1,) or not np.isfinite(faces).all()
@@ -766,10 +757,9 @@ class WindResult:
                 continue
             index = tuple(indices[dim][rows] for dim in (2, 1, 0))
             values = np.asarray(self.velocity[index], dtype=np.float64)
-            flags = self.cell_flags[index]
-            valid[rows] &= (flags != 0) & (flags != 2) & np.isfinite(values).all(axis=-1)
+            solid = _solid(self.cell_flags[index])
+            valid[rows] &= ~solid & np.isfinite(values).all(axis=-1)
             if diagnostics:
-                solid=(flags==0)|(flags==2)
                 solid_weight[rows]+=weight[rows]*solid
                 nonfinite_velocity[rows] |= ~np.isfinite(values).all(axis=-1)
                 if details is not None:
@@ -840,7 +830,7 @@ class WindResult:
             raise ValueError("Nonuniform vertical layers cannot be represented by a uniform VolumeGrid; "
                              "use result.sample(height, method='linear') or the native arrays and z_faces")
         if include_physical_k and self.turbulence is None:
-            raise ValueError("Result has no turbulence; run with turbulence=Turbulence()")
+            raise _no_turbulence("Result")
         nz, ny, nx, _ = self.velocity.shape
         transform = Transform(srs=self.crs or "")
         transform.set_translation(*self.origin)
@@ -848,8 +838,8 @@ class WindResult:
         grid.bounds = Bounds(xmin=0, ymin=0, zmin=0, xmax=nx * self.resolution,
                              ymax=ny * self.resolution,
                              zmax=float(self.z_faces[-1]) if self.z_faces is not None else nz * self.resolution)
-        velocity = self.velocity.transpose(1, 2, 0, 3).reshape(-1, 3).copy()
-        flags = self.cell_flags.transpose(1, 2, 0).reshape(-1).copy()
+        velocity = _dtcc_order(self.velocity)
+        flags = _dtcc_order(self.cell_flags)
         qualification = self.qualification
         qualification_json = json.dumps(qualification, sort_keys=True, allow_nan=False)
         grid.add_field(Field(name="velocity", unit="m/s", values=velocity, dim=3, association="cell",
@@ -859,15 +849,15 @@ class WindResult:
         grid.add_field(Field(name="cell_flags", unit="1", values=flags, association="cell",
                              description="QES cell classification; 0 building, 2 terrain"))
         if include_speedup:
-            grid.add_field(Field(name="speedup", unit="1", values=self.speedup.transpose(1, 2, 0).reshape(-1).copy(),
+            grid.add_field(Field(name="speedup", unit="1", values=_dtcc_order(self.speedup),
                                  association="cell", description="Mean speed / declared profile reference; undefined for calm reference"))
         if self.wake is not None:
             grid.add_field(Field(name="wake_deficit", unit="1", association="cell",
-                                 values=self.wake.deficit.transpose(1, 2, 0).reshape(-1).copy(),
+                                 values=_dtcc_order(self.wake.deficit),
                                  description="Spreading-wake deficit D (wake code 3): fraction of the background "
                                              "horizontal wind removed by far wakes; cell order y, x, z fastest"))
             grid.add_field(Field(name="wake_tke", unit="m^2/s^2", association="cell",
-                                 values=self.wake.tke.transpose(1, 2, 0).reshape(-1).copy(),
+                                 values=_dtcc_order(self.wake.tke),
                                  description="Wake turbulence k_w = 0.08 max_b U_H,b^2 G_b (wake code 3); "
                                              "cell order y, x, z fastest"))
         if self.turbulence is not None:
@@ -887,7 +877,7 @@ class WindResult:
                 f"mixing_length={metadata.get('mixing_length','unspecified')}; QES revision={revision}; "
                 "not validated for pedestrian gusts; wind_basis=" +
                 json.dumps(qualification["turbulence"]["wind_basis"] if qualification["turbulence"] is not None else
-                    {key:qualification["solver"][key] for key in ("execution","legacy_converged","assessment","assessment_scope")},
+                    {key:qualification["solver"][key] for key in WIND_BASIS},
                     sort_keys=True, allow_nan=False))
             exports = (
                 ("stress","m^2/s^2",6,np.where(computed[...,None],fields.stress,np.nan),
@@ -910,8 +900,6 @@ class WindResult:
                     "Half the final covariance trace; computed, currently valid fluid cells only; "
                     "unusable NaN; calm zero valid; roundoff-sized negative energy clamped to zero"),)
             for name,unit,dim,values,description in exports:
-                ordered = (values.transpose(1,2,0,3).reshape(-1,dim).copy() if dim > 1 else
-                           values.transpose(1,2,0).reshape(-1).copy())
-                grid.add_field(Field(name=name,unit=unit,dim=dim,values=ordered,association="cell",
+                grid.add_field(Field(name=name,unit=unit,dim=dim,values=_dtcc_order(values),association="cell",
                                      description=f"{description}; cell order y, x, z fastest. {provenance}"))
         return grid

@@ -15,6 +15,8 @@ from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
 from ._grid import cell_centres, uniform_centres
+from .result import WindResult, _solid
+from .vertical_grid import GridPreview, VerticalGrid
 from ._validation import real
 
 
@@ -215,7 +217,7 @@ def _slice(polygons, bases, roofs, source_ids, grid, height, points, routes, fla
                 ((roofs > faces[k]) & (roofs < faces[k+1]))):
         row['reason'] = 'roof_crossing'
     else:
-        solid = (flags[k] == 0) | (flags[k] == 2)
+        solid = _solid(flags[k])
         xy = np.column_stack((np.tile(grid.x,ny),np.repeat(grid.y,nx))).astype(float)
         physical = _component_labels(components,xy,deadline).reshape(ny,nx)
         inside = np.zeros(len(xy),bool)
@@ -312,9 +314,7 @@ def check_geometry(city, grid, *, points=(), routes=(), heights=(1.5,), footprin
     evidence only. Roof-crossing layers are conservatively unavailable in v1.
     Preparation time is reported separately from the analysis time limit.
     """
-    from .wind import _prepare_city, _validate_grid
-    from .result import WindResult
-    from .vertical_grid import GridPreview, VerticalGrid
+    from .wind import _prepare_city, _validate_grid  # wind imports this module
     if not isinstance(grid,(WindResult,GridPreview)):
         raise TypeError('grid must be GridPreview or WindResult')
     for name,value in (('max_queries',max_queries),('max_slices',max_slices),('max_witnesses',max_witnesses)):

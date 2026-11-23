@@ -16,6 +16,8 @@ from dtcc_core.model import Bounds, City, Field, FieldSlice, Transform
 from . import __version__, wind
 from ._dataset_city import prepare_city
 from ._footprints import plan_footprint_domain
+from ._grid import nearest_index
+from .result import _solid
 from .solver_control import Solver
 from .turbulence import Turbulence, HorizontalGradient
 from ._statistics import _stress_validity, _turbulence_intensity
@@ -360,13 +362,6 @@ def _fetch_city(bounds, source, strict_live, smallest_building_size=15.0):
     return city
 
 
-def _nearest(axis, positions):
-    """Nearest sample indices, choosing the lower index on ties."""
-    right = np.clip(np.searchsorted(axis, positions), 0, len(axis) - 1)
-    left = np.maximum(right - 1, 0)
-    return np.where(np.abs(positions - axis[left]) <= np.abs(axis[right] - positions), left, right)
-
-
 def _field_slice(result, args):
     # Widen coordinates before scalar arithmetic, as in WindResult.sample.
     axes = tuple(np.asarray(a, dtype=np.float64) for a in (result.x, result.y, result.z))
@@ -378,7 +373,7 @@ def _field_slice(result, args):
         if args.slice_height > domain_height:
             raise ValueError(f"slice_height must be within the simulation domain (0 to {domain_height:g} metres)")
         target = args.slice_height
-    normal_index = int(_nearest(axes[normal], target))
+    normal_index = int(nearest_index(axes[normal], target))
     sample = result.sample(target, method=args.slice_sampling) if normal == 2 else None
     coordinate = target if args.slice_sampling == "linear" else float(axes[normal][normal_index])
     position = float((coordinate - axes[normal][0]) / (axes[normal][-1] - axes[normal][0])
@@ -388,14 +383,14 @@ def _field_slice(result, args):
     points = np.empty((len(plane), 3))
     points[:, plane_axes] = plane
     points[:, normal] = coordinate
-    indices = [_nearest(axis, points[:, i]) for i, axis in enumerate(axes)]
+    indices = [nearest_index(axis, points[:, i]) for i, axis in enumerate(axes)]
     flags = result.cell_flags[indices[2], indices[1], indices[0]].copy()
     if sample is not None:
         velocity = sample.velocity[indices[1], indices[0]].copy()
         valid = sample.valid[indices[1], indices[0]].copy()
     else:
         velocity = result.velocity[indices[2], indices[1], indices[0]].astype(np.float64, copy=True)
-        valid = (flags != 0) & (flags != 2) & np.isfinite(velocity).all(axis=-1)
+        valid = ~_solid(flags) & np.isfinite(velocity).all(axis=-1)
         velocity[~valid] = np.nan
     speed = np.linalg.norm(velocity.astype(np.float64), axis=1)
     # Speed-up is undefined for calm inflow; keep NaN rather than divide by zero.

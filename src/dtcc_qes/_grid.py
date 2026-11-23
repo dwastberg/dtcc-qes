@@ -26,6 +26,19 @@ def uniform_centres(count, spacing):
     return (np.arange(count, dtype=np.float32) + np.float32(0.5)) * np.float32(spacing)
 
 
+def uniform_faces(count, spacing):
+    """QES's accumulated float32 faces of ``count`` uniform layers, from zero."""
+    return np.r_[np.float32(0), np.cumsum(np.full(count, spacing, dtype=np.float32), dtype=np.float32)]
+
+
+def nearest_index(axis, values):
+    """Index of the nearest centre on an increasing axis; ties choose the lower index."""
+    insertion = np.searchsorted(axis, values)
+    lo = np.clip(insertion - 1, 0, len(axis) - 1)
+    hi = np.clip(insertion, 0, len(axis) - 1)
+    return np.where(values - axis[lo] <= axis[hi] - values, lo, hi)
+
+
 def spacing_coefficient(spacing):
     """Square and 1/square of a float32 spacing; overflow yields inf, not an error."""
     with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):

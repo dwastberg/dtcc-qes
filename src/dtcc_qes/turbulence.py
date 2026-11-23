@@ -7,7 +7,7 @@ from typing import Literal
 
 import numpy as np
 
-from ._validation import versioned_mapping
+from ._validation import finite_float, versioned_mapping
 from ._statistics import _STRESS_RELATIVE_TOLERANCE, _velocity_magnitude
 
 HorizontalGradient = Literal["local", "fixed_8m"]
@@ -60,12 +60,12 @@ class Turbulence:
             raise ValueError("horizontal_gradient must be local or fixed_8m")
         if not isinstance(self.mixing_length, str) or self.mixing_length not in ("height", "wall_distance"):
             raise ValueError("mixing_length must be 'height' or 'wall_distance'")
-        bound = self.mixing_length_bound
-        if bound is not None:
-            if isinstance(bound, (bool, np.bool_)) or not isinstance(bound, Real) or not np.isfinite(bound) \
-                    or bound <= 0:
-                raise ValueError("mixing_length_bound must be None or a finite positive length in metres")
-            object.__setattr__(self, "mixing_length_bound", float(bound))
+        if self.mixing_length_bound is not None:
+            message = "mixing_length_bound must be None or a finite positive length in metres"
+            bound = finite_float(self.mixing_length_bound, message)
+            if bound <= 0:
+                raise ValueError(message)
+            object.__setattr__(self, "mixing_length_bound", bound)
         object.__setattr__(self, "inflow_tke", _inflow_tke_spec(self.inflow_tke))
 
     @property
