@@ -9,7 +9,7 @@ it. The default criterion is `nen8100`; `city_of_london` includes seasonal and
 constant-factor GEM screening. Results have `.plot(field_name="comfort")`,
 `.plot_wind_rose()`, separate safety and validity fields, PNG/GeoJSON exports and
 weather/geometry provenance. See [Dataset policies](wind-comfort-dataset.md)
-for assumptions, coverage checks and the [example](../examples/wind_comfort_dataset.py).
+for assumptions, coverage checks and the [example](../demo/wind_comfort_dataset.py).
 
 Version 0.1.0b5 changes gust screening through the spectral stress bound and
 corrected first two ground-layer derivatives, as well as the building wind
@@ -81,7 +81,7 @@ series accounting.
 The example above retains full volumes to use `assess_results`. For large
 direction series, sample each result and discard its volume, then pass the
 stacked pedestrian fields to `comfort.assess`. The prepared model itself does
-not accumulate results. The complete [example](../examples/wind_comfort.py)
+not accumulate results. The comfort dataset (`demo/wind_comfort_dataset.py`)
 uses preparation reuse for both mean-speed and gust-equivalent assessment.
 
 ## Method
@@ -237,8 +237,8 @@ Pass the stacked arrays as `fields` and `gem_fields` to `assess`, together with
 `gem_metadata`, a mapping copied into `ComfortResult.metadata["gem"]`. Record
 `source`, `model`, `numerics_version`, `peak_factor`, `gust_ratio`,
 `mean_averaging_time`, `gust_averaging_time`, `validity_policy` and `limitations`.
-Use `"unspecified"` for unknown averaging times. The complete
-[example](../examples/wind_comfort.py) records these assumptions for its QES runs.
+Use `"unspecified"` for unknown averaging times. The comfort dataset records
+these assumptions for its QES runs.
 
 QES provenance in `source`, `model` or `numerics_version` retains an explicit
 unvalidated-gust screening warning. Supplying GEM removes the mean-only warning;

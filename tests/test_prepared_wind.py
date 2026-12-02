@@ -3,8 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
 import gc
-import importlib.util
-from pathlib import Path
 import threading
 
 import numpy as np
@@ -12,7 +10,7 @@ import pytest
 from shapely.geometry import box
 
 from dtcc_core.model import Bounds, City
-from dtcc_qes import _qes, _footprints, comfort, wind
+from dtcc_qes import _qes, _footprints, wind
 from fixtures.cases import ONE_BUILDING
 from fixtures.cities import city_case
 from fixtures.footprints import building, city as footprint_city
@@ -231,29 +229,3 @@ def test_preparation_timings_are_reported_once_and_copied():
             assert timing["public_call_seconds"] > timing["condition_preparation_seconds"] > 0
 
 
-def test_comfort_example_matches_fresh_fields_and_both_criteria():
-    path = Path(__file__).resolve().parents[1] / "examples/wind_comfort.py"
-    spec = importlib.util.spec_from_file_location("prepared_comfort_example", path)
-    example = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(example)
-    directions = np.arange(0., 360., 30.)
-    source = example.example_city()
-    actual = example.directional_results(source, directions)
-    solver = wind.Solver(max_solve_seconds=10, monitor=wind.MonitorSpec((0, 80, 0, 60)), raise_on_failure=True)
-    expected = [wind.run(source, wind.LogProfile(example.REFERENCE_SPEED, float(direction)), resolution=2.,
-        bounds=(0, 0, 0, 80, 60, 40), vertical_grid=wind.VerticalGrid.from_faces(example.FACES),
-        turbulence=wind.Turbulence(), solver=solver) for direction in directions]
-    for a, b in zip(actual, expected):
-        assert_same(a, b)
-    speeds, climate_directions, times = example.synthetic_climate()
-    for criterion in (comfort.NEN8100, comfort.CITY_OF_LONDON):
-        options = dict(height=example.PEDESTRIAN_HEIGHT, times=times,
-                       peak_factor=example.PEAK_FACTOR, gust_ratio=example.GUST_RATIO)
-        a = comfort.assess_results(actual, speeds, climate_directions, criterion, **options)
-        b = comfort.assess_results(expected, speeds, climate_directions, criterion, **options)
-        for name in ("comfort", "safety"):
-            np.testing.assert_array_equal(getattr(a, name), getattr(b, name))
-        for name in ("exceedance", "seasonal"):
-            for key in getattr(a, name):
-                np.testing.assert_array_equal(getattr(a, name)[key], getattr(b, name)[key])
-        assert a.metadata == b.metadata and a.warnings == b.warnings

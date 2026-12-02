@@ -81,9 +81,9 @@ SDIST_LIMIT = 100 * 10**6  # PyPI's default file size limit
 
 
 # What the source distribution contains: the package, its native core and tests,
-# examples, user documentation and the tools the build, tests and release use.
+# demos, user documentation and the tools the build, tests and release use.
 # Study tools, their tests and the qualification evidence stay in the repository.
-SDIST_TOP = {"src", "tests", "tools", "examples", "docs", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE",
+SDIST_TOP = {"src", "tests", "tools", "demo", "docs", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE",
              "pyproject.toml", "CMakeLists.txt", "uv.lock", "PKG-INFO"}
 PUBLIC_TOOLS = {"README.md", "check_artifacts.py", "check_native_symbols.py", "compare_native_builds.py",
                 "make_native_fixture.py", "make_physics_reference.py", "make_reference.py", "wheel_runtime_smoke.py",
@@ -96,7 +96,7 @@ PUBLIC_DOCS = {"angle-fade.md", "building-contacts.md", "SAMPLING_DIAGNOSTICS.md
 REQUIRED = ("LICENSE", "NOTICE", "README.md", "CHANGELOG.md", "pyproject.toml", "uv.lock", "CMakeLists.txt",
             "src/qes_core/LICENSE", "src/qes_core/PROVENANCE.md", "src/qes_core/CMakeLists.txt",
             "src/dtcc_qes/_qes_revision.txt", "tests/conftest.py", "tests/fixtures/support.py",
-            "examples/single_building.py")
+            "demo/wind_dataset.py")
 
 
 def cmake_inputs(text):

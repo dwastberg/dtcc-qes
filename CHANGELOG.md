@@ -128,7 +128,7 @@ predates this release.
   and seasonal City of London GEM screening. It prepares geometry once, samples
   all 16 directions at the criterion height, and returns comfort/safety maps,
   coverage, wind rose and provenance. See [policies](docs/wind-comfort-dataset.md)
-  and [example](examples/wind_comfort_dataset.py). `max_cells` defaults to 200 million
+  and [example](demo/wind_comfort_dataset.py). `max_cells` defaults to 200 million
   for the full buffered domain; the demo sets 50 million. Existing wind defaults are unchanged.
 
 Native identity `e130c2fbf47179923862c037a9a370ec17b91788a01f6719cd282506ba43471a`

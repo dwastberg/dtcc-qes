@@ -10,7 +10,7 @@ Python 3.13+, CMake 3.18+ and a C++17 compiler are required. From this checkout:
 
 ```sh
 uv sync --frozen --group dev
-uv run --frozen --no-sync python examples/single_building.py
+uv run --frozen --no-sync python demo/wind_dataset.py  # fetches a Swedish city section; needs network
 ```
 
 Until a dtcc-core release includes the APIs used here, dtcc-core comes from its
@@ -91,8 +91,7 @@ The context manager releases native storage; `model.close()` is also available
 and idempotent. Results and metadata remain independent and usable afterwards.
 Concurrent or reentrant run/close calls on one model raise `RuntimeError`.
 For long direction series, retain sampled planes rather than every 3D result.
-See the [comfort example](examples/wind_comfort.py) and
-[timing and lifecycle details](docs/wind-comfort.md#preparing-a-city-once).
+See [timing and lifecycle details](docs/wind-comfort.md#preparing-a-city-once).
 
 ## Geometry mixing length without a wind solve
 
@@ -300,7 +299,7 @@ from one SMHI station. `criterion="city_of_london"` adds seasonal and GEM
 screening; NEN 8100 is the default. Results include separate safety, validity,
 threshold probabilities, weather coverage and provenance. See the
 [Dataset policies](docs/wind-comfort-dataset.md) and
-[runnable example](examples/wind_comfort_dataset.py).
+[runnable demo](demo/wind_comfort_dataset.py).
 
 For a city and climate already in memory, use the lower-level helpers:
 
@@ -340,8 +339,7 @@ Turbulent slices export `streamwise_std` (m/s), `turbulence_intensity` (1) and
 profile, solver and turbulence payloads and bind active numerics/policy identities
 into cache keys. Time-budgeted runs record `execution_deterministic=False`.
 The direct 20M-cell and dataset 200M-cell caps are memory-capacity guards,
-not accuracy settings. The [dataset CLI](examples/city_dataset.py) supports
-`--profile profile.json` and `--turbulence height|wall_distance`.
+not accuracy settings.
 
 ## Results and timing scopes
 

@@ -37,13 +37,13 @@ cmake.version = ">=3.18"
 wheel.packages = ["src/dtcc_qes"]
 build-dir = "build/{wheel_tag}"
 # The sdist lists what it ships: the package and native core, the public tests,
-# examples, user documentation and the tools the build, tests and release use.
+# demos, user documentation and the tools the build, tests and release use.
 # Study tools, their tests (marked `archive`), the qualification evidence in
 # docs/data and the validation/research trees stay in the repository.
 # tools/check_artifacts.py checks the result against the same lists.
 sdist.inclusion-mode = "explicit"
 sdist.include = [
-    "/src/**", "/tests/**", "/examples/*.py", "/CMakeLists.txt", "/pyproject.toml", "/uv.lock",
+    "/src/**", "/tests/**", "/demo/*.py", "/CMakeLists.txt", "/pyproject.toml", "/uv.lock",
     "/README.md", "/CHANGELOG.md", "/LICENSE", "/NOTICE",
     "/tools/README.md", "/tools/check_artifacts.py", "/tools/check_native_symbols.py",
     "/tools/compare_native_builds.py", "/tools/make_native_fixture.py", "/tools/make_physics_reference.py",
