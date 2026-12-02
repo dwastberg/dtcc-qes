@@ -1,8 +1,0 @@
-   Building dtcc-qes @ file:///Users/dagwastberg/repos/dtcc/dtcc-qes
-      Built dtcc-qes @ file:///Users/dagwastberg/repos/dtcc/dtcc-qes
-Prepared 1 package in 6.43s
-Uninstalled 1 package in 1ms
-Installed 3 packages in 4ms
- + cftime==1.6.6.1
- ~ dtcc-qes==0.1.0b7 (from file:///Users/dagwastberg/repos/dtcc/dtcc-qes)
- + netcdf4==1.7.5.1.post1

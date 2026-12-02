@@ -12,7 +12,8 @@ For every case in ``tests/fixtures/cases.py`` this tool
    (``<case>.json``) recording the QES revision, compiler, flags and platform.
 
 By default the *unmodified* QES sources at ``QES_REFERENCE_REV`` are exported
-from the ``QES-Public`` submodule with ``git archive`` and built in
+from a ``QES-Public`` checkout (the ``develop`` branch carries it as a
+submodule; on ``main`` clone the fork named in PROVENANCE.md) and built in
 ``build/qes-reference``. ``--qes-source`` builds another QES tree instead, for
 example the patched submodule, which must reproduce the stored references.
 

@@ -90,11 +90,12 @@ extension module and every native test executable were byte-identical. Plume,
 Fire, the standalone executables and the I/O, WRF/HRRR, CUDA and OptiX sources
 were not vendored.
 
-To see what a file looked like in the fork, compare it with the submodule
-(reference-only, see the main README):
+To see what a file looked like in the fork, compare it with the fork at the
+vendored commit:
 
 ```sh
-git -C QES-Public show dce15d7e:src/winds/Solver_CPU.cpp | diff - src/qes_core/solver/cpu_float32.cpp
+git clone https://github.com/dwastberg/QES-Public.git /tmp/QES-Public
+git -C /tmp/QES-Public show dce15d7e:src/winds/Solver_CPU.cpp | diff - src/qes_core/solver/cpu_float32.cpp
 ```
 
 ## Changes since vendoring

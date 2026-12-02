@@ -36,54 +36,15 @@ plot = ["matplotlib>=3.7"]
 cmake.version = ">=3.18"
 wheel.packages = ["src/dtcc_qes"]
 build-dir = "build/{wheel_tag}"
-# The sdist lists what it ships: the package and native core, the public tests,
-# demos, user documentation and the tools the build, tests and release use.
-# Study tools, their tests (marked `archive`), the qualification evidence in
-# docs/data and the validation/research trees stay in the repository.
-# tools/check_artifacts.py checks the result against the same lists.
+# The sdist ships the repository's package, native core, tests, demos, user
+# documentation and the tools the build, tests and release use.
+# tools/check_artifacts.py checks the result.
 sdist.inclusion-mode = "explicit"
 sdist.include = [
-    "/src/**", "/tests/**", "/demo/*.py", "/CMakeLists.txt", "/pyproject.toml", "/uv.lock",
-    "/README.md", "/CHANGELOG.md", "/LICENSE", "/NOTICE",
-    "/tools/README.md", "/tools/check_artifacts.py", "/tools/check_native_symbols.py",
-    "/tools/compare_native_builds.py", "/tools/make_native_fixture.py", "/tools/make_physics_reference.py",
-    "/tools/make_reference.py", "/tools/wheel_runtime_smoke.py", "/tools/solver_monitor_probe.cpp",
-    "/tools/solver_numerics_probe.cpp", "/tools/solver_policy_study_json.h",
-    "/tools/vertical_grid_diagnostics.cpp", "/tools/vertical_grid_diagnostics.h",
-    "/tools/vertical_grid_study.cpp",
-    "/docs/angle-fade.md", "/docs/building-contacts.md", "/docs/SAMPLING_DIAGNOSTICS.md",
-    "/docs/solver-control.md", "/docs/solver-control-requalification.md", "/docs/spreading-wake.md",
-    "/docs/tall-buildings.md", "/docs/upstream-license-report.md", "/docs/validation.md",
-    "/docs/wind-comfort.md", "/docs/wind-comfort-dataset.md", "/docs/wind-profiles.md",
+    "/src/**", "/tests/**", "/tools/**", "/docs/**", "/demo/*.py", "/CMakeLists.txt", "/pyproject.toml",
+    "/uv.lock", "/README.md", "/CHANGELOG.md", "/LICENSE", "/NOTICE",
 ]
-sdist.exclude = [
-    "**/__pycache__/**", "**/*.pyc", "**/.DS_Store", "/src/**/*.so",
-    "/tests/experiment_tools/**", "/tests/physics_reproductions/**", "/tests/fixtures/reference/stop-rule/**",
-    "/tests/test_auto_grid_controls.py", "/tests/test_canyon_aij.py",
-    "/tests/test_comfort_streak_metrics.py", "/tests/test_contact_artifacts.py",
-    "/tests/test_feature_merge_baseline.py", "/tests/test_finest_reference.py",
-    "/tests/test_finest_reference_audit.py", "/tests/test_generated_grid_audit.py",
-    "/tests/test_generated_grid_pilot.py", "/tests/test_geometry_witnesses_prior.py",
-    "/tests/test_horizontal_sensitivity.py", "/tests/test_joint_grid_verification.py",
-    "/tests/test_monitor_profile.py", "/tests/test_near_wall_audit.py",
-    "/tests/test_near_wall_validation.py", "/tests/test_openmp_benchmark.py",
-    "/tests/test_policy_monitor_compatibility.py", "/tests/test_practical_vertical_grid.py",
-    "/tests/test_practical_vertical_grid_audit.py", "/tests/test_precision_verification.py",
-    "/tests/test_prepared_wind_study.py", "/tests/test_reference_integration_audit.py",
-    "/tests/test_sampling_study.py", "/tests/test_solver_baseline_profile.py",
-    "/tests/test_solver_method_study.py", "/tests/test_solver_numerics.py",
-    "/tests/test_solver_policy_audit.py", "/tests/test_solver_release.py",
-    "/tests/test_solver_s2_profile.py", "/tests/test_solver_s5_completion.py",
-    "/tests/test_turbulence_benchmark.py", "/tests/test_turbulence_domain_metrics.py",
-    "/tests/test_turbulence_domain_study.py", "/tests/test_urban_benchmark.py",
-    "/tests/test_urban_campaign.py", "/tests/test_validation_archive.py",
-    "/tests/test_vertical_grid_study.py", "/tests/test_vertical_refinement.py",
-    "/tests/test_vertical_refinement_audit.py",
-    "/tests/fixtures/auto_grid_controls.py", "/tests/fixtures/generated_grid_pilot.py",
-    "/tests/fixtures/joint_grid_verification.py", "/tests/fixtures/near_wall_validation.py",
-    "/tests/fixtures/practical_vertical_grid.py", "/tests/fixtures/precision_verification.py",
-    "/tests/fixtures/vertical_refinement.py",
-]
+sdist.exclude = ["**/__pycache__/**", "**/*.pyc", "**/.DS_Store", "/src/**/*.so"]
 
 [tool.uv.sources]
 dtcc-core = { git = "https://github.com/dtcc-platform/dtcc-core.git", branch = "dev/qes-updates" }

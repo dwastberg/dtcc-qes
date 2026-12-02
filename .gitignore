@@ -218,69 +218,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-/docs/*
-!/docs/data/
-/docs/data/*
-!/docs/data/feature-merge/
-/docs/data/feature-merge/*
-!/docs/data/feature-merge/head-requalification.json
-!/docs/data/feature-merge/phase0.json
-!/docs/data/feature-merge/phase1a.json
-!/docs/data/feature-merge/phase1b.json
-!/docs/data/feature-merge/phase1c.json
-!/docs/data/feature-merge/phase2.json
-!/docs/data/feature-merge/phase3.json
-!/docs/data/feature-merge/phase4.json
-!/docs/data/feature-merge/phase5.json
-!/docs/data/feature-merge/phase6.json
-!/docs/data/feature-merge/phase7.json
-!/docs/solver-control.md
-!/docs/validation.md
-!/docs/wind-comfort-dataset.md
-!/docs/data/feature-merge/phase8.json
 
-!/docs/solver-control-requalification.md
-!/docs/data/feature-merge/phase9.json
-
-# Local integration evidence includes native binaries and complete field archives.
-/experiments/integration/
-!/docs/CORE_RELIABILITY.md
-
-!/docs/PHYSICS_INTEGRATION_RESULTS.md
-
-# Small integration records are versioned; large execution artifacts stay local.
-!/docs/PHYSICS_EXPERIMENT_INTEGRATION_PLAN.md
-!/docs/data/physics-integration/
-/docs/data/physics-integration/*
-!/docs/data/physics-integration/progress.json
-!/docs/data/physics-integration/release-artifacts.json
-
-!/docs/CODE_REVIEW_2026_11.md
+# Local development material. The develop branch tracks the experiments,
+# validation campaigns and qualification evidence.
 /experiments/
-/demo/wind-comfort-results/
-
-# Precision-stagnation validation evidence.
-!/docs/PRECISION_STAGNATION_RESULTS.md
-!/docs/data/precision-stagnation/
-!/docs/data/precision-stagnation/**
-
-# Covariance-cap integration evidence; original research calibration stays frozen.
-!/docs/data/covariance-cap/
-!/docs/data/covariance-cap/**
-
-# Geometry mixing-length export qualification (separate from frozen research).
-!/docs/data/mixing-length/
-!/docs/data/mixing-length/**
-
-!/docs/data/covariance-mixing-release/
-!/docs/data/covariance-mixing-release/**
 /research/
-
-# macOS
-.DS_Store
-
-/experiments/comfort_streaks/
 /openfoam/
+/validation/
+/QES-Public/
+/docs/data/
+/demo/wind-comfort-results/
 
 # Local agent settings
 .claude/

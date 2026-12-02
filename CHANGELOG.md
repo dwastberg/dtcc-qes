@@ -23,6 +23,9 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   - Checked: `tools/compare_native_builds.py` is bitwise identical on all 509 cases (OpenMP teams 1/2/4/8
     and serial) apart from the native identity; the audited-physics fixtures are bitwise unchanged; the 24
     frozen S7 policy workers give the same fields and decisions as before the cleanup.
+- **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
+  release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
+  qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
 - **Dataset turbulence requests** accept `mixing_length_bound` and `inflow_tke`, so every `Turbulence` spec
   round-trips through `datasets.qes_wind`.
 

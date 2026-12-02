@@ -20,9 +20,8 @@ model, and its turbulence output is algebraic screening.
 
 ## Qualification and validation records
 
-These are kept in the development repository rather than in the source
-distribution, with the study tools that produced them (tests of those tools
-carry the `archive` pytest marker):
+These are kept on the `develop` branch, with the study tools that produced them
+(tests of those tools carry the `archive` pytest marker):
 
 - **Solver control and the `pedestrian-v1` policy** (stages S0–S9): stop rules,
   relaxation, monitoring and adaptive acceptance on urban benchmarks. The policy
@@ -36,5 +35,5 @@ carry the `archive` pytest marker):
   reference runs of Case A, used for the wake, tall-building and inflow-turbulence
   options. Reference data from AIJ need their own redistribution review.
 
-The raw evidence (about 1.7 GB in `docs/data`) is not distributed with the
-package.
+The raw evidence (about 1.7 GB in `docs/data` on `develop`) is not distributed
+with the package.

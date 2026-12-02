@@ -3,7 +3,9 @@
 A native edit changes the source/arithmetic identity and disables adaptive
 acceptance. Requalification preserves the existing pedestrian-v1 scope and
 thresholds; it does not qualify new inflow families or physical accuracy.
-`validate_solver_release.py` remains the immutable S9 archive verifier.
+`validate_solver_release.py` remains the immutable S9 archive verifier. Steps 2
+and 5 use tools on `main`; steps 3–4 and the frozen S7 workers need the `develop`
+branch, which holds `check_policy_compatibility.py` and the evidence in `docs/data`.
 
 1. Freeze source, lock hash, compiler, arithmetic flags and backend configuration
    in a fresh validation directory. Keep the production qualification header

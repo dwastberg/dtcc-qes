@@ -12,9 +12,8 @@ The tools distributed with the package build, test and release it:
 | `wheel_runtime_smoke.py` | Imports and runs an installed wheel outside the source tree. |
 | `vertical_grid_study.cpp`, `vertical_grid_diagnostics.*`, `solver_numerics_probe.cpp`, `solver_policy_study_json.h`, `solver_monitor_probe.cpp` | Native probes compiled by the CMake test build. |
 
-The other scripts in this directory are study tools: they ran the grid,
-precision, solver-control and benchmark studies whose reports are in `docs/`
-and whose evidence is in `docs/data`. They are kept for reproduction, are not
-part of the source distribution, and their tests carry the `archive` pytest
-marker (`pytest -m "not archive"` runs the package tests only).
-`experiment_tools/` holds the utilities of the validation experiments.
+The study tools that ran the grid, precision, solver-control and benchmark
+studies, the validation experiment utilities and the evidence they produced are
+on the `develop` branch. `make_reference.py` builds pristine QES from the
+`QES-Public` fork recorded in `src/qes_core/PROVENANCE.md`; on `main`, clone it
+and pass `--qes-source`.
