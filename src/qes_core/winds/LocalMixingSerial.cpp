@@ -35,9 +35,59 @@
 #include "util/QESLog.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
+
+namespace {
+
+constexpr double kInf = 1e300;
+
+// Exact 1D lower envelope: for each m in [m_begin, m_end), updates
+// out[m] = min(out[m], min_{q in [q_begin, q_end)} (f[q] + (p[m] - a[q])^2)).
+// Requires a[q] and p[m] strictly increasing on their respective ranges.
+void lower_envelope_min(const double *f, const double *a, int q_begin, int q_end,
+                        const double *p, int m_begin, int m_end,
+                        double *out, int *v, double *z_break)
+{
+  int top = -1;
+  for (int q = q_begin; q < q_end; ++q) {
+    const double fq = f[q];
+    if (fq >= kInf) continue;
+    const double aq = a[q];
+    while (top >= 0) {
+      const int u = v[top];
+      const double au = a[u];
+      const double s = (fq - f[u]) / (2.0 * (aq - au)) + 0.5 * (aq + au);
+      if (s <= z_break[top]) {
+        --top;
+      } else {
+        ++top;
+        v[top] = q;
+        z_break[top] = s;
+        break;
+      }
+    }
+    if (top < 0) {
+      top = 0;
+      v[0] = q;
+      z_break[0] = -std::numeric_limits<double>::infinity();
+    }
+  }
+  if (top < 0) return;
+  z_break[top + 1] = std::numeric_limits<double>::infinity();
+  int idx = 0;
+  for (int m = m_begin; m < m_end; ++m) {
+    const double pm = p[m];
+    while (z_break[idx + 1] < pm) ++idx;
+    const int q = v[idx];
+    const double diff = pm - a[q];
+    const double val = f[q] + diff * diff;
+    if (val < out[m]) out[m] = val;
+  }
+}
+
+}  // namespace
 
 void LocalMixingSerial::defineMixingLength(const TurbulenceConfig &, WINDSGeneralData *WGD)
 {
@@ -51,142 +101,243 @@ void LocalMixingSerial::defineMixingLength(WINDSGeneralData *WGD, const std::vec
   const int cx = static_cast<int>(d.x.size());
   const int cy = static_cast<int>(d.y.size());
   const int cz = static_cast<int>(d.z.size());
-  const auto cell = [=](int i, int j, int k) { return i + cx * (j + cy * k); };
+  const auto cell = [=](int i, int j, int k) -> std::size_t {
+    return static_cast<std::size_t>(i)
+           + static_cast<std::size_t>(cx)
+               * (static_cast<std::size_t>(j)
+                  + static_cast<std::size_t>(cy) * static_cast<std::size_t>(k));
+  };
   const auto solid = [&](int i, int j, int k) {
-    const int flag = flags[cell(i,j,k)];
+    const int flag = flags[cell(i, j, k)];
     return flag == 0 || flag == 2;
   };
   const double ground = *std::min_element(WGD->terrain.begin(), WGD->terrain.end());
 
-  // Seed all physical cells, including lateral strips and the highest layer.
-  // The ground ghost remains outside the geometry export.
-  double highest = ground;
-  for (int k = 1; k < cz; ++k)
-    for (int j = 0; j < cy; ++j)
-      for (int i = 0; i < cx; ++i) {
-        if (!solid(i,j,k))
-          WGD->mixingLengths[cell(i,j,k)] = std::max(0.0,
-            static_cast<double>(d.z[k]) - WGD->terrain[i + cx * j]);
-      }
   // Include the last physical solid layer when finding the influence height.
   // The ground ghost layer has top z=0 and is not an above-ground object.
-  for (int k = 1; k < cz; ++k)
-    for (int j = 0; j < cy; ++j)
-      for (int i = 0; i < cx; ++i)
-        if (solid(i,j,k)) highest = std::max(highest, static_cast<double>(d.z_face[k+1]));
-
-  const double height = highest - ground;
-  if (height > 0) {
-    const double transition_start = ground + 3.0 * height;
-    const double transition_end = ground + 3.6 * height;
-    const double transition_width = transition_end - transition_start;
-    // The interval is in metres, independent of layer count or spacing. A flat
-    // empty domain bypasses this block, so it cannot create a zero denominator.
-    // Above transition_end, the seed is the final answer. Below it, a distance
-    // greater than radius cannot improve any computed cell's height seed.
-    double radius = 0;
-    for (int k = 1; k < cz && d.z[k] < transition_end; ++k)
-      radius = std::max(radius, static_cast<double>(d.z[k]) - ground);
-
-    // QES uses uniform horizontal cells, with centre coordinates in x/y and
-    // explicit (possibly nonuniform) vertical faces. Keep face coordinates in
-    // double precision instead of rounding each distance update to float.
-    const auto faces = [](const std::vector<float> &centres, double spacing) {
-      std::vector<double> result(centres.size() + 1);
-      result.front() = centres.front() - 0.5 * spacing;
-      for (std::size_t n = 1; n < centres.size(); ++n)
-        result[n] = 0.5 * (static_cast<double>(centres[n-1]) + centres[n]);
-      result.back() = centres.back() + 0.5 * spacing;
-      return result;
-    };
-    const auto [dx,dy,dz] = d.getDomainSize();
-    const auto xf = faces(d.x, dx), yf = faces(d.y, dy);
-    using Point = std::array<double,3>;
-    const auto gap = [](double coordinate, double lower, double upper) {
-      return std::max({lower - coordinate, 0.0, coordinate - upper});
-    };
-    // Physical cells include the lateral shell and top, but no ground ghost.
-    const auto range = [](const std::vector<float> &axis, double lower, double upper, int first_index) {
-      const auto first = axis.begin() + first_index, last = axis.end();
-      return std::array<int,2>{
-        static_cast<int>(std::lower_bound(first,last,lower) - axis.begin()),
-        static_cast<int>(std::upper_bound(first,last,upper) - axis.begin())};
-    };
-    const auto apply_face = [&](const Point &lower, const Point &upper) {
-      // A horizontal face at/below the lowest terrain cannot shorten the
-      // vertical terrain seed. This also avoids propagating every flat-ground
-      // face across the domain.
-      if (lower[2] == upper[2] && upper[2] <= ground) return;
-      const auto kr = range(d.z, lower[2] - radius,
-                            std::min(upper[2] + radius, transition_end), 1);
-      for (int k = kr[0]; k < kr[1]; ++k) {
-        if (d.z[k] >= transition_end) continue;
-        const double gz = gap(d.z[k], lower[2], upper[2]);
-        // Every local height seed is <= z - minimum terrain. Prune only when
-        // a face cannot beat that bound; no index-based influence cones remain.
-        const double reach2 = std::pow(static_cast<double>(d.z[k]) - ground, 2) - gz * gz;
-        if (reach2 <= 0) continue;
-        const double reach = std::sqrt(reach2);
-        const auto jr = range(d.y, lower[1] - reach, upper[1] + reach, 0);
-        for (int j = jr[0]; j < jr[1]; ++j) {
-          const double gy = gap(d.y[j], lower[1], upper[1]);
-          const double xreach2 = reach2 - gy * gy;
-          if (xreach2 <= 0) continue;
-          const double xreach = std::sqrt(xreach2);
-          const auto ir = range(d.x, lower[0] - xreach, upper[0] + xreach, 0);
-          for (int i = ir[0]; i < ir[1]; ++i) {
-            if (solid(i,j,k)) continue;
-            const double gx = gap(d.x[i], lower[0], upper[0]);
-            const double distance2 = gx * gx + gy * gy + gz * gz;
-            double &length = WGD->mixingLengths[cell(i,j,k)];
-            if (distance2 < length * length) length = std::sqrt(distance2);
-          }
+  double highest = ground;
+#pragma omp parallel for reduction(max : highest) schedule(static) collapse(2)
+  for (int k = 1; k < cz; ++k) {
+    for (int j = 0; j < cy; ++j) {
+      const double z_top = static_cast<double>(d.z_face[k + 1]);
+      for (int i = 0; i < cx; ++i) {
+        if (solid(i, j, k) && z_top > highest) {
+          highest = z_top;
         }
       }
-    };
-
-    // Each exposed solid/fluid interface is an axis-aligned rectangle. Use the
-    // same distance update for all six orientations, including undersides.
-    // Neighbours must exist in the actual cell arrays; domain edges are not
-    // solid walls. Ground-ghost cells can supply their upward interface only.
-    for (int k = 0; k < cz; ++k)
-      for (int j = 0; j < cy; ++j)
-        for (int i = 0; i < cx; ++i) {
-          if (!solid(i,j,k)) continue;
-          Point lower{xf[i], yf[j], d.z_face[k]};
-          Point upper{xf[i+1], yf[j+1], d.z_face[k+1]};
-          for (int axis = 0; axis < 3; ++axis)
-            for (int sign : {-1, 1}) {
-              std::array<int,3> neighbour{i,j,k};
-              neighbour[axis] += sign;
-              if (neighbour[0] < 0 || neighbour[0] >= cx
-                  || neighbour[1] < 0 || neighbour[1] >= cy
-                  || neighbour[2] < 1 || neighbour[2] >= cz
-                  || solid(neighbour[0],neighbour[1],neighbour[2])) continue;
-              auto face_lower = lower, face_upper = upper;
-              face_lower[axis] = face_upper[axis] = sign < 0 ? lower[axis] : upper[axis];
-              apply_face(face_lower, face_upper);
-            }
-        }
-
-    // Blend the minimum distance with each cell's terrain-relative height,
-    // using its physical z coordinate. This is a model transition, not an
-    // exact nearest-wall distance in the transition band or far field.
-    if (transition_width > 0)
-      for (int k = 1; k < cz; ++k) {
-        if (d.z[k] <= transition_start || d.z[k] >= transition_end) continue;
-        const double weight = (d.z[k] - transition_start) / transition_width;
-        for (int j = 0; j < cy; ++j)
-          for (int i = 0; i < cx; ++i) {
-            if (solid(i,j,k)) continue;
-            const double seed = std::max(0.0,
-              static_cast<double>(d.z[k]) - WGD->terrain[i + cx * j]);
-            double &length = WGD->mixingLengths[cell(i,j,k)];
-            length = std::min(seed, length + weight * (seed - length));
-          }
-      }
-    qes::log::info() << "[MixLength] \t serial grid-face distances; transition "
-                     << transition_start << " to " << transition_end << " m" << std::endl;
+    }
   }
 
+  const double height = highest - ground;
+  if (height <= 0.0) {
+    // Flat empty domain: seed all physical fluid cells with terrain-relative height.
+#pragma omp parallel for schedule(static) collapse(2)
+    for (int k = 1; k < cz; ++k) {
+      for (int j = 0; j < cy; ++j) {
+        const double zk = static_cast<double>(d.z[k]);
+        const int row_off = cx * j;
+        for (int i = 0; i < cx; ++i) {
+          WGD->mixingLengths[cell(i, j, k)] =
+            solid(i, j, k) ? 0.0 : std::max(0.0, zk - WGD->terrain[i + row_off]);
+        }
+      }
+    }
+    if (cz > 0) {
+      std::fill_n(WGD->mixingLengths.data(), static_cast<std::size_t>(cx) * cy, 0.0);
+    }
+    return;
+  }
+
+  const double transition_start = ground + 3.0 * height;
+  const double transition_end = ground + 3.6 * height;
+  const double transition_width = transition_end - transition_start;
+
+  // All physical solid cells have z[k] < z_face[k+1] <= highest < transition_end,
+  // and cells at z[k] >= transition_end keep their terrain-height seed unchanged.
+  int k_limit = 1;
+  while (k_limit < cz && static_cast<double>(d.z[k_limit]) < transition_end) {
+    ++k_limit;
+  }
+
+  // QES uses uniform horizontal cells, with centre coordinates in x/y and
+  // explicit (possibly nonuniform) vertical faces. Keep face and centre
+  // coordinates in double precision.
+  const auto faces = [](const std::vector<float> &centres, double spacing) {
+    std::vector<double> result(centres.size() + 1);
+    result.front() = centres.front() - 0.5 * spacing;
+    for (std::size_t n = 1; n < centres.size(); ++n)
+      result[n] = 0.5 * (static_cast<double>(centres[n - 1]) + centres[n]);
+    result.back() = centres.back() + 0.5 * spacing;
+    return result;
+  };
+  const auto [dx, dy, dz] = d.getDomainSize();
+  const auto xf = faces(d.x, dx);
+  const auto yf = faces(d.y, dy);
+  std::vector<double> xp(cx), yp(cy), zp(cz), zf(cz + 1);
+  for (int i = 0; i < cx; ++i) xp[i] = static_cast<double>(d.x[i]);
+  for (int j = 0; j < cy; ++j) yp[j] = static_cast<double>(d.y[j]);
+  for (int k = 0; k < cz; ++k) zp[k] = static_cast<double>(d.z[k]);
+  for (int k = 0; k <= cz; ++k) zf[k] = static_cast<double>(d.z_face[k]);
+
+  // Ground-ghost cells (k=0) only contribute their upward face z = z_face[1]
+  // when exposed to a fluid cell at k=1 and above minimum terrain.
+  const bool include_ground_ghost = (cz > 1 && zf[1] > ground);
+  const int q_start = include_ground_ghost ? 0 : 1;
+
+  double *ml = WGD->mixingLengths.data();
+
+  // Pass 1 (x): exact 1D squared box-distance from binary solid seeds in each (k, j) row.
+#pragma omp parallel for schedule(static) collapse(2)
+  for (int k = q_start; k < k_limit; ++k) {
+    for (int j = 0; j < cy; ++j) {
+      double *row = ml + cell(0, j, k);
+      int last_solid = -1;
+      for (int i = 0; i < cx; ++i) {
+        const bool is_seed = (k == 0) ? (solid(i, j, 0) && !solid(i, j, 1)) : solid(i, j, k);
+        if (is_seed) {
+          last_solid = i;
+          row[i] = 0.0;
+        } else if (last_solid >= 0) {
+          const double diff = xp[i] - xf[last_solid + 1];
+          row[i] = diff * diff;
+        } else {
+          row[i] = kInf;
+        }
+      }
+      int next_solid = -1;
+      for (int i = cx - 1; i >= 0; --i) {
+        if (row[i] == 0.0) {
+          next_solid = i;
+        } else if (next_solid >= 0) {
+          const double diff = xf[next_solid] - xp[i];
+          const double d2 = diff * diff;
+          if (d2 < row[i]) row[i] = d2;
+        }
+      }
+    }
+  }
+
+  constexpr int kTile = 16;
+  const int n_tiles = (cx + kTile - 1) / kTile;
+
+  // Pass 2 (y): exact two-sided Felzenszwalb-Huttenlocher box-EDT along y, tiled in x.
+#pragma omp parallel
+  {
+    std::vector<double> f_buf(static_cast<std::size_t>(kTile) * cy);
+    std::vector<double> out_buf(cy);
+    std::vector<int> v_buf(cy);
+    std::vector<double> z_buf(cy + 1);
+
+#pragma omp for schedule(static) collapse(2)
+    for (int k = q_start; k < k_limit; ++k) {
+      for (int tile = 0; tile < n_tiles; ++tile) {
+        const int i0 = tile * kTile;
+        const int width = std::min(kTile, cx - i0);
+        for (int j = 0; j < cy; ++j) {
+          const double *src = ml + cell(i0, j, k);
+          for (int t = 0; t < width; ++t) {
+            f_buf[static_cast<std::size_t>(t) * cy + j] = src[t];
+          }
+        }
+        for (int t = 0; t < width; ++t) {
+          double *ft = f_buf.data() + static_cast<std::size_t>(t) * cy;
+          std::copy_n(ft, cy, out_buf.data());
+          lower_envelope_min(ft, yf.data() + 1, 0, cy, yp.data(), 0, cy,
+                             out_buf.data(), v_buf.data(), z_buf.data());
+          lower_envelope_min(ft, yf.data(), 0, cy, yp.data(), 0, cy,
+                             out_buf.data(), v_buf.data(), z_buf.data());
+          std::copy_n(out_buf.data(), cy, ft);
+        }
+        for (int j = 0; j < cy; ++j) {
+          double *dst = ml + cell(i0, j, k);
+          for (int t = 0; t < width; ++t) {
+            dst[t] = f_buf[static_cast<std::size_t>(t) * cy + j];
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 3 (z): exact non-uniform two-sided box-EDT along z, height-seed clamp,
+  // transition blend, and solid/ground-ghost zeroing.
+#pragma omp parallel
+  {
+    std::vector<double> f_buf(static_cast<std::size_t>(kTile) * k_limit);
+    std::vector<double> out_buf(k_limit);
+    std::vector<int> v_buf(k_limit);
+    std::vector<double> z_buf(k_limit + 1);
+
+#pragma omp for schedule(static) collapse(2)
+    for (int j = 0; j < cy; ++j) {
+      for (int tile = 0; tile < n_tiles; ++tile) {
+        const int i0 = tile * kTile;
+        const int width = std::min(kTile, cx - i0);
+        for (int k = q_start; k < k_limit; ++k) {
+          const double *src = ml + cell(i0, j, k);
+          for (int t = 0; t < width; ++t) {
+            f_buf[static_cast<std::size_t>(t) * k_limit + k] = src[t];
+          }
+        }
+        for (int t = 0; t < width; ++t) {
+          double *ft = f_buf.data() + static_cast<std::size_t>(t) * k_limit;
+          for (int k = 1; k < k_limit; ++k) out_buf[k] = ft[k];
+          lower_envelope_min(ft, zf.data() + 1, q_start, k_limit, zp.data(), 1, k_limit,
+                             out_buf.data(), v_buf.data(), z_buf.data());
+          lower_envelope_min(ft, zf.data(), 1, k_limit, zp.data(), 1, k_limit,
+                             out_buf.data(), v_buf.data(), z_buf.data());
+          for (int k = 1; k < k_limit; ++k) ft[k] = out_buf[k];
+        }
+        // Clear ground-ghost slice.
+        double *ghost_dst = ml + cell(i0, j, 0);
+        for (int t = 0; t < width; ++t) ghost_dst[t] = 0.0;
+
+        const float *terrain_row = WGD->terrain.data() + static_cast<std::size_t>(cx) * j + i0;
+        for (int k = 1; k < k_limit; ++k) {
+          const double zk = zp[k];
+          const bool in_transition =
+            (transition_width > 0.0 && zk > transition_start && zk < transition_end);
+          const double weight =
+            in_transition ? (zk - transition_start) / transition_width : 0.0;
+          double *dst = ml + cell(i0, j, k);
+          const int *flag_row = flags.data() + cell(i0, j, k);
+          for (int t = 0; t < width; ++t) {
+            const int flag = flag_row[t];
+            if (flag == 0 || flag == 2) {
+              dst[t] = 0.0;
+              continue;
+            }
+            const double seed = std::max(0.0, zk - static_cast<double>(terrain_row[t]));
+            const double d2 = f_buf[static_cast<std::size_t>(t) * k_limit + k];
+            double length = (d2 < seed * seed) ? std::sqrt(d2) : seed;
+            if (in_transition) {
+              length = std::min(seed, length + weight * (seed - length));
+            }
+            dst[t] = length;
+          }
+        }
+      }
+    }
+  }
+
+  // Layers at or above transition_end keep their terrain-relative height seed.
+  if (k_limit < cz) {
+#pragma omp parallel for schedule(static) collapse(2)
+    for (int k = k_limit; k < cz; ++k) {
+      for (int j = 0; j < cy; ++j) {
+        const double zk = zp[k];
+        const float *terrain_row = WGD->terrain.data() + static_cast<std::size_t>(cx) * j;
+        double *dst = ml + cell(0, j, k);
+        const int *flag_row = flags.data() + cell(0, j, k);
+        for (int i = 0; i < cx; ++i) {
+          const int flag = flag_row[i];
+          dst[i] = (flag == 0 || flag == 2)
+                     ? 0.0
+                     : std::max(0.0, zk - static_cast<double>(terrain_row[i]));
+        }
+      }
+    }
+  }
+
+  qes::log::info() << "[MixLength] \t separable box-EDT distances; transition "
+                   << transition_start << " to " << transition_end << " m" << std::endl;
 }
