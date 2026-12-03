@@ -3,6 +3,7 @@
 #include "api/canyon_contract.h"
 #include "model_inputs.h"
 #include "solver/solver.h"
+#include "solver/multigrid.h"
 #include "solver_control.h"
 #include "pedestrian_policy.h"
 #include "util/QESException.h"
@@ -156,6 +157,8 @@ struct WindRunner::Impl {
   std::unique_ptr<solver::PoissonOperator> poisson;
   std::unique_ptr<solver::SolverState<float>> solver;
   std::unique_ptr<solver::SolverState<double>> precision_solver;
+  std::unique_ptr<solver::MGCGSolver<float>> mgcg_solver;
+  std::unique_ptr<solver::MGCGSolver<double>> mgcg_precision_solver;
   double tolerance = 0;
   float relaxation = 1.78f;
   double preparation_seconds = 0;
@@ -379,7 +382,12 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.data->resetCanyonCounters();
       state.refresh_memory();
 
-      if (!success) { state.solver.reset(); state.precision_solver.reset(); }
+      if (!success) {
+        state.solver.reset();
+        state.precision_solver.reset();
+        state.mgcg_solver.reset();
+        state.mgcg_precision_solver.reset();
+      }
     }
   } scope{state};
   if(trace_recorder && !trace->canyon_buildings.empty()) {
@@ -530,24 +538,72 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       return workspace.diagnostics();
     };
     const double allocation_started = now();
-    const float relaxation=solver_relaxation(options,controller && controller->adaptive_enabled(),short_side_cells);
-    // Keep one workspace of the requested precision; reuse it while its settings match.
-    const auto solve_with=[&](auto &active, auto &other) {
-      using Workspace=typename std::remove_reference_t<decltype(active)>::element_type;
-      other.reset();
-      if (!active || state.tolerance != tolerance || state.relaxation!=relaxation) {
-        progress_phase("workspace_release");
-        active.reset();
-        progress_phase("workspace_allocation");
-        active = std::make_unique<Workspace>(*state.poisson,tolerance,solver::default_order(),relaxation);
-      }
-      timings.workspace_seconds = now()-allocation_started;
-      return run(*active);
-    };
-    diagnostics = options.precision == "float64" ? solve_with(state.precision_solver, state.solver)
-                                                 : solve_with(state.solver, state.precision_solver);
-    state.tolerance = tolerance;
-    state.relaxation = relaxation;
+    if (options.method == "mgcg") {
+      if (controller)
+        throw qes::InputError("MGCG solver is not supported with bounded/adaptive SolverControl");
+      state.solver.reset();
+      state.precision_solver.reset();
+      const auto run_mgcg = [&](auto &active, auto &other) -> solver::SolveDiagnostics {
+        using MGCG = typename std::remove_reference_t<decltype(active)>::element_type;
+        other.reset();
+        if (!active) {
+          progress_phase("workspace_allocation");
+          active = std::make_unique<MGCG>(*state.poisson, data.icellflag_initial);
+        }
+        timings.workspace_seconds = now() - allocation_started;
+        progress_phase("projection");
+        solver::MGCGConfig cfg;
+        cfg.tolerance = tolerance;
+        cfg.max_iterations = options.max_iterations;
+        cfg.stop_rule = options.stop_rule == "velocity" ? solver::StopRule::VelocityEstimate
+          : options.stop_rule == "fixed" ? solver::StopRule::FixedSweeps : solver::StopRule::LegacyTolerance;
+        cfg.reference_speed = condition.speed;
+        cfg.velocity_tolerance = options.velocity_tolerance;
+        solver::MassDiagnostics mass;
+        const auto rep = active->solve(
+            solver::ConditionInputs(data), cfg,
+            solver::FaceDestination(data),
+            solver::CenteredDestination{result.velocity, result.cell_flags},
+            &mass, &completed_sweeps_);
+        timings.rhs_seconds = rep.rhs_seconds;
+        timings.sweeps_seconds = rep.sweeps_seconds;
+        timings.finalization_seconds = rep.finalization_seconds;
+        if (result.wake && !data.tallBuildingWeight.empty())
+          add_tall_building_turbulence(data, result.velocity, *result.wake);
+        if (rep.estimate)
+          result.stop_estimate = stop_estimate_data(*rep.estimate, options.stop_rule, rep.termination);
+        stage_progress("projection");
+        state.refresh_memory();
+        result.divergence = {mass.interior_max, mass.interior_rms, mass.top_band_max, mass.cells, mass.top_band_cells};
+        capture("projection", true);
+        if (trace_recorder) trace_recorder->frame("projection", -1, true);
+        return rep.diagnostics;
+      };
+      diagnostics = options.precision == "float64"
+          ? run_mgcg(state.mgcg_precision_solver, state.mgcg_solver)
+          : run_mgcg(state.mgcg_solver, state.mgcg_precision_solver);
+    } else {
+      state.mgcg_solver.reset();
+      state.mgcg_precision_solver.reset();
+      const float relaxation=solver_relaxation(options,controller && controller->adaptive_enabled(),short_side_cells);
+      // Keep one workspace of the requested precision; reuse it while its settings match.
+      const auto solve_with=[&](auto &active, auto &other) {
+        using Workspace=typename std::remove_reference_t<decltype(active)>::element_type;
+        other.reset();
+        if (!active || state.tolerance != tolerance || state.relaxation!=relaxation) {
+          progress_phase("workspace_release");
+          active.reset();
+          progress_phase("workspace_allocation");
+          active = std::make_unique<Workspace>(*state.poisson,tolerance,solver::default_order(),relaxation);
+        }
+        timings.workspace_seconds = now()-allocation_started;
+        return run(*active);
+      };
+      diagnostics = options.precision == "float64" ? solve_with(state.precision_solver, state.solver)
+                                                   : solve_with(state.solver, state.precision_solver);
+      state.tolerance = tolerance;
+      state.relaxation = relaxation;
+    }
   } catch (const qes::RuntimeError &error) {
     if(controller && control->mode=="adaptive")controller->numerical_failure(error.what());
     throw;

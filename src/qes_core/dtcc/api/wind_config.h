@@ -58,6 +58,8 @@ struct SolverOptions {
   // estimate recorded). Adaptive control accepts only "multiplier_change".
   std::string stop_rule = "multiplier_change";
   double velocity_tolerance = 1e-3;
+  // "sor" (default Red/Black SOR) or "mgcg" (geometric multigrid-preconditioned CG).
+  std::string method = "sor";
 };
 
 // Remaining-velocity-error estimate of a "velocity" or "fixed" solve. Values

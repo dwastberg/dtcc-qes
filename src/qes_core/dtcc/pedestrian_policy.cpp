@@ -20,6 +20,7 @@ std::vector<std::string> pedestrian_input_exclusions(ProfileKind kind,const Solv
   if(kind!=ProfileKind::Log)reasons.push_back("unqualified_inflow_profile");
   if(threads && (*threads<1 || *threads>4))reasons.push_back("unqualified_thread_team");
   if(options.precision!="float32")reasons.push_back("unqualified_precision");
+  if(options.method!="sor")reasons.push_back("unqualified_solver_method");
   if(turbulence)reasons.push_back("turbulence_outside_assessment_scope");
   return reasons;
 }

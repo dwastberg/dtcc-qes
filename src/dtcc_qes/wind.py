@@ -643,6 +643,7 @@ def _native_solver(solver):
     elif solver.relaxation is not None:
         options.relaxation=solver.relaxation
     options.stop_rule,options.velocity_tolerance=str(solver.stop),solver.velocity_tolerance
+    options.method=solver.method
     return options
 
 

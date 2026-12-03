@@ -138,6 +138,10 @@ float solver_relaxation(const SolverOptions &options, bool adaptive, int short_s
 
 void validate_stop_rule(const SolverOptions &options, bool adaptive, double reference_speed)
 {
+  if (options.method != "sor" && options.method != "mgcg")
+    throw std::invalid_argument("Solver method must be 'sor' or 'mgcg'");
+  if (adaptive && options.method != "sor")
+    throw std::invalid_argument("Adaptive pedestrian control requires method='sor'");
   const auto &stop = options.stop_rule;
   if (stop != "multiplier_change" && stop != "velocity" && stop != "fixed")
     throw std::invalid_argument("Solver stop rule must be 'multiplier_change', 'velocity' or 'fixed'");

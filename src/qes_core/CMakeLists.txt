@@ -19,7 +19,7 @@ add_library(qeswindscore STATIC
   qes/Domain.cpp
   winds/LocalMixingDefault.cpp winds/LocalMixingSerial.cpp
   winds/PolyBuilding.cpp
-  solver/solver.cpp solver/cpu_float32.cpp solver/cpu_float64.cpp
+  solver/solver.cpp solver/cpu_float32.cpp solver/cpu_float64.cpp solver/multigrid.cpp
   winds/TURBGeneralData.cpp winds/TURBWall.cpp winds/TURBWallBuilding.cpp winds/TURBWallTerrain.cpp
   winds/LogProfile.cpp winds/LayerProfile.cpp
   winds/WINDSGeneralData.cpp winds/Wall.cpp winds/UpwindCavity.cpp

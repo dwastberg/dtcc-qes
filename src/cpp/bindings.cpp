@@ -349,7 +349,8 @@ NB_MODULE(_qes, m)
     .def_rw("relaxation", &SolverOptions::relaxation)
     .def_rw("grid_relaxation", &SolverOptions::grid_relaxation)
     .def_rw("stop_rule", &SolverOptions::stop_rule)
-    .def_rw("velocity_tolerance", &SolverOptions::velocity_tolerance);
+    .def_rw("velocity_tolerance", &SolverOptions::velocity_tolerance)
+    .def_rw("method", &SolverOptions::method);
   nb::class_<TurbulenceSettings>(m, "TurbulenceSettings")
     .def(nb::init<>()).def_rw("enabled", &TurbulenceSettings::enabled)
     .def_rw("fixed_horizontal_span", &TurbulenceSettings::fixed_horizontal_span)
