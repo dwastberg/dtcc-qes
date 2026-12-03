@@ -1,5 +1,6 @@
 """Bounded public/native continuation, snapshots, failures and serialization."""
 from dataclasses import asdict, replace
+import gc
 import json
 import os
 import subprocess
@@ -38,8 +39,12 @@ def test_controlled_completed_work_matches_legacy_and_owns_history(precision, st
     assert record["history_truncated"] and record["checkpoint_count"] == 9
     assert [h["iteration"] for h in record["checkpoint_history"]] == [5, 6, 7, 8]
     assert record["checkpoint_history"][-1]["residual_trend"]["iteration"] == 8
+    saved_velocity = actual["velocity"].copy()
     del runner
-    assert actual["velocity"].flags.owndata
+    gc.collect()
+    assert actual["velocity"].flags.c_contiguous and actual["velocity"].flags.writeable
+    assert not np.shares_memory(actual["velocity"], expected["velocity"])
+    np.testing.assert_array_equal(actual["velocity"], saved_velocity)
     json.dumps(record, allow_nan=False)
 
 

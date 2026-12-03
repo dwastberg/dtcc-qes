@@ -962,7 +962,7 @@ void invalid_stress()
     if (n == 2) {turb->tke[cell] = bound; turb->energyCapped[cell] = 1;}
   }
   const auto &d = fixture.data->domain;
-  turb->iturbflag[d.cell(d.nx()-2,10,5)] = 2; // A marked wall in an uncomputed boundary column.
+  turb->mutableTurbFlag()[d.cell(d.nx()-2,10,5)] = 2; // A marked wall in an uncomputed boundary column.
   const auto fields = turbulence_fields(*turb, fixture.grid);
   require(fields.computed_cells == turb->icellfluid.size() && fields.invalid_stress_cells == 3
           && fields.capped_cells == 2 && fields.spectral_limited_cells == 1 && fields.energy_capped_cells == 1, "Extraction conflated computed, valid and capped stress");

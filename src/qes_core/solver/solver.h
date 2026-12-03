@@ -96,6 +96,7 @@ public:
   std::size_t storage_bytes() const;
   std::size_t table_index(std::size_t c, int k) const { return std::size_t(k)*64 + masks_[c]; }
   const std::vector<Stencil> &tables() const { return tables_; }
+  const std::vector<std::uint8_t> &masks() const { return masks_; }
   const std::vector<std::uint8_t> &rb_masks() const { return rb_masks_; }
   static inline std::size_t half_row_off(int k, int j, int col, int cx, int cy, int cz) {
     const std::size_t plane = std::size_t(cx) * cy;
@@ -253,7 +254,7 @@ public:
   const PoissonOperator &prepared_operator() const { return operator_; }
   std::uint64_t condition_epoch() const { require_iterate(); return condition_epoch_; }
   std::optional<ResidualTrend> residual_trend() const { require_iterate(); return last_trend_; }
-  void finalize(FaceDestination, std::optional<CenteredDestination> = std::nullopt,
+  void finalize(std::optional<FaceDestination>, std::optional<CenteredDestination> = std::nullopt,
                 MassDiagnostics *final_mass = nullptr, LayerRange centered_layers = {0, -1});
   SolveDiagnostics diagnostics() const;
   Phase phase() const { return phase_; }
@@ -353,6 +354,9 @@ private:
   template<bool Compact> void rhs64();
   template<bool Compact, bool Trend> Real ordered64();
   template<bool Compact, bool Trend> int rb64_batch(int batch, bool check_legacy_stop, Real &out_last_change);
+  template<bool Compact, bool RedBlack>
+  void finalize_impl(std::optional<FaceDestination> out, std::optional<CenteredDestination> centered,
+                     MassDiagnostics *final_mass, LayerRange layers);
 };
 
 template<> void SolverState<float>::build_rhs();

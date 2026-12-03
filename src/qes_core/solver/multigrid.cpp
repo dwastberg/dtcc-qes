@@ -491,6 +491,8 @@ void MGCGSolver<Real>::build_hierarchy(const std::vector<int> &solid_flags) {
           }
         }
       }
+      // prev.diag is only needed to build the next coarser level's Dirichlet terms.
+      std::vector<Real>().swap(coarse_.back().diag);
     }
 
     // Finalize exact Galerkin coarse diagonals from symmetric face conductances + Dirichlet terms.
@@ -517,6 +519,7 @@ void MGCGSolver<Real>::build_hierarchy(const std::vector<int> &solid_flags) {
     cur_nz = next_nz;
     coarse_.push_back(std::move(lv));
   }
+  if (!coarse_.empty()) std::vector<Real>().swap(coarse_.back().diag);
 }
 
 template<class Real>
@@ -1328,8 +1331,322 @@ double MGCGSolver<Real>::max_face_step(const ConditionInputs &input, const Real 
 }
 
 template<class Real>
+template<bool Compact>
+void MGCGSolver<Real>::finalize_impl(const ConditionInputs &input,
+                                     std::optional<FaceDestination> faces,
+                                     std::optional<CenteredDestination> centered,
+                                     MassDiagnostics *final_mass,
+                                     LayerRange centered_layers) const {
+  const auto &d = domain_;
+  const int nx_f = d.nx(), ny_f = d.ny(), nz_f = d.nz();
+  const int cx = nx_f - 1, cy = ny_f - 1, cz = nz_f - 1;
+  const std::size_t cplane = std::size_t(cx) * cy;
+  const std::size_t fplane = std::size_t(nx_f) * ny_f;
+  const bool need_faces = faces.has_value();
+  const bool need_center = centered.has_value();
+  const bool need_mass = (final_mass != nullptr);
+
+  int k_begin = 0, k_end = 0;
+  if (need_center) {
+    const int pnz = nz_f - 2;
+    k_begin = (centered_layers.last < 0) ? 0 : centered_layers.first;
+    k_end = (centered_layers.last < 0) ? pnz : centered_layers.last;
+    if (k_begin < 0 || k_end <= k_begin || k_end > pnz)
+      throw qes::InputError("Observation layer range is outside the physical grid");
+    const std::size_t pcount = std::size_t(cx) * cy * std::size_t(k_end - k_begin);
+    centered->velocity.resize(pcount * 3);
+    centered->cell_flags.resize(pcount);
+  }
+
+  float *out_u = nullptr, *out_v = nullptr, *out_w = nullptr;
+  if (need_faces) {
+    const std::size_t face_count = std::size_t(d.numFaceCentered());
+    faces->u.resize(face_count);
+    faces->v.resize(face_count);
+    faces->w.resize(face_count);
+    out_u = faces->u.data();
+    out_v = faces->v.data();
+    out_w = faces->w.data();
+  }
+
+  float *cen_vel = need_center ? centered->velocity.data() : nullptr;
+  std::int32_t *cen_fl = need_center ? centered->cell_flags.data() : nullptr;
+
+  const int *flags = input.icellflag.data();
+  const float *u0 = input.u0.data();
+  const float *v0 = input.v0.data();
+  const float *w0 = input.w0.data();
+  const Real *x0 = x_.data() + pad0_;
+  const std::uint8_t *masks_ptr = Compact ? operator_.masks().data() : nullptr;
+  const Stencil *tables_ptr = Compact ? operator_.tables().data() : nullptr;
+
+  const float dx_f = d.dx(), dy_f = d.dy();
+  const double dx_d = double(dx_f), dy_d = double(dy_f);
+  const int nx0 = nx0_, ny0 = ny0_, nz0 = nz0_;
+  const std::size_t plane0 = std::size_t(nx0) * ny0;
+
+  const auto is_solid = [](int fl) -> bool { return fl == 0 || fl == 2; };
+  const auto stencil_at = [&](std::size_t c, int k) -> Stencil {
+    if constexpr (Compact) return tables_ptr[std::size_t(k) * 64 + masks_ptr[c]];
+    else return operator_.stencil<false>(c, k);
+  };
+
+  if (need_faces) {
+    // k = 0 face plane: exact copy of u0, v0, w0.
+    std::copy_n(u0, fplane, out_u);
+    std::copy_n(v0, fplane, out_v);
+    std::copy_n(w0, fplane, out_w);
+    // k = nz_f - 1 face plane: u, v copy u0, v0; w zeros cells above solid top-shell cells.
+    if (nz_f >= 2) {
+      const std::size_t top_base = std::size_t(nz_f - 1) * fplane;
+      std::copy_n(u0 + top_base, fplane, out_u + top_base);
+      std::copy_n(v0 + top_base, fplane, out_v + top_base);
+      const int *fl_top = (cz >= 2) ? (flags + std::size_t(cz - 1) * cplane) : nullptr;
+      for (int j = 0; j < ny_f; ++j) {
+        const std::size_t frow = top_base + std::size_t(j) * nx_f;
+        if (fl_top && j < cy) {
+          const int *fl_r = fl_top + std::size_t(j) * cx;
+          for (int i = 0; i < cx; ++i)
+            out_w[frow + i] = is_solid(fl_r[i]) ? 0.0f : w0[frow + i];
+          out_w[frow + cx] = w0[frow + cx];
+        } else {
+          std::copy_n(w0 + frow, nx_f, out_w + frow);
+        }
+      }
+    }
+  }
+
+  int k_lo = 1, k_hi = 0;
+  if (need_faces || need_mass) {
+    k_lo = 1;
+    const bool need_top_shell = need_faces || (need_center && (cz - 1) >= k_begin + 1 && (cz - 1) <= k_end);
+    k_hi = need_top_shell ? (cz - 1) : (cz - 2);
+  } else if (need_center) {
+    k_lo = k_begin + 1;
+    k_hi = k_end;
+  }
+
+  struct LayerAccum {
+    double interior_max = 0, top_band_max = 0, weighted_square = 0, volume_sum = 0;
+    std::size_t cells = 0, top_band_cells = 0;
+    int bad_face = 0, bad_div = 0;
+  };
+  const int mass_nlayers = (need_mass && cz > 2) ? (cz - 2) : 0;
+  std::vector<LayerAccum> mass_layers(static_cast<std::size_t>(mass_nlayers));
+
+  const int n_k = std::max(0, k_hi - k_lo + 1);
+#pragma omp parallel for schedule(static) if(n_k > 1)
+  for (int k = k_lo; k <= k_hi; ++k) {
+    const bool k_solved = (k < cz - 1);
+    const bool k_next_solved = (k + 1 < cz - 1);
+    const bool do_center = need_center && (k >= k_begin + 1 && k <= k_end);
+    const bool do_mass = need_mass && k_solved;
+    const float dz_k = d.dz_array[k];
+    const float dz_kp1 = (k + 1 < cz) ? d.dz_array[k + 1] : 0.0f;
+    const double dz_d = double(dz_k);
+    const double volume = dx_d * dy_d * dz_d;
+    const double z_up_scale = k_solved ? (dz_d * 0.5 * (dz_d + double(d.dz_array[k + 1]))) : 0.0;
+    const double z_dn_scale = k_solved ? (dz_d * 0.5 * (dz_d + double(d.dz_array[k - 1]))) : 0.0;
+    const bool top_band = (k == cz - 2);
+    LayerAccum *acc = do_mass ? &mass_layers[static_cast<std::size_t>(k - 1)] : nullptr;
+
+    std::vector<float> row_v(static_cast<std::size_t>(cx));
+    const std::size_t c_plane_off = std::size_t(k) * cplane;
+    const std::size_t f_plane_off = std::size_t(k) * fplane;
+    const int *fl_j0 = flags + c_plane_off;
+    for (int i = 0; i < cx; ++i) {
+      const float v_south = is_solid(fl_j0[i]) ? 0.0f : v0[f_plane_off + i];
+      row_v[static_cast<std::size_t>(i)] = v_south;
+      if (need_faces) out_v[f_plane_off + i] = v_south;
+    }
+    if (need_faces) out_v[f_plane_off + cx] = v0[f_plane_off + cx];
+
+    const int iz_c = k - 1;
+    const int iz_d = (k == 1) ? 0 : (k - 2);
+    const int iz_u = k;
+    const bool has_x_c = (iz_c >= 0 && iz_c < nz0);
+    const bool has_x_d = (iz_d >= 0 && iz_d < nz0);
+    const bool has_x_u = (iz_u >= 0 && iz_u < nz0);
+    const Real *x_plane_c = has_x_c ? (x0 + std::size_t(iz_c) * plane0) : nullptr;
+    const Real *x_plane_d = has_x_d ? (x0 + std::size_t(iz_d) * plane0) : nullptr;
+    const Real *x_plane_u = has_x_u ? (x0 + std::size_t(iz_u) * plane0) : nullptr;
+
+    for (int j = 0; j < cy; ++j) {
+      const std::size_t crow = c_plane_off + std::size_t(j) * cx;
+      const std::size_t frow = f_plane_off + std::size_t(j) * nx_f;
+      const int *fl_c = flags + crow;
+      const int *fl_n = (j + 1 < cy) ? (fl_c + cx) : nullptr;
+      const int *fl_d = (k > 1) ? (fl_c - cplane) : nullptr;
+      const int *fl_u = (k + 1 < cz) ? (fl_c + cplane) : nullptr;
+
+      const bool j_in = (j >= 1 && j <= ny0);
+      const bool jn_in = (j + 1 >= 1 && j + 1 <= ny0);
+      const Real *x_rc = (x_plane_c && j_in) ? (x_plane_c + std::size_t(j - 1) * nx0) : nullptr;
+      const Real *x_rn = (x_plane_c && jn_in) ? (x_plane_c + std::size_t(j) * nx0) : nullptr;
+      const Real *x_rd = (x_plane_d && j_in) ? (x_plane_d + std::size_t(j - 1) * nx0) : nullptr;
+      const Real *x_ru = (x_plane_u && j_in) ? (x_plane_u + std::size_t(j - 1) * nx0) : nullptr;
+
+      float uw = is_solid(fl_c[0]) ? 0.0f : u0[frow];
+      if (need_faces) out_u[frow] = uw;
+
+      const std::size_t out_row_base = do_center
+          ? (std::size_t(k - 1 - k_begin) * cy + std::size_t(j)) * cx
+          : 0;
+
+      for (int i = 0; i < cx; ++i) {
+        const std::size_t c = crow + std::size_t(i);
+        const std::size_t f = frow + std::size_t(i);
+        const int fl_here = fl_c[i];
+        const bool solid_here = is_solid(fl_here);
+
+        const bool i_in = (i >= 1 && i <= nx0);
+        const Real lc = (x_rc && i_in) ? x_rc[i - 1] : Real(0);
+
+        // East face u(i + 1, j, k)
+        float ue;
+        if (solid_here || (i + 1 < cx && is_solid(fl_c[i + 1]))) {
+          ue = 0.0f;
+        } else if (k_solved && j >= 1 && i + 1 < cx) {
+          const Real le = (x_rc && (i + 1) <= nx0) ? x_rc[i] : Real(0);
+          const float af = stencil_at(c + 1, k).f;
+          if constexpr (std::is_same_v<Real, double>)
+            ue = float(double(u0[f + 1]) + 0.5 * double(af) * dx_d * (le - lc));
+          else
+            ue = u0[f + 1] + 0.5f * af * dx_f * (le - lc);
+        } else {
+          ue = u0[f + 1];
+        }
+
+        // North face v(i, j + 1, k)
+        const float vs = row_v[static_cast<std::size_t>(i)];
+        float vn;
+        if (solid_here || (fl_n && is_solid(fl_n[i]))) {
+          vn = 0.0f;
+        } else if (k_solved && i >= 1 && j + 1 < cy) {
+          const Real ln = (x_rn && i_in) ? x_rn[i - 1] : Real(0);
+          const float ah = stencil_at(c + cx, k).h;
+          if constexpr (std::is_same_v<Real, double>)
+            vn = float(double(v0[f + nx_f]) + 0.5 * double(ah) * dy_d * (ln - lc));
+          else
+            vn = v0[f + nx_f] + 0.5f * ah * dy_f * (ln - lc);
+        } else {
+          vn = v0[f + nx_f];
+        }
+        row_v[static_cast<std::size_t>(i)] = vn;
+
+        // Bottom face w(i, j, k)
+        float wb;
+        if (solid_here || (fl_d && is_solid(fl_d[i]))) {
+          wb = 0.0f;
+        } else if (k_solved && i >= 1 && j >= 1) {
+          const Real ld = (x_rd && i_in) ? x_rd[i - 1] : Real(0);
+          const float an = stencil_at(c, k).n;
+          if constexpr (std::is_same_v<Real, double>)
+            wb = float(double(w0[f]) + 0.5 * double(an) * dz_d * (lc - ld));
+          else
+            wb = w0[f] + 0.5f * an * dz_k * (lc - ld);
+        } else {
+          wb = w0[f];
+        }
+
+        // Top face w(i, j, k + 1)
+        float wt = 0.0f;
+        if (do_center || (do_mass && j >= 1 && j < cy - 1 && i >= 1 && i < cx - 1 && !solid_here)) {
+          if (solid_here || (fl_u && is_solid(fl_u[i]))) {
+            wt = 0.0f;
+          } else if (k_next_solved && i >= 1 && j >= 1) {
+            const Real lu = (x_ru && i_in) ? x_ru[i - 1] : Real(0);
+            const float an_u = stencil_at(c + cplane, k + 1).n;
+            if constexpr (std::is_same_v<Real, double>)
+              wt = float(double(w0[f + fplane]) + 0.5 * double(an_u) * double(dz_kp1) * (lu - lc));
+            else
+              wt = w0[f + fplane] + 0.5f * an_u * dz_kp1 * (lu - lc);
+          } else {
+            wt = w0[f + fplane];
+          }
+        }
+
+        if (need_faces) {
+          out_u[f + 1] = ue;
+          out_v[f + nx_f] = vn;
+          out_w[f] = wb;
+        }
+
+        if (do_center) {
+          const std::size_t out_c = out_row_base + std::size_t(i);
+          cen_vel[3 * out_c]     = 0.5f * (ue + uw);
+          cen_vel[3 * out_c + 1] = 0.5f * (vn + vs);
+          cen_vel[3 * out_c + 2] = 0.5f * (wt + wb);
+          cen_fl[out_c] = fl_here;
+        }
+
+        if (do_mass && j >= 1 && j < cy - 1 && i >= 1 && i < cx - 1 && !solid_here) {
+          const double due = ue, duw = uw, dvn = vn, dvs = vs, dwt = wt, dwb = wb;
+          if (!std::isfinite(due) || !std::isfinite(duw) || !std::isfinite(dvn)
+              || !std::isfinite(dvs) || !std::isfinite(dwt) || !std::isfinite(dwb)) {
+            acc->bad_face = 1;
+          } else {
+            const Stencil a = stencil_at(c, k);
+            const double east = a.e * dx_d * dx_d, west = a.f * dx_d * dx_d;
+            const double north = a.g * dy_d * dy_d, south = a.h * dy_d * dy_d;
+            const double above = a.m * z_up_scale;
+            const double below = a.n * z_dn_scale;
+            const double net = (east * due - west * duw) * dy_d * dz_d
+                             + (north * dvn - south * dvs) * dx_d * dz_d
+                             + (above * dwt - below * dwb) * dx_d * dy_d;
+            const double divergence = net / volume;
+            if (!std::isfinite(divergence)) {
+              acc->bad_div = 1;
+            } else if (top_band) {
+              acc->top_band_max = std::max(acc->top_band_max, std::abs(divergence));
+              ++acc->top_band_cells;
+            } else {
+              acc->interior_max = std::max(acc->interior_max, std::abs(divergence));
+              acc->weighted_square += volume * divergence * divergence;
+              acc->volume_sum += volume;
+              ++acc->cells;
+            }
+          }
+        }
+
+        uw = ue;
+      }
+
+      if (need_faces) {
+        out_v[frow + nx_f + cx] = v0[frow + nx_f + cx];
+        out_w[frow + cx] = w0[frow + cx];
+      }
+    }
+
+    if (need_faces) {
+      const std::size_t f_last_row = f_plane_off + std::size_t(cy) * nx_f;
+      std::copy_n(u0 + f_last_row, nx_f, out_u + f_last_row);
+      std::copy_n(w0 + f_last_row, nx_f, out_w + f_last_row);
+    }
+  }
+
+  if (need_mass) {
+    MassDiagnostics stats;
+    double weighted_square = 0.0, volume_sum = 0.0;
+    for (int li = 0; li < mass_nlayers; ++li) {
+      const auto &acc = mass_layers[static_cast<std::size_t>(li)];
+      if (acc.bad_face) throw std::runtime_error("Non-finite face velocity in divergence diagnostic");
+      if (acc.bad_div) throw std::runtime_error("Non-finite conservative divergence");
+      stats.interior_max = std::max(stats.interior_max, acc.interior_max);
+      stats.top_band_max = std::max(stats.top_band_max, acc.top_band_max);
+      weighted_square += acc.weighted_square;
+      volume_sum += acc.volume_sum;
+      stats.cells += acc.cells;
+      stats.top_band_cells += acc.top_band_cells;
+    }
+    if (stats.cells) stats.interior_rms = std::sqrt(weighted_square / volume_sum);
+    *final_mass = stats;
+  }
+}
+
+template<class Real>
 MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &config,
-                                   FaceDestination faces,
+                                   std::optional<FaceDestination> faces,
                                    std::optional<CenteredDestination> centered,
                                    MassDiagnostics *final_mass,
                                    std::atomic<int> *completed_sweeps,
@@ -1350,7 +1667,8 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
 
   const double rhs_t0 = steady_now();
   if (n0 > 0) {
-    std::fill(x0, x0 + n0, Real(0));
+#pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < n0; ++i) x0[i] = Real(0);
     build_rhs(input);
   }
   report.rhs_seconds = steady_now() - rhs_t0;
@@ -1477,108 +1795,12 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
   }
   report.sweeps_seconds = steady_now() - solve_t0;
 
-  // Finalization: reconstruct corrected face velocities directly from interior x0 (no full_lambda_ copy).
+  // Fused finalization: project faces in registers, optionally write faces/centered/mass.
   const double fin_t0 = steady_now();
-
-  const auto &d = domain_;
-  const int nx_f = d.nx(), ny_f = d.ny(), nz_f = d.nz();
-  const int cx = nx_f - 1, cy = ny_f - 1, cz = nz_f - 1;
-  const std::size_t face_count = std::size_t(d.numFaceCentered());
-  faces.u.resize(face_count);
-  faces.v.resize(face_count);
-  faces.w.resize(face_count);
-
-  const int *flags = input.icellflag.data();
-  const float *u0 = input.u0.data();
-  const float *v0 = input.v0.data();
-  const float *w0 = input.w0.data();
-  const float dx_f = d.dx(), dy_f = d.dy();
-  const int nx0 = nx0_, ny0 = ny0_, nz0 = nz0_;
-  const std::size_t plane0 = std::size_t(nx0) * ny0;
-
-  auto lam_at = [&](int i, int j, int k) -> Real {
-    if (i <= 0 || i > nx0 || j <= 0 || j > ny0) return Real(0);
-    const int iz = (k == 0) ? 0 : (k - 1);
-    if (iz < 0 || iz >= nz0) return Real(0);
-    return x0[std::size_t(iz) * plane0 + std::size_t(j - 1) * nx0 + (i - 1)];
-  };
-
-  auto is_solid = [&](int i, int j, int k) -> bool {
-    if (i < 0 || i >= cx || j < 0 || j >= cy || k < 1 || k >= cz) return false;
-    const int fl = flags[d.cell(i, j, k)];
-    return fl == 0 || fl == 2;
-  };
-
-  auto face_val = [&](int comp, int i, int j, int k) -> float {
-    if (k >= 1 && (is_solid(i, j, k) || is_solid(i - (comp == 0), j - (comp == 1), k - (comp == 2))))
-      return 0.0f;
-    const auto f = d.face(i, j, k);
-    if (k >= 1 && k < nz_f - 2 && i >= 1 && i < nx_f - 1 && j >= 1 && j < ny_f - 1) {
-      const auto c = d.cell(i, j, k);
-      const auto a = operator_.stencil(c, k);
-      const Real lc = lam_at(i, j, k);
-      if constexpr (std::is_same_v<Real, double>) {
-        if (comp == 0)
-          return float(double(u0[f]) + 0.5 * double(a.f) * double(dx_f) * (lc - lam_at(i - 1, j, k)));
-        if (comp == 1)
-          return float(double(v0[f]) + 0.5 * double(a.h) * double(dy_f) * (lc - lam_at(i, j - 1, k)));
-        return float(double(w0[f]) + 0.5 * double(a.n) * double(d.dz_array[k]) * (lc - lam_at(i, j, k - 1)));
-      } else {
-        if (comp == 0)
-          return u0[f] + 0.5f * a.f * dx_f * (lc - lam_at(i - 1, j, k));
-        if (comp == 1)
-          return v0[f] + 0.5f * a.h * dy_f * (lc - lam_at(i, j - 1, k));
-        return w0[f] + 0.5f * a.n * d.dz_array[k] * (lc - lam_at(i, j, k - 1));
-      }
-    }
-    return comp == 0 ? u0[f] : comp == 1 ? v0[f] : w0[f];
-  };
-
-#pragma omp parallel for collapse(2) schedule(static)
-  for (int k = 0; k < nz_f; ++k) {
-    for (int j = 0; j < ny_f; ++j) {
-      for (int i = 0; i < nx_f; ++i) {
-        const auto f = d.face(i, j, k);
-        faces.u[f] = face_val(0, i, j, k);
-        faces.v[f] = face_val(1, i, j, k);
-        faces.w[f] = face_val(2, i, j, k);
-      }
-    }
-  }
-
-  if (centered) {
-    const int pnx = cx, pny = cy, pnz = nz_f - 2;
-    const int k_begin = (centered_layers.last < 0) ? 0 : centered_layers.first;
-    const int k_end = (centered_layers.last < 0) ? pnz : centered_layers.last;
-    if (k_begin < 0 || k_end <= k_begin || k_end > pnz)
-      throw qes::InputError("Observation layer range is outside the physical grid");
-    const int out_nz = k_end - k_begin;
-    const std::size_t pcount = std::size_t(pnx) * pny * out_nz;
-    centered->velocity.resize(pcount * 3);
-    centered->cell_flags.resize(pcount);
-#pragma omp parallel for collapse(2) schedule(static)
-    for (int kz = k_begin; kz < k_end; ++kz) {
-      for (int j = 0; j < pny; ++j) {
-        const int k = kz + 1;
-        for (int i = 0; i < pnx; ++i) {
-          const auto c = (std::size_t(kz - k_begin) * pny + j) * pnx + i;
-          const auto f = d.face(i, j, k);
-          centered->velocity[3 * c] = 0.5f * (faces.u[f + 1] + faces.u[f]);
-          centered->velocity[3 * c + 1] = 0.5f * (faces.v[f + nx_f] + faces.v[f]);
-          centered->velocity[3 * c + 2] = 0.5f * (faces.w[f + nx_f * ny_f] + faces.w[f]);
-          centered->cell_flags[c] = flags[d.cell(i, j, k)];
-        }
-      }
-    }
-  }
-
-  if (final_mass) {
-    *final_mass = mass_diagnostics(operator_, input.icellflag,
-        [&](int c, int i, int j, int k) {
-          const auto f = d.face(i, j, k);
-          return c == 0 ? faces.u[f] : c == 1 ? faces.v[f] : faces.w[f];
-        });
-  }
+  if (compact_fine_)
+    finalize_impl<true>(input, faces, centered, final_mass, centered_layers);
+  else
+    finalize_impl<false>(input, faces, centered, final_mass, centered_layers);
   report.finalization_seconds = steady_now() - fin_t0;
 
   // The velocity rule converges on its estimate or at the floor (as SOR); the

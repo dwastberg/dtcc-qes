@@ -46,16 +46,26 @@
 #include "util/QESException.h"
 
 WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in)
-  : domain(std::move(domain_in))
+  : ibuilding_flag_storage_(std::make_shared<std::vector<int>>()),
+    icellflag_initial_storage_(std::make_shared<std::vector<int>>()),
+    domain(std::move(domain_in)),
+    ibuilding_flag(*ibuilding_flag_storage_),
+    icellflag_initial(*icellflag_initial_storage_)
 {
   qes::log::info() << "-------------------------------------------------------------------" << std::endl;
   qes::log::info() << "[QES-WINDS]\t Initialization of wind model...\n";
-  allocateMemory();
+  allocateMemory(true);
 }
 
 WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<BuildingFootprint> &buildings,
-                                   const BuildingParameterizations &parameterizations_in, float site_z0)
-  : domain(std::move(domain_in)), parameterizations(parameterizations_in)
+                                   const BuildingParameterizations &parameterizations_in, float site_z0,
+                                   bool materialize_coefficients)
+  : ibuilding_flag_storage_(std::make_shared<std::vector<int>>()),
+    icellflag_initial_storage_(std::make_shared<std::vector<int>>()),
+    domain(std::move(domain_in)),
+    parameterizations(parameterizations_in),
+    ibuilding_flag(*ibuilding_flag_storage_),
+    icellflag_initial(*icellflag_initial_storage_)
 {
   // Flat ground, stair-step buildings, no halo and one inflow sensor: the
   // former XML-driven setup reduces to the statements below, in their order.
@@ -69,20 +79,7 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
   // /////////////////////////
   // Allocate memory
   // /////////////////////////
-  allocateMemory();
-
-  // /////////////////////////
-  // Uniform z0 for the whole domain, from the inflow roughness
-  // /////////////////////////
-  z0_domain_u.resize(domain.nx() * domain.ny());
-  z0_domain_v.resize(domain.nx() * domain.ny());
-  for (auto i = 0; i < domain.nx(); i++) {
-    for (auto j = 0; j < domain.ny(); j++) {
-      const int id = i + j * domain.nx();
-      z0_domain_u[id] = site_z0;
-      z0_domain_v[id] = site_z0;
-    }
-  }
+  allocateMemory(materialize_coefficients);
 
   // defining ground solid cells (ghost cells below the surface)
   for (int j = 0; j < domain.ny() - 1; j++) {
@@ -144,49 +141,48 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
 
   auto wallsetup_start = std::chrono::high_resolution_clock::now();
 
-  qes::log::info() << "[QES-WINDS]\t Defining solid walls..." << std::flush;
   wall = std::make_unique<Wall>();
-  // Boundary condition for building edges
-  wall->defineWalls(this);
-  wall->solverCoefficients(this);
-
+  if (materialize_coefficients) {
+    qes::log::info() << "[QES-WINDS]\t Defining solid walls..." << std::flush;
+    // Boundary condition for building edges
+    wall->defineWalls(this);
+    wall->solverCoefficients(this);
+  }
 
   auto wallsetup_finish = std::chrono::high_resolution_clock::now();// Finish recording execution time
   std::chrono::duration<float> elapsed_wall = wallsetup_finish - wallsetup_start;
   qes::log::info() << "\t\t elapsed time: " << elapsed_wall.count() << " s\n";
 
-  for (auto id = 0u; id < icellflag.size(); id++) {
-    icellflag_initial[id] = icellflag[id];
-  }
+  auto &initial_flags = *icellflag_initial_storage_;
+  std::copy(icellflag.begin(), icellflag.end(), initial_flags.begin());
 }
 
 WINDSGeneralData::WINDSGeneralData(const WINDSGeneralData &src, WorkerTag)
-  : domain(src.domain),
-    parameterizations(src.parameterizations),
+  : ibuilding_flag_storage_(src.ibuilding_flag_storage_),
+    icellflag_initial_storage_(src.icellflag_initial_storage_),
+    is_worker_(true),
     groundRoughness(src.groundRoughness),
     profileDirection(src.profileDirection),
     cavity_factor(src.cavity_factor),
     wake_factor(src.wake_factor),
     lengthf_coeff(src.lengthf_coeff),
-    z0(src.z0),
-    z0_domain_u(src.z0_domain_u),
-    z0_domain_v(src.z0_domain_v),
-    ibuilding_flag(src.ibuilding_flag),
+    domain(src.domain),
+    parameterizations(src.parameterizations),
+    ibuilding_flag(*ibuilding_flag_storage_),
     building_id(src.building_id),
-    effective_height(src.effective_height),
+    z0(src.z0),
     icellflag(src.icellflag_initial),
-    icellflag_initial(src.icellflag_initial),
+    icellflag_initial(*icellflag_initial_storage_),
     terrain(src.terrain),
     terrain_face_id(src.terrain_face_id),
+    effective_height(src.effective_height),
     wall(std::make_unique<Wall>())
 {
   const long numcell_face = domain.numFaceCentered();
   u0.resize(numcell_face, 0.0f);
   v0.resize(numcell_face, 0.0f);
   w0.resize(numcell_face, 0.0f);
-  u.resize(numcell_face, 0.0f);
-  v.resize(numcell_face, 0.0f);
-  w.resize(numcell_face, 0.0f);
+  // Output faces u/v/w are allocated lazily only when finalize() / observe_faces() writes them.
   ownedBuildings_.reserve(src.ownedBuildings_.size());
   allBuildingsV.reserve(src.ownedBuildings_.size());
   for (const auto &b : src.ownedBuildings_) {
@@ -201,7 +197,7 @@ std::unique_ptr<WINDSGeneralData> WINDSGeneralData::cloneForWorker(const WINDSGe
 }
 
 
-void WINDSGeneralData::allocateMemory()
+void WINDSGeneralData::allocateMemory(bool materialize_coefficients)
 {
   qes::log::info() << "[QES-WINDS]\t Allocating Memory..." << std::flush;
 
@@ -209,18 +205,20 @@ void WINDSGeneralData::allocateMemory()
   long numcell_cent = domain.numCellCentered(); // (nx - 1) * (ny - 1) * (nz - 1)
   long numcell_face = domain.numFaceCentered(); // nx * ny * nz
 
-  // Resize the coefficients for use with the solver
-  e.resize(numcell_cent, 1.0);
-  f.resize(numcell_cent, 1.0);
-  g.resize(numcell_cent, 1.0);
-  h.resize(numcell_cent, 1.0);
-  m.resize(numcell_cent, 1.0);
-  n.resize(numcell_cent, 1.0);
+  if (materialize_coefficients) {
+    // Resize the coefficients for use with the solver
+    e.resize(numcell_cent, 1.0);
+    f.resize(numcell_cent, 1.0);
+    g.resize(numcell_cent, 1.0);
+    h.resize(numcell_cent, 1.0);
+    m.resize(numcell_cent, 1.0);
+    n.resize(numcell_cent, 1.0);
+  }
 
   icellflag.resize(numcell_cent, 1);
-  icellflag_initial.resize(numcell_cent, 1);
+  icellflag_initial_storage_->resize(numcell_cent, 1);
 
-  ibuilding_flag.resize(numcell_cent, -1);
+  ibuilding_flag_storage_->resize(numcell_cent, -1);
 
   terrain.resize(numcell_cout_2d, 0.0);
   terrain_face_id.resize(domain.nx() * domain.ny(), 1);
@@ -230,10 +228,12 @@ void WINDSGeneralData::allocateMemory()
   u0.resize(numcell_face, 0.0);
   v0.resize(numcell_face, 0.0);
   w0.resize(numcell_face, 0.0);
-  // Initialize u,v and w to 0.0
-  u.resize(numcell_face, 0.0);
-  v.resize(numcell_face, 0.0);
-  w.resize(numcell_face, 0.0);
+  if (materialize_coefficients) {
+    // Initialize u,v and w to 0.0 for standalone/native callers; production allocates lazily if needed.
+    u.resize(numcell_face, 0.0);
+    v.resize(numcell_face, 0.0);
+    w.resize(numcell_face, 0.0);
+  }
 
 }
 

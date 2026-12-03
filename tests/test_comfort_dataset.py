@@ -314,13 +314,13 @@ def test_single_solve_dual_turbulence_and_worker_equivalence(weather, fetched, m
 
 
 GiB = 1024 ** 3
-DEMO_CELLS = 570 * 570 * 105  # 2.46 GB per worker at 72 B/cell
+DEMO_CELLS = 570 * 570 * 105  # 1.53 GiB per worker at 48 B/cell
 
 
 @pytest.mark.parametrize("memory, expected", [
     ((48 * GiB, None), (4, 3)),         # 12 GiB budget; four workers limited by CPU
-    ((48 * GiB, 13 * GiB), (3, 4)),     # half of available memory binds
-    ((8 * GiB, None), (1, 14)),         # 2 GiB budget: no room for a clone
+    ((48 * GiB, 8 * GiB), (3, 4)),      # 4 GiB budget; half of available memory binds
+    ((6 * GiB, None), (1, 14)),         # 1.5 GiB budget: no room for a clone
     ((64 * GiB, 2 * GiB), (1, 14)),     # low available memory falls to the floor
     ((None, None), (1, 14)),            # unknown memory: original fixed 1.5 GiB budget
 ])

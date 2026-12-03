@@ -92,24 +92,30 @@ auto native_call(Operation operation)
 }
 
 template<typename T>
-nb::object owned_array(const std::vector<T> &values, nb::tuple shape, const char *dtype)
+nb::object owned_array(std::vector<T> &&values, const nb::tuple &shape, const char *dtype)
 {
-  nb::object result = nb::module_::import_("numpy").attr("empty")(shape, "dtype"_a = dtype);
-  auto array = nb::cast<nb::ndarray<nb::numpy, T, nb::c_contig, nb::device::cpu>>(result);
-  if (!values.empty()) std::memcpy(array.data(), values.data(), values.size() * sizeof(T));
-  return result;
+  if (values.empty())
+    return nb::module_::import_("numpy").attr("empty")(shape, "dtype"_a = dtype);
+  auto *owner = new std::vector<T>(std::move(values));
+  nb::capsule deleter(owner, [](void *p) noexcept { delete static_cast<std::vector<T> *>(p); });
+  std::vector<std::size_t> dims;
+  dims.reserve(shape.size());
+  for (nb::handle item : shape) dims.push_back(nb::cast<std::size_t>(item));
+  nb::ndarray<nb::numpy, T, nb::c_contig, nb::device::cpu> array(
+      owner->data(), dims.size(), dims.data(), deleter);
+  return array.cast();
 }
 
-nb::dict turbulence_dict(const TurbulenceData &t, int out_nz, int ny, int nx)
+nb::dict turbulence_dict(TurbulenceData &&t, int out_nz, int ny, int nx)
 {
   const auto shape = nb::make_tuple(out_nz, ny, nx);
   nb::dict fields;
-  fields["stress"] = owned_array(t.stress, nb::make_tuple(out_nz, ny, nx, 6), "float32");
-  fields["tke"] = owned_array(t.tke, shape, "float32");
-  fields["co_eps"] = owned_array(t.co_eps, shape, "float32");
-  fields["mixing_length"] = owned_array(t.mixing_length, shape, "float32");
-  fields["state"] = owned_array(t.state, shape, "uint8");
-  fields["stress_valid"] = owned_array(t.stress_valid, shape, "uint8");
+  fields["stress"] = owned_array(std::move(t.stress), nb::make_tuple(out_nz, ny, nx, 6), "float32");
+  fields["tke"] = owned_array(std::move(t.tke), shape, "float32");
+  fields["co_eps"] = owned_array(std::move(t.co_eps), shape, "float32");
+  fields["mixing_length"] = owned_array(std::move(t.mixing_length), shape, "float32");
+  fields["state"] = owned_array(std::move(t.state), shape, "uint8");
+  fields["stress_valid"] = owned_array(std::move(t.stress_valid), shape, "uint8");
   fields["friction_velocity"] = t.friction_velocity;
   fields["reference_speed"] = t.reference_speed;
   fields["reference_height"] = t.reference_height;
@@ -135,17 +141,17 @@ nb::dict turbulence_dict(const TurbulenceData &t, int out_nz, int ny, int nx)
   return fields;
 }
 
-nb::dict python_result(const WindData &data)
+nb::dict python_result(WindData &&data)
 {
   const auto transfer_started = std::chrono::steady_clock::now();
   const int out_nz = data.extracted_layer >= 0 ? 1 : data.nz;
   nb::dict result;
-  result["x"] = owned_array(data.x, nb::make_tuple(data.nx), "float32");
-  result["y"] = owned_array(data.y, nb::make_tuple(data.ny), "float32");
-  result["z"] = owned_array(data.z, nb::make_tuple(data.nz), "float32");
-  result["z_faces"] = owned_array(data.z_faces, nb::make_tuple(data.nz + 1), "float32");
-  result["velocity"] = owned_array(data.velocity, nb::make_tuple(out_nz, data.ny, data.nx, 3), "float32");
-  result["cell_flags"] = owned_array(data.cell_flags, nb::make_tuple(out_nz, data.ny, data.nx), "int32");
+  result["x"] = owned_array(std::move(data.x), nb::make_tuple(data.nx), "float32");
+  result["y"] = owned_array(std::move(data.y), nb::make_tuple(data.ny), "float32");
+  result["z"] = owned_array(std::move(data.z), nb::make_tuple(data.nz), "float32");
+  result["z_faces"] = owned_array(std::move(data.z_faces), nb::make_tuple(data.nz + 1), "float32");
+  result["velocity"] = owned_array(std::move(data.velocity), nb::make_tuple(out_nz, data.ny, data.nx, 3), "float32");
+  result["cell_flags"] = owned_array(std::move(data.cell_flags), nb::make_tuple(out_nz, data.ny, data.nx), "int32");
   if (data.extracted_layer >= 0) result["extracted_layer"] = data.extracted_layer;
   nb::dict diagnostics;
   diagnostics["iterations"] = data.iterations;
@@ -185,7 +191,10 @@ nb::dict python_result(const WindData &data)
     result["stop_estimate"] = out;
   }
   if (data.experiment) {
-    const auto &e = *data.experiment;
+    auto &e = *data.experiment;
+    const std::size_t canyon_w_size = e.canyon_initial_w.size();
+    const std::size_t roof_trace_rows = e.canyon_roof_trace.size() / 13;
+    const std::size_t stage_count = e.stages.size();
     nb::dict out;
     out["canyon_model"]=canyon_model_name(e.canyon_model);
     out["canyon_schema"]=canyon_schema;
@@ -197,9 +206,9 @@ nb::dict python_result(const WindData &data)
     for(std::size_t i=0;i<e.canyon_fallback_reasons.size();++i)
       fallback[nb::str(e.canyon_fallback_reasons[i].c_str())]=e.canyon_fallback_counts[i];
     out["canyon_fallback_reasons"]=fallback;
-    out["canyon_initial_w"]=owned_array(e.canyon_initial_w,nb::make_tuple(e.canyon_initial_w.size()),"float32");
+    out["canyon_initial_w"]=owned_array(std::move(e.canyon_initial_w),nb::make_tuple(canyon_w_size),"float32");
     out["canyon_roof_trace_columns"]=std::vector<std::string>{"kind","component","native_face","building_index","local_x","local_y","z","physical_roof","voxel_roof","before","after","grid_x","grid_y"};
-    out["canyon_roof_trace"]=owned_array(e.canyon_roof_trace,nb::make_tuple(e.canyon_roof_trace.size()/13,13),"float64");
+    out["canyon_roof_trace"]=owned_array(std::move(e.canyon_roof_trace),nb::make_tuple(roof_trace_rows,13),"float64");
     out["canyon_core_u"]=e.canyon_core_u;
     out["canyon_core_v"]=e.canyon_core_v;
     out["canyon_core_w"]=e.canyon_core_w;
@@ -214,36 +223,40 @@ nb::dict python_result(const WindData &data)
     out["stages"] = e.stages;
     out["actual_threads"] = e.actual_threads;
     out["mass"] = e.mass;
-    out["stage_velocity"]=owned_array(e.stage_velocity,nb::make_tuple(e.stages.size(),e.sample_count,3),"float32");
-    out["stage_flags"]=owned_array(e.stage_flags,nb::make_tuple(e.stages.size(),e.sample_count),"int32");
+    out["stage_velocity"]=owned_array(std::move(e.stage_velocity),nb::make_tuple(stage_count,e.sample_count,3),"float32");
+    out["stage_flags"]=owned_array(std::move(e.stage_flags),nb::make_tuple(stage_count,e.sample_count),"int32");
     result["experiment"]=out;
   }
   if(data.trace) {
-    const auto &t=*data.trace;nb::dict trace;
+    auto &t=*data.trace;nb::dict trace;
+    const std::size_t cell_count = t.cells.size();
+    const std::size_t tensor_cell_count = t.tensor_cells.size();
+    const std::size_t building_rows = t.buildings.size() / 11;
+    const std::size_t canyon_event_count = t.canyon_events.size();
     trace["schema"]="read-only-construction-trace-v2";
     trace["cells"]=t.cells;trace["tensor_cells"]=t.tensor_cells;
-    trace["cell_coordinates"]=owned_array(t.cell_coordinates,nb::make_tuple(t.cells.size(),3),"float32");
-    trace["tensor_coordinates"]=owned_array(t.tensor_coordinates,nb::make_tuple(t.tensor_cells.size(),3),"float32");
+    trace["cell_coordinates"]=owned_array(std::move(t.cell_coordinates),nb::make_tuple(cell_count,3),"float32");
+    trace["tensor_coordinates"]=owned_array(std::move(t.tensor_coordinates),nb::make_tuple(tensor_cell_count,3),"float32");
     trace["tensor_stages"]=std::vector<std::string>{"pre_anisotropy","post_anisotropy","post_bound"};
-    trace["tensors"]=owned_array(t.tensors,nb::make_tuple(3,t.tensor_cells.size(),6),"float32");
-    trace["tensor_found"]=owned_array(t.found,nb::make_tuple(3,t.tensor_cells.size()),"uint8");
+    trace["tensors"]=owned_array(std::move(t.tensors),nb::make_tuple(3,tensor_cell_count,6),"float32");
+    trace["tensor_found"]=owned_array(std::move(t.found),nb::make_tuple(3,tensor_cell_count),"uint8");
     trace["property_columns"]=std::vector<std::string>{"dudx","dudy","dudz","dvdx","dvdy","dvdz","dwdx","dwdy","dwdz",
       "mixing_length","viscosity","internal_k","uncapped_k","bound"};
-    trace["properties"]=owned_array(t.properties,nb::make_tuple(t.tensor_cells.size(),14),"float32");
-    trace["uncapped_constitutive_reconstruction"]=owned_array(t.uncapped_constitutive,nb::make_tuple(t.tensor_cells.size(),6),"float32");
+    trace["properties"]=owned_array(std::move(t.properties),nb::make_tuple(tensor_cell_count,14),"float32");
+    trace["uncapped_constitutive_reconstruction"]=owned_array(std::move(t.uncapped_constitutive),nb::make_tuple(tensor_cell_count,6),"float32");
     trace["tensor_flags"]=t.tensor_flags;trace["wall_flags"]=t.wall_flags;
-    trace["neighbour_flags"]=owned_array(t.neighbour_flags,nb::make_tuple(t.tensor_cells.size(),6),"int32");
+    trace["neighbour_flags"]=owned_array(std::move(t.neighbour_flags),nb::make_tuple(tensor_cell_count,6),"int32");
     trace["building_columns"]=std::vector<std::string>{"native_index","source_integer_id","centroid_x","centroid_y","centroid_i","centroid_j",
       "xmin","ymin","xmax","ymax","height"};
-    trace["buildings"]=owned_array(t.buildings,nb::make_tuple(t.buildings.size()/11,11),"float64");
+    trace["buildings"]=owned_array(std::move(t.buildings),nb::make_tuple(building_rows,11),"float64");
     trace["orientation_columns"]=std::vector<std::string>{"cosine","sine","sigUConst","sigVConst","sigWConst"};
-    trace["orientations"]=owned_array(t.orientations,nb::make_tuple(t.tensor_cells.size(),5),"float64");
+    trace["orientations"]=owned_array(std::move(t.orientations),nb::make_tuple(tensor_cell_count,5),"float64");
     trace["canyon_events"]=t.canyon_events;trace["canyon_actors"]=t.canyon_actors;
-    trace["canyon_values"]=owned_array(t.canyon_values,nb::make_tuple(t.canyon_events.size(),16),"float64");
+    trace["canyon_values"]=owned_array(std::move(t.canyon_values),nb::make_tuple(canyon_event_count,16),"float64");
     nb::list frames;
-    for(const auto &frame:t.frames) {
+    for(auto &frame:t.frames) {
       nb::dict row;row["stage"]=frame.stage;row["building"]=frame.building;
-      row["faces"]=owned_array(frame.faces,nb::make_tuple(t.cells.size(),6),"float32");
+      row["faces"]=owned_array(std::move(frame.faces),nb::make_tuple(cell_count,6),"float32");
       row["flags"]=frame.flags;frames.append(row);
     }
     trace["frames"]=frames;result["trace"]=trace;
@@ -251,15 +264,15 @@ nb::dict python_result(const WindData &data)
   if (data.wake) {
     // Wake code 3 only; the keys are absent for the other codes.
     const auto shape = nb::make_tuple(data.nz, data.ny, data.nx);
-    result["wake_deficit"] = owned_array(data.wake->deficit, shape, "float32");
-    result["wake_tke"] = owned_array(data.wake->tke, shape, "float32");
+    result["wake_deficit"] = owned_array(std::move(data.wake->deficit), shape, "float32");
+    result["wake_tke"] = owned_array(std::move(data.wake->tke), shape, "float32");
   }
   result["turbulence"] = nb::none();
   if (data.turbulence) {
-    result["turbulence"] = turbulence_dict(*data.turbulence, out_nz, data.ny, data.nx);
+    result["turbulence"] = turbulence_dict(std::move(*data.turbulence), out_nz, data.ny, data.nx);
   }
   if (data.local_turbulence) {
-    result["local_turbulence"] = turbulence_dict(*data.local_turbulence, out_nz, data.ny, data.nx);
+    result["local_turbulence"] = turbulence_dict(std::move(*data.local_turbulence), out_nz, data.ny, data.nx);
   }
   if (data.control) {
     auto control = control_binding::encode(*data.control);
@@ -275,13 +288,14 @@ nb::dict python_result(const WindData &data)
   nb::module_::import_("dtcc_qes._logging").attr("_log_solve")(result);
   return result;
 }
-nb::dict transfer_result(WindRunner &runner, const WindData &data) {
-  runner.output_transfer(data.operation_id,false);
+nb::dict transfer_result(WindRunner &runner, WindData &&data) {
+  const auto op_id = data.operation_id;
+  runner.output_transfer(op_id,false);
   try {
-    auto value=python_result(data);
-    runner.output_transfer(data.operation_id,true);
+    auto value=python_result(std::move(data));
+    runner.output_transfer(op_id,true);
     return value;
-  } catch (...) { runner.output_transfer(data.operation_id,false,true); throw; }
+  } catch (...) { runner.output_transfer(op_id,false,true); throw; }
 }
 // Raise dtcc_qes.solver_control.<name>(record) for a native control failure.
 [[noreturn]] void raise_control_error(const char *name, const ControlRecord &record) {
@@ -430,15 +444,15 @@ NB_MODULE(_qes, m)
        nb::arg("turbulence").none() = nb::none(),
        nb::arg("ring_offsets").noconvert().none() = nb::none())
     .def("mixing_length", [](WindRunner &runner, int method) {
-      const auto data = native_call([&](Messages &messages) { return runner.mixing_length(method, messages); });
+      auto data = native_call([&](Messages &messages) { return runner.mixing_length(method, messages); });
       nb::dict out;
       const auto shape = nb::make_tuple(data.nz, data.ny, data.nx);
-      out["values"] = owned_array(data.values, shape, "float32");
-      out["fluid"] = owned_array(data.fluid, shape, "uint8");
-      out["x"] = owned_array(data.x, nb::make_tuple(data.nx), "float32");
-      out["y"] = owned_array(data.y, nb::make_tuple(data.ny), "float32");
-      out["z"] = owned_array(data.z, nb::make_tuple(data.nz), "float32");
-      out["z_faces"] = owned_array(data.z_faces, nb::make_tuple(data.nz+1), "float32");
+      out["values"] = owned_array(std::move(data.values), shape, "float32");
+      out["fluid"] = owned_array(std::move(data.fluid), shape, "uint8");
+      out["x"] = owned_array(std::move(data.x), nb::make_tuple(data.nx), "float32");
+      out["y"] = owned_array(std::move(data.y), nb::make_tuple(data.ny), "float32");
+      out["z"] = owned_array(std::move(data.z), nb::make_tuple(data.nz), "float32");
+      out["z_faces"] = owned_array(std::move(data.z_faces), nb::make_tuple(data.nz+1), "float32");
       out["reused"] = data.reused;
       out["computation_seconds"] = data.computation_seconds;
       out["von_karman"] = mixing_length_von_karman;

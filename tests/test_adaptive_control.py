@@ -1,5 +1,6 @@
 """Qualified pedestrian acceptance remains distinct from legacy convergence."""
 from dataclasses import asdict,replace
+import gc
 import json
 import os
 from pathlib import Path
@@ -49,7 +50,11 @@ def test_accepted_legacy_false_suppresses_nonconvergence_warning(caplog):
     assert r.solver["record"]['assessment']['iteration']==r.diagnostics.iterations
     assert r.solver["record"]['assessment']['accepted'] and len(r.solver["record"]['assessment_history'])<=8
     assert r.solver["record"]['timings']['solve_seconds']<5
-    assert r.velocity.flags.owndata and r.cell_flags.flags.owndata
+    saved_velocity = r.velocity.copy()
+    gc.collect()
+    assert r.velocity.flags.c_contiguous and r.velocity.flags.writeable
+    assert r.cell_flags.flags.c_contiguous and r.cell_flags.flags.writeable
+    np.testing.assert_array_equal(r.velocity, saved_velocity)
     json.dumps(r.metadata,allow_nan=False)
 
 
