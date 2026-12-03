@@ -39,225 +39,187 @@
 void TURBWall::get_stairstep_wall_id(WINDSGeneralData *WGD, int cellflag)
 {
   auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
+  const int cx = nx - 1;
+  const int cy = ny - 1;
+  const int cell_plane = cx * cy;
+  const int face_plane = nx * ny;
+  const int *flags = WGD->icellflag.data();
 
-  // container for cell above terrain (needed to remove dublicate for the wall law)
-  // -> need to treat the wall all at once because of strain-rate tensor
-  for (int i = 1; i < nx - 2; i++) {
-    for (int j = 1; j < ny - 2; j++) {
-      for (int k = 1; k < nz - 2; k++) {
-        int cellID = i + j * (nx - 1) + k * (nx - 1) * (ny - 1);
+  // Single cache-friendly (k, j, i) pass visits cellID in strictly increasing
+  // order, so stairstep_wall_id is automatically unique and sorted without
+  // an unordered_set or sort.
+  for (int k = 1; k < nz - 2; ++k) {
+    const int k_cell = k * cell_plane;
+    const int k_face = k * face_plane;
+    for (int j = 1; j < ny - 1; ++j) {
+      const int row_cell = j * cx + k_cell;
+      const int row_face = j * nx + k_face;
+      for (int i = 1; i < nx - 1; ++i) {
+        const int cellID = i + row_cell;
+        const int f = flags[cellID];
+        if (f == 0 || f == 2) continue;
 
-        if (WGD->icellflag[cellID] != 0 && WGD->icellflag[cellID] != 2) {
-          /// Terrain below
-          if (WGD->icellflag[cellID - (nx - 1) * (ny - 1)] == cellflag) {
-            stairstep_wall_id.push_back(cellID);
-          }
-          /// Terrain in back
-          if (WGD->icellflag[cellID - 1] == cellflag) {
-            stairstep_wall_id.push_back(cellID);
-          }
-          /// Terrain in front
-          if (WGD->icellflag[cellID + 1] == cellflag) {
-            stairstep_wall_id.push_back(cellID);
-          }
-          /// Terrain on right
-          if (WGD->icellflag[cellID - (nx - 1)] == cellflag) {
-            stairstep_wall_id.push_back(cellID);
-          }
-          /// Terrain on left
-          if (WGD->icellflag[cellID + (nx - 1)] == cellflag) {
-            stairstep_wall_id.push_back(cellID);
-          }
+        const int faceID = i + row_face;
+        const bool below = flags[cellID - cell_plane] == cellflag;
+        const bool above = flags[cellID + cell_plane] == cellflag;
+        const bool back = flags[cellID - 1] == cellflag;
+        const bool front = flags[cellID + 1] == cellflag;
+        const bool right = flags[cellID - cx] == cellflag;
+        const bool left = flags[cellID + cx] == cellflag;
+
+        if (below) wall_below_indices.push_back({ cellID, faceID });
+        if (above) wall_above_indices.push_back({ cellID, faceID });
+        if (back) wall_back_indices.push_back({ cellID, faceID });
+        if (front) wall_front_indices.push_back({ cellID, faceID });
+        if (right) wall_right_indices.push_back({ cellID, faceID });
+        if (left) wall_left_indices.push_back({ cellID, faceID });
+
+        if (i < nx - 2 && j < ny - 2 && (below || back || front || right || left)) {
+          stairstep_wall_id.push_back(cellID);
         }
       }
     }
   }
-
-  // erase duplicates and sort above terrain indices.
-  std::unordered_set<int> s;
-  for (int i : stairstep_wall_id) {
-    s.insert(i);
-  }
-  stairstep_wall_id.assign(s.begin(), s.end());
-  sort(stairstep_wall_id.begin(), stairstep_wall_id.end());
-
-  for (auto i = 1; i < nx - 1; i++) {
-    for (auto j = 1; j < ny - 1; j++) {
-      for (auto k = 1; k < nz - 2; k++) {
-        int cellID = WGD->domain.cell(i, j, k);
-        int faceID = WGD->domain.face(i, j, k);
-
-        if (WGD->icellflag[cellID] != 0 && WGD->icellflag[cellID] != 2) {
-
-          // Wall below
-          if (WGD->icellflag[cellID - (nx - 1) * (ny - 1)] == cellflag) {
-            wall_below_indices.push_back({ cellID, faceID });
-          }
-          // Wall above
-          if (WGD->icellflag[cellID + (nx - 1) * (ny - 1)] == cellflag) {
-            wall_above_indices.push_back({ cellID, faceID });
-          }
-          // Wall in back
-          if (WGD->icellflag[cellID - 1] == cellflag) {
-            wall_back_indices.push_back({ cellID, faceID });
-          }
-          // Wall in front
-          if (WGD->icellflag[cellID + 1] == cellflag) {
-            wall_front_indices.push_back({ cellID, faceID });
-          }
-          // Wall on right
-          if (WGD->icellflag[cellID - (nx - 1)] == cellflag) {
-            wall_right_indices.push_back({ cellID, faceID });
-          }
-          // Wall on left
-          if (WGD->icellflag[cellID + (nx - 1)] == cellflag) {
-            wall_left_indices.push_back({ cellID, faceID });
-          }
-        }
-      }
-    }
-  }
-
-  return;
 }
 
 void TURBWall::set_stairstep_wall_flag(TURBGeneralData *TGD, int cellflag)
 {
+  int *turbflag = TGD->iturbflag.data();
 
-  for (std::vector<pairCellFaceID>::iterator it = wall_below_indices.begin();
-       it != wall_below_indices.end();
-       ++it) {
-    TGD->iturbflag.at(it->cellID) = cellflag;
-  }
-  for (std::vector<pairCellFaceID>::iterator it = wall_above_indices.begin();
-       it != wall_above_indices.end();
-       ++it) {
-    TGD->iturbflag.at(it->cellID) = cellflag;
-  }
-
-  for (std::vector<pairCellFaceID>::iterator it = wall_back_indices.begin();
-       it != wall_back_indices.end();
-       ++it) {
-    TGD->iturbflag.at(it->cellID) = cellflag;
-  }
-  for (std::vector<pairCellFaceID>::iterator it = wall_front_indices.begin();
-       it != wall_front_indices.end();
-       ++it) {
-    TGD->iturbflag.at(it->cellID) = cellflag;
-  }
-
-  for (std::vector<pairCellFaceID>::iterator it = wall_right_indices.begin();
-       it != wall_right_indices.end();
-       ++it) {
-    TGD->iturbflag.at(it->cellID) = cellflag;
-  }
-  for (std::vector<pairCellFaceID>::iterator it = wall_left_indices.begin();
-       it != wall_left_indices.end();
-       ++it) {
-    TGD->iturbflag.at(it->cellID) = cellflag;
-  }
-
-  for (size_t id = 0; id < stairstep_wall_id.size(); ++id) {
-    int idcell = stairstep_wall_id.at(id);
-    TGD->iturbflag.at(idcell) = cellflag;
-  }
-
-  return;
+  for (const auto &entry : wall_below_indices) turbflag[entry.cellID] = cellflag;
+  for (const auto &entry : wall_above_indices) turbflag[entry.cellID] = cellflag;
+  for (const auto &entry : wall_back_indices) turbflag[entry.cellID] = cellflag;
+  for (const auto &entry : wall_front_indices) turbflag[entry.cellID] = cellflag;
+  for (const auto &entry : wall_right_indices) turbflag[entry.cellID] = cellflag;
+  for (const auto &entry : wall_left_indices) turbflag[entry.cellID] = cellflag;
+  for (int idcell : stairstep_wall_id) turbflag[idcell] = cellflag;
 }
 
 void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, TURBGeneralData *TGD)
 {
-  auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
-  auto [dx, dy, dz] = WGD->domain.getDomainSize();
+  const int nx = WGD->domain.nx();
+  const int ny = WGD->domain.ny();
+  const float dx = WGD->domain.dx();
+  const float dy = WGD->domain.dy();
+  const int cell_plane = (nx - 1) * (ny - 1);
+  const int face_plane = nx * ny;
+  const float *u = WGD->u.data();
+  const float *v = WGD->v.data();
+  const float *w = WGD->w.data();
+  const float *z = WGD->domain.z.data();
+  float *Gxz = TGD->Gxz.data();
+  float *Gyz = TGD->Gyz.data();
+  float *Gyx = TGD->Gyx.data();
+  float *Gzx = TGD->Gzx.data();
+  float *Gxy = TGD->Gxy.data();
+  float *Gzy = TGD->Gzy.data();
 
   // ## HORIZONTAL WALL
   // set BC for horizontal wall below the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_below_indices.begin();
-       it != wall_below_indices.end();
-       ++it) {
-    int k = (int)(it->cellID / ((nx - 1) * (ny - 1)));
+  const std::size_t n_below = wall_below_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_below; ++idx) {
+    const auto entry = wall_below_indices[idx];
+    const int k = entry.cellID / cell_plane;
+    const float dz_up = z[k + 1] - z[k];
+    const int f = entry.faceID;
 
     // Gxz = dudz
-    TGD->Gxz[it->cellID] = (0.5 * (WGD->u[it->faceID + nx * ny] + WGD->u[it->faceID + 1 + nx * ny])
-                            - 0.5 * (WGD->u[it->faceID] + WGD->u[it->faceID + 1]))
-                           / (WGD->domain.z[k + 1] - WGD->domain.z[k]);
-
+    Gxz[entry.cellID] = (0.5 * (u[f + face_plane] + u[f + 1 + face_plane])
+                         - 0.5 * (u[f] + u[f + 1]))
+                        / dz_up;
     // Gyz = dvdz
-    TGD->Gyz[it->cellID] = (0.5 * (WGD->v[it->faceID + nx * ny] + WGD->v[it->faceID + nx + nx * ny])
-                            - 0.5 * (WGD->v[it->faceID] + WGD->v[it->faceID + nx]))
-                           / (WGD->domain.z[k + 1] - WGD->domain.z[k]);
+    Gyz[entry.cellID] = (0.5 * (v[f + face_plane] + v[f + nx + face_plane])
+                         - 0.5 * (v[f] + v[f + nx]))
+                        / dz_up;
   }
+
   // set BC for horizontal wall above the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_above_indices.begin();
-       it != wall_above_indices.end();
-       ++it) {
-    int k = (int)(it->cellID / ((nx - 1) * (ny - 1)));
+  const std::size_t n_above = wall_above_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_above; ++idx) {
+    const auto entry = wall_above_indices[idx];
+    const int k = entry.cellID / cell_plane;
+    const float dz_dn = z[k] - z[k - 1];
+    const int f = entry.faceID;
 
     // Gxz = dudz
-    TGD->Gxz[it->cellID] = (0.5 * (WGD->u[it->faceID] + WGD->u[it->faceID + 1])
-                            - 0.5 * (WGD->u[it->faceID - nx * ny] + WGD->u[it->faceID + 1 - nx * ny]))
-                           / (WGD->domain.z[k] - WGD->domain.z[k - 1]);
+    Gxz[entry.cellID] = (0.5 * (u[f] + u[f + 1])
+                         - 0.5 * (u[f - face_plane] + u[f + 1 - face_plane]))
+                        / dz_dn;
     // Gyz = dvdz
-    TGD->Gyz[it->cellID] = (0.5 * (WGD->v[it->faceID] + WGD->v[it->faceID + nx])
-                            - 0.5 * (WGD->v[it->faceID - nx * ny] + WGD->v[it->faceID + nx - nx * ny]))
-                           / (WGD->domain.z[k] - WGD->domain.z[k - 1]);
+    Gyz[entry.cellID] = (0.5 * (v[f] + v[f + nx])
+                         - 0.5 * (v[f - face_plane] + v[f + nx - face_plane]))
+                        / dz_dn;
   }
 
   // ## VERTICAL WALL ALONG X (front/back)
   // set BC for vertical wall in back of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_back_indices.begin();
-       it != wall_back_indices.end();
-       ++it) {
+  const std::size_t n_back = wall_back_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_back; ++idx) {
+    const auto entry = wall_back_indices[idx];
+    const int f = entry.faceID;
+
     // Gyx = dvdx
-    TGD->Gyx[it->cellID] = (0.5 * (WGD->v[it->faceID + 1] + WGD->v[it->faceID + 1 + nx])
-                            - 0.5 * (WGD->v[it->faceID] + WGD->v[it->faceID + nx]))
-                           / dx;
+    Gyx[entry.cellID] = (0.5 * (v[f + 1] + v[f + 1 + nx])
+                         - 0.5 * (v[f] + v[f + nx]))
+                        / dx;
     // Gzx = dwdx
-    TGD->Gzx[it->cellID] = (0.5 * (WGD->w[it->faceID + 1] + WGD->w[it->faceID + 1 + nx * ny])
-                            - 0.5 * (WGD->w[it->faceID] + WGD->w[it->faceID + nx * ny]))
-                           / dx;
+    Gzx[entry.cellID] = (0.5 * (w[f + 1] + w[f + 1 + face_plane])
+                         - 0.5 * (w[f] + w[f + face_plane]))
+                        / dx;
   }
+
   // set BC for vertical wall in front of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_front_indices.begin();
-       it != wall_front_indices.end();
-       ++it) {
+  const std::size_t n_front = wall_front_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_front; ++idx) {
+    const auto entry = wall_front_indices[idx];
+    const int f = entry.faceID;
+
     // Gyx = dvdx
-    TGD->Gyx[it->cellID] = (0.5 * (WGD->v[it->faceID] + WGD->v[it->faceID + nx])
-                            - 0.5 * (WGD->v[it->faceID - 1] + WGD->v[it->faceID - 1 + nx]))
-                           / dx;
+    Gyx[entry.cellID] = (0.5 * (v[f] + v[f + nx])
+                         - 0.5 * (v[f - 1] + v[f - 1 + nx]))
+                        / dx;
     // Gzx = dwdx
-    TGD->Gzx[it->cellID] = (0.5 * (WGD->w[it->faceID] + WGD->w[it->faceID + nx * ny])
-                            - 0.5 * (WGD->w[it->faceID - 1] + WGD->w[it->faceID - 1 + nx * ny]))
-                           / dx;
+    Gzx[entry.cellID] = (0.5 * (w[f] + w[f + face_plane])
+                         - 0.5 * (w[f - 1] + w[f - 1 + face_plane]))
+                        / dx;
   }
 
   // ## VERTICAL WALL ALONG Y (right/left)
   // set BC for vertical wall right of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_right_indices.begin();
-       it != wall_right_indices.end();
-       ++it) {
+  const std::size_t n_right = wall_right_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_right; ++idx) {
+    const auto entry = wall_right_indices[idx];
+    const int f = entry.faceID;
+
     // Gxy = dudy
-    TGD->Gxy[it->cellID] = (0.5 * (WGD->u[it->faceID + nx] + WGD->u[it->faceID + 1 + nx])
-                            - 0.5 * (WGD->u[it->faceID] + WGD->u[it->faceID + 1]))
-                           / dy;
+    Gxy[entry.cellID] = (0.5 * (u[f + nx] + u[f + 1 + nx])
+                         - 0.5 * (u[f] + u[f + 1]))
+                        / dy;
     // Gzy = dwdy
-    TGD->Gzy[it->cellID] = (0.5 * (WGD->w[it->faceID + nx] + WGD->w[it->faceID + nx + nx * ny])
-                            - 0.5 * (WGD->w[it->faceID] + WGD->w[it->faceID + nx * ny]))
-                           / dy;
-  }
-  // set BC for vertical wall left of the cell
-  for (std::vector<pairCellFaceID>::iterator it = wall_left_indices.begin();
-       it != wall_left_indices.end();
-       ++it) {
-    // Gxy = dudy
-    TGD->Gxy[it->cellID] = (0.5 * (WGD->u[it->faceID] + WGD->u[it->faceID + 1])
-                            - 0.5 * (WGD->u[it->faceID - nx] + WGD->u[it->faceID + 1 - nx]))
-                           / dy;
-    // Gzy = dwdy
-    TGD->Gzy[it->cellID] = (0.5 * (WGD->w[it->faceID] + WGD->w[it->faceID + nx * ny])
-                            - 0.5 * (WGD->w[it->faceID - nx] + WGD->w[it->faceID - nx + nx * ny]))
-                           / dy;
+    Gzy[entry.cellID] = (0.5 * (w[f + nx] + w[f + nx + face_plane])
+                         - 0.5 * (w[f] + w[f + face_plane]))
+                        / dy;
   }
 
-  return;
+  // set BC for vertical wall left of the cell
+  const std::size_t n_left = wall_left_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_left; ++idx) {
+    const auto entry = wall_left_indices[idx];
+    const int f = entry.faceID;
+
+    // Gxy = dudy
+    Gxy[entry.cellID] = (0.5 * (u[f] + u[f + 1])
+                         - 0.5 * (u[f - nx] + u[f + 1 - nx]))
+                        / dy;
+    // Gzy = dwdy
+    Gzy[entry.cellID] = (0.5 * (w[f] + w[f + face_plane])
+                         - 0.5 * (w[f - nx] + w[f - nx + face_plane]))
+                        / dy;
+  }
 }

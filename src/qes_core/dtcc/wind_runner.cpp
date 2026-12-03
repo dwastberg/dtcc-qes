@@ -170,7 +170,7 @@ struct WindRunner::Impl {
     poisson = std::make_unique<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
     if (inputs.turbulence_enabled) {
       check_turbulence_margin(inputs, *data, grid);
-      turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get());
+      turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get(), false);
       mixing_length_method = inputs.turbulence.methodLocalMixing;
     }
     refresh_memory();
@@ -557,25 +557,28 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   phase_started = now();
   progress_phase("postprocessing");
   if (state.turbulence) {
-    struct ObserverScope {
-      TURBGeneralData &turb;
-      ~ObserverScope(){turb.stress_observer={};turb.production_observer={};turb.orientation_observer={};}
-    } observer_scope{*state.turbulence};
-    if(trace_recorder)state.turbulence->stress_observer=[&](int stage,int cell,const std::array<float,6> &values) {
-      trace_recorder->stress(stage,cell,values);
-    };
-    if(trace_recorder)state.turbulence->production_observer=[&](int cell,float viscosity,float uncapped) {
-      trace_recorder->production(cell,viscosity,uncapped);
-    };
-    if(trace_recorder)state.turbulence->orientation_observer=[&](int cell,double c,double s) {
-      trace_recorder->orientation(cell,c,s);
-    };
-    state.turbulence->run();
-    if(trace_recorder)trace_recorder->properties(*state.turbulence);
+    if (trace_recorder) {
+      struct ObserverScope {
+        TURBGeneralData &turb;
+        ~ObserverScope(){turb.stress_observer={};turb.production_observer={};turb.orientation_observer={};}
+      } observer_scope{*state.turbulence};
+      state.turbulence->stress_observer=[&](int stage,int cell,const std::array<float,6> &values) {
+        trace_recorder->stress(stage,cell,values);
+      };
+      state.turbulence->production_observer=[&](int cell,float viscosity,float uncapped) {
+        trace_recorder->production(cell,viscosity,uncapped);
+      };
+      state.turbulence->orientation_observer=[&](int cell,double c,double s) {
+        trace_recorder->orientation(cell,c,s);
+      };
+      state.turbulence->run();
+      trace_recorder->properties(*state.turbulence);
+      result.turbulence = turbulence_fields(*state.turbulence, state.grid);
+    } else {
+      result.turbulence = run_turbulence(*state.turbulence, state.grid);
+    }
   }
   state.refresh_memory();
-
-  if (state.turbulence) result.turbulence = turbulence_fields(*state.turbulence, state.grid);
   result.nx = state.grid.nx;
   result.ny = state.grid.ny;
   result.nz = state.grid.nz;

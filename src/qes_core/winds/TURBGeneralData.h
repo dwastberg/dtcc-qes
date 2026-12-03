@@ -36,6 +36,7 @@
 
 #include <math.h>
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include <functional>
@@ -61,11 +62,27 @@ class TURBGeneralData
 {
 
 public:
-  TURBGeneralData(const TurbulenceConfig &, WINDSGeneralData *);
+  struct FusedOutput {
+    float *stress = nullptr;
+    float *tke = nullptr;
+    float *co_eps = nullptr;
+    float *mixing_length = nullptr;
+    std::uint8_t *state = nullptr;
+    std::uint8_t *stress_valid = nullptr;
+    std::size_t plane_offset = 0;
+    std::size_t computed_cells = 0;
+    std::size_t capped_cells = 0;
+    std::size_t spectral_limited_cells = 0;
+    std::size_t energy_capped_cells = 0;
+    std::size_t invalid_stress_cells = 0;
+  };
+
+  TURBGeneralData(const TurbulenceConfig &, WINDSGeneralData *, bool allocate_legacy_outputs = true);
   virtual ~TURBGeneralData()
   {}
 
   virtual void run();
+  void runFused(FusedOutput &out);
 
   // Read-only native observer, installed only for final diagnostic capture.
   // Caller owns its lifetime and must detach it on every exit.
@@ -173,8 +190,13 @@ protected:
   void boundTurbFields();
 
 private:
-  void allocateMemory();
+  void allocateMemory(bool allocate_legacy_outputs);
+  void ensureLegacyOutputs();
+  void computeFusedLegacy();
+  std::vector<std::array<double, 2>> precomputeRotationDirections();
+  std::array<double, 2> computeRotationDirection(int i, int j, bool &used_fallback) const;
   std::array<double, 2> rotationDirection(int i, int j);
+  std::vector<unsigned char> activeColumn;
   std::size_t rotationFallbackColumns = 0;
   // Opt-in inflow consistency (P1b): Blackadar bound and ambient k(z) floor; defaults leave both off.
   bool fixedHorizontalSpan = false;

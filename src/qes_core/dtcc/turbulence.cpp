@@ -157,26 +157,87 @@ TurbulenceData turbulence_fields(const TURBGeneralData &turb, const GridConfig &
   result.mixing_length_bound = turb.getMixingLengthBound();
   // Match QES's float32 operation order. Zero bound in calm wind is not a cap.
   const float bound = turb.getUpperBound() * turb.getFrictionVelocity() * turb.getFrictionVelocity();
-  for (int source : turb.icellfluid) {
+  const std::size_t n_fluid = turb.icellfluid.size();
+  const int *fluid_ids = turb.icellfluid.data();
+  std::size_t spectral_limited = 0;
+  std::size_t energy_capped = 0;
+  std::size_t capped_cells = 0;
+  std::size_t invalid_stress = 0;
+#pragma omp parallel for reduction(+ : spectral_limited, energy_capped, capped_cells, invalid_stress) schedule(static)
+  for (std::size_t idx = 0; idx < n_fluid; ++idx) {
+    const int source = fluid_ids[idx];
     // The wind mapping removes only the ground ghost layer: (k-1,j,i).
     const auto cell = std::size_t(source) - plane;
     const StressTensor stress{turb.txx[source], turb.txy[source], turb.txz[source],
                               turb.tyy[source], turb.tyz[source], turb.tzz[source]};
-    std::copy(stress.begin(), stress.end(), result.stress.begin()+6*cell);
+    float *dst = result.stress.data() + 6 * cell;
+    dst[0] = stress[0]; dst[1] = stress[1]; dst[2] = stress[2];
+    dst[3] = stress[3]; dst[4] = stress[4]; dst[5] = stress[5];
     result.tke[cell] = turb.tke[source];
     result.co_eps[cell] = turb.CoEps[source];
     result.mixing_length[cell] = turb.Lm[source];
     const bool spectral = bound > 0 && turb.spectralScale[source] < 1;
     const bool energy = bound > 0 && turb.energyCapped[source];
     const bool capped = spectral || energy;
-    if (spectral) ++result.spectral_limited_cells;
-    if (energy) ++result.energy_capped_cells;
+    if (spectral) ++spectral_limited;
+    if (energy) ++energy_capped;
+    if (capped) ++capped_cells;
     result.state[cell] = capped ? 2 : 1;
-    result.stress_valid[cell] = stress_is_valid(stress);
-    ++result.computed_cells;
-    if (capped) ++result.capped_cells;
-    if (!result.stress_valid[cell]) ++result.invalid_stress_cells;
+    const std::uint8_t valid = stress_is_valid(stress) ? 1 : 0;
+    result.stress_valid[cell] = valid;
+    if (!valid) ++invalid_stress;
   }
+  result.computed_cells = n_fluid;
+  result.spectral_limited_cells = spectral_limited;
+  result.energy_capped_cells = energy_capped;
+  result.capped_cells = capped_cells;
+  result.invalid_stress_cells = invalid_stress;
+  return result;
+}
+
+TurbulenceData run_turbulence(TURBGeneralData &turb, const GridConfig &grid)
+{
+  if (grid.nx != turb.domain.nx()-1 || grid.ny != turb.domain.ny()-1 || grid.nz != turb.domain.nz()-2)
+    throw std::invalid_argument("Turbulence extraction grid does not match the native domain");
+  const auto count = std::size_t(grid.nx) * grid.ny * grid.nz;
+  const auto plane = std::size_t(grid.nx) * grid.ny;
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  TurbulenceData result;
+  result.stress.assign(6 * count, nan);
+  result.tke.assign(count, nan);
+  result.co_eps.assign(count, nan);
+  result.mixing_length.assign(count, nan);
+  result.state.assign(count, 0);
+  result.stress_valid.assign(count, 0);
+
+  TURBGeneralData::FusedOutput out;
+  out.stress = result.stress.data();
+  out.tke = result.tke.data();
+  out.co_eps = result.co_eps.data();
+  out.mixing_length = result.mixing_length.data();
+  out.state = result.state.data();
+  out.stress_valid = result.stress_valid.data();
+  out.plane_offset = plane;
+
+  turb.runFused(out);
+
+  result.friction_velocity = turb.getFrictionVelocity();
+  result.reference_speed = turb.getReferenceSpeed();
+  result.reference_height = turb.getReferenceHeight();
+  result.reference_sampling = turb.getReferenceSampling();
+  --result.reference_sampling.lower;
+  --result.reference_sampling.upper; // Export physical zero-based cell indices.
+  result.roughness_length = turb.getRoughnessLength();
+  result.displacement_height = turb.getDisplacementHeight();
+  result.upper_bound = turb.getUpperBound();
+  result.rotation_fallback_columns = turb.getRotationFallbackColumns();
+  result.ambient_floor_cells = turb.getAmbientFloorCells();
+  result.mixing_length_bound = turb.getMixingLengthBound();
+  result.computed_cells = out.computed_cells;
+  result.capped_cells = out.capped_cells;
+  result.spectral_limited_cells = out.spectral_limited_cells;
+  result.energy_capped_cells = out.energy_capped_cells;
+  result.invalid_stress_cells = out.invalid_stress_cells;
   return result;
 }
 }

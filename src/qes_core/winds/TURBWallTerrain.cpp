@@ -65,7 +65,10 @@ void TURBWallTerrain::comp_ground_velocity_deriv(WINDSGeneralData *WGD, TURBGene
   const auto fluid = [&](int cell) {
     return WGD->icellflag[cell] != 0 && WGD->icellflag[cell] != 2;
   };
-  for (const auto &wall : wall_below_indices) {
+  const std::size_t n_ground = wall_below_indices.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_ground; ++idx) {
+    const auto &wall = wall_below_indices[idx];
     const int k = wall.cellID / cell_plane;
     const double height = d.z[k] - d.z_face[k];
     const bool above = k+1 < d.nz()-1 && fluid(wall.cellID+cell_plane);
