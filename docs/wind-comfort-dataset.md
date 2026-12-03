@@ -24,7 +24,7 @@ result.write_artifact("comfort.geojson", format="geojson")
 | `resolution` | `2.0` m | Horizontal solver spacing; output retains solver cell centres inside the assessment. |
 | `max_cells` | `50_000_000` | Positive integer cell limit for the full buffered simulation domain. |
 | `criterion` | `"nen8100"` | Also `"city_of_london"`. |
-| `gust_gradient` | `"local"` | For Lawson gust estimates, `"fixed_8m"` uses a centred 8 m horizontal span and includes a paired local comparison. |
+| `gust_gradient` | `"local"` | For Lawson gust estimates, `"fixed_8m"` uses an 8 m horizontal span (one-sided at walls) and includes a paired local comparison. |
 | `start` | Twelve calendar months before end | Inclusive UTC boundary. |
 | `end` | First of the previous month | Exclusive UTC boundary, leaving the previous month outside the record. |
 | `years` | None | Alternative inclusive pair of calendar years, e.g. `(2016,2025)`; conflicts with explicit start/end. |
@@ -44,7 +44,7 @@ Single-condition settings (`speed`, `direction`, `profile`, etc.) are rejected.
 The installed historical API chooses the nearest common station automatically;
 it does not expose a station override, so `station_id` is not accepted here.
 
-The demo selects `gust_gradient="fixed_8m"`. For each horizontal axis, the gust model samples the mean wind 4 m to either side, falling back to the local derivative near a wall, a domain boundary, or on a grid too coarse for the span. The option affects the turbulence calculation after the mean-flow solve. For Lawson it runs both estimators on the same city, grid and weather, so budget for two sets of 16 directions. NEN 8100 uses mean wind alone.
+The demo selects `gust_gradient="fixed_8m"`. For each horizontal axis, the gust model samples the mean wind 4 m to either side. Where a wall or the domain boundary blocks that span, it differences one-sided into the open air over the clear run, at most 8 m and at least 4 m. This keeps stair-step walls of buildings at an angle to the grid from raising the gust estimate as the grid is refined. Narrower gaps and grids coarser than 4 m fall back to the local derivative. The option affects the turbulence calculation after the mean-flow solve. For Lawson both estimators are evaluated from the same 16 mean-flow solves on the same city, grid and weather. NEN 8100 uses mean wind alone.
 
 The `comfort` and `safety` fields use the selected estimator. In fixed-span mode, `comfort_local` and `safety_local` carry the original classifications. Plot `standing_review` to see where both estimators fit standing (0), one warns (1), or both warn (2). Incomplete coverage with no available warning has class −1. The review is specific to the requested grid and to standing comfort. A downgraded cell can still be windy.
 

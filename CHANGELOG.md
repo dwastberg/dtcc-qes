@@ -26,6 +26,15 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 - **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
   release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
   qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
+- **`fixed_8m` gusts no longer grow along stair-step walls.** Where a wall blocks the centred 8 m span, the
+  derivative is now taken one-sided into the open air over the clear run (8 m at most, 4 m at least), instead of a
+  one-cell difference. On walls at an angle to the grid, the old one-cell strain grew as the grid was refined: the
+  wall-row σ_u rose from 1.17 to 2.63 m/s between 2 m and 0.5 m cells, against about 0.9 m/s beside a grid-aligned
+  wall. It is now 0.7–0.8 m/s for both, at every resolution. On the demo city, walking-or-worse falls from 9.1 % to
+  0.9 % at 1 m and the 1 m vs 2 m gap from 5.1 to 0.7 points. Mean wind and `horizontal_gradient="local"` results
+  are bitwise unchanged. The `fixed_8m` numerics version is now `…-horizontal-span-8m-v2`, so cached results are not
+  reused. Near-wall gust magnitudes remain unvalidated (`WAKE_EDGE_FIX_INVESTIGATION.md`). The native identity
+  changes; `pedestrian-v1` stays unqualified.
 - **Comfort screening uses parallel direction workers on large grids.** The worker memory budget was a
   fixed 1.5 GiB, so grids above ~20 M cells always ran one worker. It now scales with the machine: a quarter
   of physical memory, at most half of the memory available now (when known), never below 1.5 GiB. On the

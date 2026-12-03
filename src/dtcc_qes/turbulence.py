@@ -21,8 +21,11 @@ class Turbulence:
     """Algebraic turbulence model; height is the provisional default.
 
     Set ``horizontal_gradient="fixed_8m"`` for an 8 m horizontal derivative
-    span when screening gusts. Each axis falls back to the local derivative
-    where the span is obstructed or unresolved. Mean velocities are unaffected.
+    span when screening gusts. Where a wall blocks the centred span, each axis
+    differences one-sided into the fluid over the clear run, at most 8 m and
+    at least 4 m, so a stair-step wall does not raise the gust estimate as the
+    grid is refined. Shorter runs and grids coarser than 4 m fall back to the
+    local derivative. Mean velocities are unaffected.
 
     Both methods passed native safety/correctness checks. See the numerical
     benchmark report for measured costs and sensitivity. Pedestrian-gust
@@ -78,7 +81,7 @@ class Turbulence:
     @property
     def numerics_version(self):
         if self.horizontal_gradient == "fixed_8m":
-            return NUMERICS_VERSION + "-experimental-horizontal-span-8m"
+            return NUMERICS_VERSION + "-experimental-horizontal-span-8m-v2"
         return NUMERICS_VERSION
 
     def to_dict(self):

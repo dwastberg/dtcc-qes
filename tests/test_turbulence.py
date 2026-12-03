@@ -32,6 +32,42 @@ def test_fixed_span_preserves_mean_and_selects_different_stresses():
     covered = local.turbulence.computed & fixed.turbulence.computed
     assert np.any(local.turbulence.stress[covered] != fixed.turbulence.stress[covered])
     assert fixed.metadata["turbulence"]["numerics_version"] == spec.numerics_version
+    # The one-sided wall span changed fixed_8m arithmetic: cached results must not be reused.
+    assert spec.numerics_version == "dtcc-qes-turbulence-v4-experimental-horizontal-span-8m-v2"
+
+
+def _wall_row_streamwise_std(angle, resolution):
+    """sigma_u at 1.5 m in the fluid cells touching a 20 x 30 x 20 m building rotated by angle."""
+    from scipy.ndimage import binary_dilation
+    from shapely.affinity import rotate
+    from shapely.geometry import box
+    from dtcc_qes.comfort_dataset import _vertical_grid
+    from fixtures.footprints import building, city
+    footprint = rotate(box(140, 85, 160, 115), angle, origin=(150, 100))
+    result = wind.run(city(building("b", footprint, 20.0)), speed=5, direction=270 - angle, resolution=resolution,
+                      bounds=(80, 40, 0, 240, 160, 80), vertical_grid=_vertical_grid(1.5, resolution, 80.0),
+                      solver=wind.Solver(stop="multiplier_change", max_iterations=3000, raise_on_failure=False),
+                      turbulence=wind.Turbulence(horizontal_gradient="fixed_8m"))
+    k = int(np.abs(np.asarray(result.z) - 1.5).argmin())
+    solid = result.solid_mask[k]
+    row = binary_dilation(solid) & ~solid
+    values = result.streamwise_std[k][row]
+    return values[np.isfinite(values)]
+
+
+def test_fixed_span_wall_row_independent_of_grid_alignment():
+    """A stair-step wall must not raise the 8 m gust estimate (R1/R2 of WAKE_EDGE_FIX_INVESTIGATION.md).
+
+    Before the one-sided span, the 25-degree wall row had median 1.45 m/s against 0.93 m/s for the
+    aligned wall at 1 m, p95 3.24 m/s, and grew as the grid was refined.
+    """
+    aligned = {res: _wall_row_streamwise_std(0, res) for res in (2.0, 1.0)}
+    rotated = {res: _wall_row_streamwise_std(25, res) for res in (2.0, 1.0)}
+    median = lambda values: float(np.median(values))
+    assert abs(median(rotated[1.0]) / median(aligned[1.0]) - 1) <= 0.2
+    assert median(rotated[1.0]) / median(rotated[2.0]) <= 1.2
+    assert median(aligned[1.0]) / median(aligned[2.0]) <= 1.2
+    assert np.percentile(rotated[1.0], 95) <= 2.0
 
 
 def test_to_dtcc_adds_turbulence_fields():

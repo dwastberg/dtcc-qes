@@ -45,6 +45,42 @@
 #include <limits>
 #include <sstream>
 
+namespace {
+// Horizontal derivatives of the cell-centred velocity over the fixed 8 m span along one
+// grid axis (FixedSpan.h). Returns 1 for the centred span, 2 for the one-sided span
+// (only when one_sided is set and the centred span is blocked), 0 for neither.
+struct SpanStencil {
+  const float *u, *v, *w;
+  const int *cell_flags;
+  int nx, ny, cx, face_plane;
+  float dx, dy;
+
+  int gradient(int axis, int cellID, int i, int j, int f, bool one_sided, std::array<float, 3> &g) const
+  {
+    const bool along_x = axis == 0;
+    const int lo = along_x ? i - 1 : j - 1;
+    const int hi = along_x ? nx - 3 - i : ny - 3 - j;
+    const int cell_stride = along_x ? 1 : cx;
+    const int face_stride = along_x ? 1 : nx;
+    auto valid = [&](int offset) {
+      const int fl = cell_flags[cellID + offset * cell_stride];
+      return fl != 0 && fl != 2;
+    };
+    auto velocity = [&](int offset) {
+      const int fo = f + offset * face_stride;
+      return std::array<double, 3>{
+        .5 * (u[fo] + u[fo + 1]),
+        .5 * (v[fo] + v[fo + nx]),
+        .5 * (w[fo] + w[fo + face_plane])};
+    };
+    const double spacing = along_x ? dx : dy;
+    if (fixed_span::derivative(spacing, std::min(lo, hi), valid, velocity, g)) return 1;
+    if (one_sided && fixed_span::one_sided(spacing, lo, hi, valid, velocity, g)) return 2;
+    return 0;
+  }
+};
+}
+
 TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralData *WGD,
                                  bool allocate_legacy_outputs)
   : domain(WGD->domain)
@@ -379,6 +415,7 @@ void TURBGeneralData::derivativeVelocity()
   const int *fluid_ids = icellfluid.data();
   const bool fixed_span_on = fixedHorizontalSpan;
   const bool uniform_z = flagUniformZGrid;
+  const SpanStencil span{u, v, w, cell_flags, nx, ny, cx, face_plane, dx, dy};
 
   std::vector<float> z_w_up, z_w_dn, z_span;
   if (!uniform_z) {
@@ -421,25 +458,12 @@ void TURBGeneralData::derivativeVelocity()
     gzy[cellID] = ((w[f + nx] + w[f + nx + face_plane]) - (w[f - nx] + w[f - nx + face_plane])) / dy4;
 
     if (fixed_span_on) {
-      // Only turbulence sees these derivatives. Wall boundary conditions run afterwards.
+      // Only turbulence sees these derivatives. Wall boundary conditions run afterwards;
+      // the one-sided spans are applied after them, below.
       for (int axis = 0; axis < 2; ++axis) {
         const bool along_x = axis == 0;
-        const int room = along_x ? std::min(i - 1, nx - 3 - i) : std::min(j - 1, ny - 3 - j);
-        const int cell_stride = along_x ? 1 : cx;
-        const int face_stride = along_x ? 1 : nx;
-        auto valid = [&](int offset) {
-          const int fl = cell_flags[cellID + offset * cell_stride];
-          return fl != 0 && fl != 2;
-        };
-        auto velocity = [&](int offset) {
-          const int fo = f + offset * face_stride;
-          return std::array<double, 3>{
-            .5 * (u[fo] + u[fo + 1]),
-            .5 * (v[fo] + v[fo + nx]),
-            .5 * (w[fo] + w[fo + face_plane])};
-        };
         std::array<float, 3> g;
-        if (fixed_span::derivative(along_x ? dx : dy, room, valid, velocity, g)) {
+        if (span.gradient(axis, cellID, i, j, f, false, g) == 1) {
           (along_x ? gxx : gxy)[cellID] = g[0];
           (along_x ? gyx : gyy)[cellID] = g[1];
           (along_x ? gzx : gzy)[cellID] = g[2];
@@ -478,6 +502,29 @@ void TURBGeneralData::derivativeVelocity()
 
   for (const auto &wall : *wallVec) {
     wall->setWallsVelocityDeriv(m_WGD, this);
+  }
+
+  if (fixed_span_on) {
+    // Where the centred span is blocked, the one-sided span replaces both the local
+    // derivative and the wall's one-cell difference along that axis.
+#pragma omp parallel for schedule(static)
+    for (std::size_t idx = 0; idx < n_fluid; ++idx) {
+      const int cellID = fluid_ids[idx];
+      const int k = cellID / cell_plane;
+      const int rem = cellID - k * cell_plane;
+      const int j = rem / cx;
+      const int i = rem - j * cx;
+      const int f = i + j * nx + k * face_plane;
+      for (int axis = 0; axis < 2; ++axis) {
+        const bool along_x = axis == 0;
+        std::array<float, 3> g;
+        if (span.gradient(axis, cellID, i, j, f, true, g) == 2) {
+          (along_x ? gxx : gxy)[cellID] = g[0];
+          (along_x ? gyx : gyy)[cellID] = g[1];
+          (along_x ? gzx : gzy)[cellID] = g[2];
+        }
+      }
+    }
   }
 }
 
@@ -952,6 +999,7 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, 
   const float *v = m_WGD->v.data();
   const float *w = m_WGD->w.data();
   const int *cell_flags = m_WGD->icellflag.data();
+  const SpanStencil span{u, v, w, cell_flags, nx, ny, cx, face_plane, dx, dy};
   const float *z = domain.z.data();
   const float *dz_array = domain.dz_array.data();
   const float *lm_data = Lm.data();
@@ -1034,22 +1082,8 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, 
       if (use_fixed_span) {
         for (int axis = 0; axis < 2; ++axis) {
           const bool along_x = axis == 0;
-          const int room = along_x ? std::min(i - 1, nx - 3 - i) : std::min(j - 1, ny - 3 - j);
-          const int cell_stride = along_x ? 1 : cx;
-          const int face_stride = along_x ? 1 : nx;
-          auto valid = [&](int offset) {
-            const int fl = cell_flags[cellID + offset * cell_stride];
-            return fl != 0 && fl != 2;
-          };
-          auto velocity = [&](int offset) {
-            const int fo = f + offset * face_stride;
-            return std::array<double, 3>{
-              .5 * (u[fo] + u[fo + 1]),
-              .5 * (v[fo] + v[fo + nx]),
-              .5 * (w[fo] + w[fo + face_plane])};
-          };
           std::array<float, 3> g;
-          if (fixed_span::derivative(along_x ? dx : dy, room, valid, velocity, g)) {
+          if (span.gradient(axis, cellID, i, j, f, false, g) == 1) {
             (along_x ? gxx_p : gxy_p)[col] = g[0];
             (along_x ? gyx_p : gyy_p)[col] = g[1];
             (along_x ? gzx_p : gzy_p)[col] = g[2];
@@ -1061,6 +1095,27 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, 
     for (const auto &wall : *wallVec) {
       wall->setWallsVelocityDerivLayer(m_WGD, k_native, gxy_p, nullptr, gyx_p, nullptr, gzx_p, gzy_p,
                                        /*apply_horizontal=*/true, /*apply_vertical=*/false);
+    }
+
+    if (use_fixed_span) {
+      // As in derivativeVelocity: one-sided spans replace the local and wall derivatives.
+#pragma omp parallel for schedule(static)
+      for (std::size_t idx = 0; idx < n_layer; ++idx) {
+        const int cellID = layer_ids[idx];
+        const int col = cellID - cell_lo;
+        const int j = col / cx;
+        const int i = col - j * cx;
+        const int f = i + j * nx + k_native * face_plane;
+        for (int axis = 0; axis < 2; ++axis) {
+          const bool along_x = axis == 0;
+          std::array<float, 3> g;
+          if (span.gradient(axis, cellID, i, j, f, true, g) == 2) {
+            (along_x ? gxx_p : gxy_p)[col] = g[0];
+            (along_x ? gyx_p : gyy_p)[col] = g[1];
+            (along_x ? gzx_p : gzy_p)[col] = g[2];
+          }
+        }
+      }
     }
 
     float *stress_out = out.stress;
