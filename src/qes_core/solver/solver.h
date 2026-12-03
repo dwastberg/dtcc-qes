@@ -252,7 +252,7 @@ public:
   std::uint64_t condition_epoch() const { require_iterate(); return condition_epoch_; }
   std::optional<ResidualTrend> residual_trend() const { require_iterate(); return last_trend_; }
   void finalize(FaceDestination, std::optional<CenteredDestination> = std::nullopt,
-                MassDiagnostics *final_mass = nullptr);
+                MassDiagnostics *final_mass = nullptr, LayerRange centered_layers = {0, -1});
   SolveDiagnostics diagnostics() const;
   Phase phase() const { return phase_; }
   SweepOrder order() const { return order_; }

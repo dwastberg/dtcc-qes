@@ -121,9 +121,16 @@ struct WakeFields {
   std::vector<float> tke;     // k_w = 0.08 max_b U_H,b^2 G_b (m^2/s^2), averaged from the two u faces
 };
 
+struct PlaneOptions {
+  int extract_layer = -1;            // -1: full 3D; >= 0: extract only physical 0-based z layer
+  bool also_local_turbulence = false; // also evaluate local horizontal-gradient turbulence from same mean wind
+  int num_threads = 0;               // 0: default OpenMP team; > 0: per-solve OpenMP thread count for calling thread
+};
+
 struct WindData {
   std::uint64_t operation_id = 0; // Binding transfer/progress correlation.
   int nx = 0, ny = 0, nz = 0;
+  int extracted_layer = -1; // -1: full 3D (nz layers); >= 0: single physical layer (1 layer)
   std::vector<float> x, y, z, z_faces, velocity;
   std::vector<std::int32_t> cell_flags;
   int iterations = 0;
@@ -133,6 +140,7 @@ struct WindData {
   DivergenceStats divergence;
   std::size_t building_count = 0;
   std::optional<TurbulenceData> turbulence;
+  std::optional<TurbulenceData> local_turbulence; // Only when also_local_turbulence is requested.
   std::optional<ControlRecord> control;
   std::optional<CanyonData> experiment;
   std::optional<ReadOnlyTraceData> trace;

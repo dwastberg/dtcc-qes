@@ -146,6 +146,7 @@ void WindRunner::output_transfer(std::uint64_t operation_id, bool finished, bool
   progress_.phase_started_at=progress_now(); ++progress_.revision;
 }
 struct WindRunner::Impl {
+  struct WorkerTag {};
   ResourceAccount resources{ResourceKind::WindGrid};
   GridConfig grid;
   ModelInputs inputs;
@@ -154,7 +155,7 @@ struct WindRunner::Impl {
   // wind data), then the wind data and its buildings.
   std::unique_ptr<WINDSGeneralData> data;
   std::unique_ptr<TURBGeneralData> turbulence;
-  std::unique_ptr<solver::PoissonOperator> poisson;
+  std::shared_ptr<const solver::PoissonOperator> poisson;
   std::unique_ptr<solver::SolverState<float>> solver;
   std::unique_ptr<solver::SolverState<double>> precision_solver;
   std::unique_ptr<solver::MGCGSolver<float>> mgcg_solver;
@@ -170,12 +171,21 @@ struct WindRunner::Impl {
       data(std::make_unique<WINDSGeneralData>(make_domain(inputs), inputs.buildings,
         inputs.parameterizations, inputs.inflow.site_z0))
   {
-    poisson = std::make_unique<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
+    poisson = std::make_shared<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
     if (inputs.turbulence_enabled) {
       check_turbulence_margin(inputs, *data, grid);
       turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get(), false);
       mixing_length_method = inputs.turbulence.methodLocalMixing;
     }
+    refresh_memory();
+  }
+  Impl(const Impl &src, WorkerTag)
+    : grid(src.grid), inputs(src.inputs), model(src.model),
+      data(WINDSGeneralData::cloneForWorker(*src.data)),
+      turbulence(src.turbulence ? TURBGeneralData::cloneForWorker(*src.turbulence, data.get()) : nullptr),
+      poisson(src.poisson),
+      mixing_length_method(src.mixing_length_method)
+  {
     refresh_memory();
   }
   void refresh_memory() {
@@ -195,8 +205,16 @@ struct WindRunner::Impl {
 WindRunner::WindRunner() = default;
 WindRunner::~WindRunner()
 {
-  const std::lock_guard<std::mutex> lock(native_mutex());
   impl_.reset();
+}
+
+std::unique_ptr<WindRunner> WindRunner::clone_worker()
+{
+  const std::lock_guard<std::mutex> operation(operation_mutex_);
+  if (!impl_) throw std::runtime_error("Prepare the runner before cloning a worker");
+  auto worker = std::make_unique<WindRunner>();
+  worker->impl_ = std::make_unique<Impl>(*impl_, Impl::WorkerTag{});
+  return worker;
 }
 
 void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
@@ -211,7 +229,6 @@ void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
 {
   const std::lock_guard<std::mutex> operation(operation_mutex_);
   ProgressScope progress_scope(*this,"prepare");
-  const std::lock_guard<std::mutex> lock(native_mutex());
   const BufferedLogSink sink(messages);
   const auto started = std::chrono::steady_clock::now();
   progress_phase("preparation");
@@ -226,7 +243,6 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
 {
   const std::lock_guard<std::mutex> operation(operation_mutex_);
   ProgressScope progress_scope(*this,"mixing_length");
-  const std::lock_guard<std::mutex> lock(native_mutex());
   const BufferedLogSink sink(messages);
   if (!impl_) throw std::runtime_error("Prepare the runner before exporting mixing length");
   if (method != 0 && method != 1)
@@ -281,7 +297,8 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
 
 WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &options, Messages &messages,
                           const SolverControl *control,const std::function<double()> &native_test_clock,
-                          const CanyonOptions *experiment,const ReadOnlyTraceOptions *trace)
+                          const CanyonOptions *experiment,const ReadOnlyTraceOptions *trace,
+                          const PlaneOptions *plane)
 {
   const auto steady_now = [] {return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
   const double native_started=steady_now();
@@ -292,12 +309,35 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   if (control) controller.emplace(*control,native_test_clock);
   const std::lock_guard<std::mutex> operation(operation_mutex_);
   ProgressScope progress_scope(*this,"solve");
-  const std::lock_guard<std::mutex> lock(native_mutex());
   const BufferedLogSink sink(messages);
   progress_phase("validation");
   if (!impl_) throw std::runtime_error("Prepare the runner before solving");
   auto &state = *impl_;
   auto &data = *state.data;
+  const int extract_layer = plane ? plane->extract_layer : -1;
+  const bool also_local_turb = plane && plane->also_local_turbulence;
+  if (extract_layer >= 0 && extract_layer >= state.grid.nz)
+    throw qes::InputError("extract_layer is outside the physical grid");
+  if (also_local_turb && (extract_layer < 0 || !state.turbulence))
+    throw qes::InputError("also_local_turbulence requires extract_layer >= 0 and enabled turbulence");
+  struct OmpThreadScope {
+    int prev = 0;
+    explicit OmpThreadScope(int n) {
+#ifdef _OPENMP
+      if (n > 0) {
+        prev = omp_get_max_threads();
+        omp_set_num_threads(n);
+      }
+#else
+      (void)n;
+#endif
+    }
+    ~OmpThreadScope() {
+#ifdef _OPENMP
+      if (prev > 0) omp_set_num_threads(prev);
+#endif
+    }
+  } omp_thread_scope{plane ? plane->num_threads : 0};
   if(trace && (experiment || !control || control->mode!="bounded" || !state.turbulence))
     throw qes::InputError("Read-only trace requires bounded legacy-physics turbulence and no research settings");
   if(control && control->monitor.turbulence && (!state.turbulence || control->mode=="adaptive"))
@@ -505,8 +545,11 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       solver::MassDiagnostics mass;
       phase_started = now();
       progress_phase("finalization");
+      const solver::LayerRange centered_layers = extract_layer >= 0
+        ? solver::LayerRange{extract_layer, extract_layer + 1}
+        : solver::LayerRange{0, -1};
       workspace.finalize(solver::FaceDestination(data),
-                         solver::CenteredDestination{result.velocity,result.cell_flags},&mass);
+                         solver::CenteredDestination{result.velocity,result.cell_flags},&mass,centered_layers);
       if (result.wake && !data.tallBuildingWeight.empty()) add_tall_building_turbulence(data, result.velocity, *result.wake);
       if (const auto report = workspace.estimate_report())
         result.stop_estimate = stop_estimate_data(*report,options.stop_rule,workspace.termination());
@@ -560,11 +603,14 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
         cfg.reference_speed = condition.speed;
         cfg.velocity_tolerance = options.velocity_tolerance;
         solver::MassDiagnostics mass;
+        const solver::LayerRange centered_layers = extract_layer >= 0
+          ? solver::LayerRange{extract_layer, extract_layer + 1}
+          : solver::LayerRange{0, -1};
         const auto rep = active->solve(
             solver::ConditionInputs(data), cfg,
             solver::FaceDestination(data),
             solver::CenteredDestination{result.velocity, result.cell_flags},
-            &mass, &completed_sweeps_);
+            &mass, &completed_sweeps_, centered_layers);
         timings.rhs_seconds = rep.rhs_seconds;
         timings.sweeps_seconds = rep.sweeps_seconds;
         timings.finalization_seconds = rep.finalization_seconds;
@@ -630,6 +676,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.turbulence->run();
       trace_recorder->properties(*state.turbulence);
       result.turbulence = turbulence_fields(*state.turbulence, state.grid);
+    } else if (extract_layer >= 0) {
+      auto [primary, local] = run_turbulence_layer(*state.turbulence, state.grid, extract_layer, also_local_turb);
+      result.turbulence = std::move(primary);
+      result.local_turbulence = std::move(local);
     } else {
       result.turbulence = run_turbulence(*state.turbulence, state.grid);
     }
@@ -638,6 +688,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   result.nx = state.grid.nx;
   result.ny = state.grid.ny;
   result.nz = state.grid.nz;
+  result.extracted_layer = extract_layer;
   result.x = data.domain.x;
   result.y = data.domain.y;
   result.z.assign(data.domain.z.begin() + 1, data.domain.z.end());

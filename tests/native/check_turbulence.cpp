@@ -83,7 +83,9 @@ struct CountingWall : TURBWall {
   int &destroyed;
   explicit CountingWall(int &count) : destroyed(count) {}
   ~CountingWall() override { ++destroyed; }
-  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) override {}
+  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) const override {}
+  void setWallsVelocityDerivLayer(const WINDSGeneralData *, int, float *, float *, float *,
+                                  float *, float *, float *, bool, bool) const override {}
 };
 
 void ownership()

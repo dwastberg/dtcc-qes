@@ -34,6 +34,7 @@
 #include <algorithm>
 
 #include "util/PolygonVertex.h"
+#include <memory>
 #include <vector>
 
 using namespace std;
@@ -140,6 +141,7 @@ public:
 
   /** Clear decisions that are specific to the next wind condition. */
   virtual void resetConditionState() {}
+  virtual std::unique_ptr<Building> clone() const { return nullptr; }
 
   virtual void setPolyBuilding(WINDSGeneralData *WGD)
   {

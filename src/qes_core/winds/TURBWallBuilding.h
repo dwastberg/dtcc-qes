@@ -58,7 +58,11 @@ class TURBWallBuilding : public TURBWall
 public:
   TURBWallBuilding(WINDSGeneralData *, TURBGeneralData *);
 
-  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) override;
+  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) const override;
+  void setWallsVelocityDerivLayer(const WINDSGeneralData *, int k_native,
+                                  float *Gxy, float *Gxz, float *Gyx,
+                                  float *Gyz, float *Gzx, float *Gzy,
+                                  bool apply_horizontal, bool apply_vertical) const override;
 
 private:
   const int icellflag_building = 0;

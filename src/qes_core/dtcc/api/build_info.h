@@ -6,6 +6,7 @@ namespace dtcc_qes {
 const char *qes_version();
 const char *qes_revision();
 bool openmp_enabled();
+int openmp_max_threads();
 const char *cpu_backend();
 const char *cpu_sweep_order();
 const char *fp_contract();

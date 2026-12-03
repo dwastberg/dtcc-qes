@@ -407,7 +407,7 @@ template<class Real> void SolverState<Real>::observe_faces(FaceDestination out) 
 }
 
 template<class Real> void SolverState<Real>::finalize(FaceDestination out, std::optional<CenteredDestination> centered,
-                                                     MassDiagnostics *final_mass) {
+                                                     MassDiagnostics *final_mass, LayerRange centered_layers) {
   require_iterate();
   if (!iterations_) throw qes::InputError("Finalize requires at least one complete sweep");
   const auto immutable = [&](const std::vector<float> &a) {
@@ -433,7 +433,8 @@ template<class Real> void SolverState<Real>::finalize(FaceDestination out, std::
       for (const auto *a : {&out.u,&out.v,&out.w})
         if (!std::all_of(a->begin(),a->end(),[](float x) { return std::isfinite(x); }))
           throw qes::RuntimeError("Non-finite corrected velocity during solve");
-    if (centered) centers(domain,fields_->icellflag,{0,domain.nz()-2},*centered,
+    const LayerRange layers = centered_layers.last < 0 ? LayerRange{0, domain.nz()-2} : centered_layers;
+    if (centered) centers(domain,fields_->icellflag,layers,*centered,
         [&](int c,int i,int j,int k) { const auto f = domain.face(i,j,k); return c == 0 ? out.u[f] : c == 1 ? out.v[f] : out.w[f]; },
         order_ == SweepOrder::RedBlack);
     // The final caller already needs these complete faces. Read them directly

@@ -3,6 +3,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
 #include "build_info.h"
 #include "wind_runner.h"
@@ -99,16 +100,53 @@ nb::object owned_array(const std::vector<T> &values, nb::tuple shape, const char
   return result;
 }
 
+nb::dict turbulence_dict(const TurbulenceData &t, int out_nz, int ny, int nx)
+{
+  const auto shape = nb::make_tuple(out_nz, ny, nx);
+  nb::dict fields;
+  fields["stress"] = owned_array(t.stress, nb::make_tuple(out_nz, ny, nx, 6), "float32");
+  fields["tke"] = owned_array(t.tke, shape, "float32");
+  fields["co_eps"] = owned_array(t.co_eps, shape, "float32");
+  fields["mixing_length"] = owned_array(t.mixing_length, shape, "float32");
+  fields["state"] = owned_array(t.state, shape, "uint8");
+  fields["stress_valid"] = owned_array(t.stress_valid, shape, "uint8");
+  fields["friction_velocity"] = t.friction_velocity;
+  fields["reference_speed"] = t.reference_speed;
+  fields["reference_height"] = t.reference_height;
+  const auto &sampling = t.reference_sampling;
+  nb::dict support;
+  support["lower_index"] = sampling.lower; support["upper_index"] = sampling.upper;
+  support["lower_height"] = sampling.lower_height; support["upper_height"] = sampling.upper_height;
+  support["lower_weight"] = 1-sampling.upper_weight; support["upper_weight"] = sampling.upper_weight;
+  support["valid_columns"] = sampling.valid_columns; support["excluded_columns"] = sampling.excluded_columns;
+  support["mean_speed_float64"] = sampling.mean_speed;
+  fields["reference_sampling"] = support;
+  fields["roughness_length"] = t.roughness_length;
+  fields["displacement_height"] = t.displacement_height;
+  fields["upper_bound"] = t.upper_bound;
+  fields["computed_cells"] = t.computed_cells;
+  fields["capped_cells"] = t.capped_cells;
+  fields["spectral_limited_cells"] = t.spectral_limited_cells;
+  fields["energy_capped_cells"] = t.energy_capped_cells;
+  fields["invalid_stress_cells"] = t.invalid_stress_cells;
+  fields["rotation_fallback_columns"] = t.rotation_fallback_columns;
+  fields["ambient_floor_cells"] = t.ambient_floor_cells;
+  fields["mixing_length_bound"] = t.mixing_length_bound;
+  return fields;
+}
+
 nb::dict python_result(const WindData &data)
 {
   const auto transfer_started = std::chrono::steady_clock::now();
+  const int out_nz = data.extracted_layer >= 0 ? 1 : data.nz;
   nb::dict result;
   result["x"] = owned_array(data.x, nb::make_tuple(data.nx), "float32");
   result["y"] = owned_array(data.y, nb::make_tuple(data.ny), "float32");
   result["z"] = owned_array(data.z, nb::make_tuple(data.nz), "float32");
   result["z_faces"] = owned_array(data.z_faces, nb::make_tuple(data.nz + 1), "float32");
-  result["velocity"] = owned_array(data.velocity, nb::make_tuple(data.nz, data.ny, data.nx, 3), "float32");
-  result["cell_flags"] = owned_array(data.cell_flags, nb::make_tuple(data.nz, data.ny, data.nx), "int32");
+  result["velocity"] = owned_array(data.velocity, nb::make_tuple(out_nz, data.ny, data.nx, 3), "float32");
+  result["cell_flags"] = owned_array(data.cell_flags, nb::make_tuple(out_nz, data.ny, data.nx), "int32");
+  if (data.extracted_layer >= 0) result["extracted_layer"] = data.extracted_layer;
   nb::dict diagnostics;
   diagnostics["iterations"] = data.iterations;
   diagnostics["max_lagrange_multiplier_change"] = data.max_lagrange_multiplier_change;
@@ -218,38 +256,10 @@ nb::dict python_result(const WindData &data)
   }
   result["turbulence"] = nb::none();
   if (data.turbulence) {
-    const auto &t = *data.turbulence;
-    const auto shape = nb::make_tuple(data.nz, data.ny, data.nx);
-    nb::dict fields;
-    fields["stress"] = owned_array(t.stress, nb::make_tuple(data.nz, data.ny, data.nx, 6), "float32");
-    fields["tke"] = owned_array(t.tke, shape, "float32");
-    fields["co_eps"] = owned_array(t.co_eps, shape, "float32");
-    fields["mixing_length"] = owned_array(t.mixing_length, shape, "float32");
-    fields["state"] = owned_array(t.state, shape, "uint8");
-    fields["stress_valid"] = owned_array(t.stress_valid, shape, "uint8");
-    fields["friction_velocity"] = t.friction_velocity;
-    fields["reference_speed"] = t.reference_speed;
-    fields["reference_height"] = t.reference_height;
-    const auto &sampling = t.reference_sampling;
-    nb::dict support;
-    support["lower_index"] = sampling.lower; support["upper_index"] = sampling.upper;
-    support["lower_height"] = sampling.lower_height; support["upper_height"] = sampling.upper_height;
-    support["lower_weight"] = 1-sampling.upper_weight; support["upper_weight"] = sampling.upper_weight;
-    support["valid_columns"] = sampling.valid_columns; support["excluded_columns"] = sampling.excluded_columns;
-    support["mean_speed_float64"] = sampling.mean_speed;
-    fields["reference_sampling"] = support;
-    fields["roughness_length"] = t.roughness_length;
-    fields["displacement_height"] = t.displacement_height;
-    fields["upper_bound"] = t.upper_bound;
-    fields["computed_cells"] = t.computed_cells;
-    fields["capped_cells"] = t.capped_cells;
-    fields["spectral_limited_cells"] = t.spectral_limited_cells;
-    fields["energy_capped_cells"] = t.energy_capped_cells;
-    fields["invalid_stress_cells"] = t.invalid_stress_cells;
-    fields["rotation_fallback_columns"] = t.rotation_fallback_columns;
-    fields["ambient_floor_cells"] = t.ambient_floor_cells;
-    fields["mixing_length_bound"] = t.mixing_length_bound;
-    result["turbulence"] = fields;
+    result["turbulence"] = turbulence_dict(*data.turbulence, out_nz, data.ny, data.nx);
+  }
+  if (data.local_turbulence) {
+    result["local_turbulence"] = turbulence_dict(*data.local_turbulence, out_nz, data.ny, data.nx);
   }
   if (data.control) {
     auto control = control_binding::encode(*data.control);
@@ -473,8 +483,13 @@ NB_MODULE(_qes, m)
       native_call([&](Messages& messages) { return runner.solve(condition,options,messages,nullptr,{},&e); });
     },"condition"_a,"options"_a)
 #endif
+    .def("_clone_worker", [](WindRunner &runner) {
+      nb::gil_scoped_release release;
+      return runner.clone_worker();
+    })
     .def("solve", [](WindRunner &runner, const WindCondition &condition, const SolverOptions &options,
-                     nb::object control,nb::object test_steps) {
+                     nb::object control, nb::object test_steps,
+                     int extract_layer, bool also_local_turbulence, int num_threads) {
       const WindCondition wind = condition;
       const SolverOptions solver = options;
       const auto settings = control.is_none() ? std::optional<SolverControl>{} : control_binding::parse(nb::cast<nb::dict>(control));
@@ -488,14 +503,23 @@ NB_MODULE(_qes, m)
         auto index=std::make_shared<std::size_t>(0);
         clock=[steps,index] {return (*steps)[std::min((*index)++,steps->size()-1)];};
       }
+      const bool use_plane = extract_layer >= 0 || also_local_turbulence || num_threads > 0;
+      const PlaneOptions plane{extract_layer, also_local_turbulence, num_threads};
       try {
-        return transfer_result(runner,native_call([&](Messages &messages) { return runner.solve(wind, solver, messages,settings ? &*settings : nullptr,clock); }));
+        return transfer_result(runner,native_call([&](Messages &messages) {
+          return runner.solve(wind, solver, messages, settings ? &*settings : nullptr, clock,
+                              nullptr, nullptr, use_plane ? &plane : nullptr);
+        }));
       } catch (const BudgetExhausted &failure) {
         raise_control_error("BudgetExhaustedError",failure.record);
       } catch (const NumericalFailure &failure) {
         raise_control_error("NumericalFailureError",failure.record);
       }
-    }, "condition"_a, "options"_a = SolverOptions{},nb::kw_only(),"control"_a=nb::none(),"_test_clock_steps"_a=nb::none());
+    }, "condition"_a, "options"_a = SolverOptions{}, nb::kw_only(),
+       "control"_a = nb::none(), "_test_clock_steps"_a = nb::none(),
+       "extract_layer"_a = -1, "also_local_turbulence"_a = false, "num_threads"_a = 0);
+
+  m.def("_openmp_max_threads", &openmp_max_threads);
 
   using F32In = nb::ndarray<nb::numpy, const float, nb::c_contig, nb::device::cpu>;
   using F64In = nb::ndarray<nb::numpy, const double, nb::c_contig, nb::device::cpu>;

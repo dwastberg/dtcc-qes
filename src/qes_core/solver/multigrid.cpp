@@ -1323,7 +1323,8 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
                                    FaceDestination faces,
                                    std::optional<CenteredDestination> centered,
                                    MassDiagnostics *final_mass,
-                                   std::atomic<int> *completed_sweeps) {
+                                   std::atomic<int> *completed_sweeps,
+                                   LayerRange centered_layers) {
   if (completed_sweeps) completed_sweeps->store(0, std::memory_order_relaxed);
   if (config.max_iterations < 1)
     throw qes::InputError("MGCG requires a positive iteration limit");
@@ -1567,14 +1568,20 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
 
   if (centered) {
     const int pnx = cx, pny = cy, pnz = nz_f - 2;
-    const std::size_t pcount = std::size_t(pnx) * pny * pnz;
+    const int k_begin = (centered_layers.last < 0) ? 0 : centered_layers.first;
+    const int k_end = (centered_layers.last < 0) ? pnz : centered_layers.last;
+    if (k_begin < 0 || k_end <= k_begin || k_end > pnz)
+      throw qes::InputError("Observation layer range is outside the physical grid");
+    const int out_nz = k_end - k_begin;
+    const std::size_t pcount = std::size_t(pnx) * pny * out_nz;
     centered->velocity.resize(pcount * 3);
     centered->cell_flags.resize(pcount);
 #pragma omp parallel for collapse(2) schedule(static)
-    for (int k = 1; k <= pnz; ++k) {
+    for (int kz = k_begin; kz < k_end; ++kz) {
       for (int j = 0; j < pny; ++j) {
+        const int k = kz + 1;
         for (int i = 0; i < pnx; ++i) {
-          const auto c = (std::size_t(k - 1) * pny + j) * pnx + i;
+          const auto c = (std::size_t(kz - k_begin) * pny + j) * pnx + i;
           const auto f = d.face(i, j, k);
           centered->velocity[3 * c] = 0.5f * (faces.u[f + 1] + faces.u[f]);
           centered->velocity[3 * c + 1] = 0.5f * (faces.v[f + nx_f] + faces.v[f]);

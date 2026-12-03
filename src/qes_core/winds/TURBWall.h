@@ -64,12 +64,22 @@ public:
   {}
   virtual ~TURBWall() = default;
 
-  virtual void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) = 0;
+  virtual void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) const = 0;
+  virtual void setWallsVelocityDerivLayer(const WINDSGeneralData *, int k_native,
+                                          float *Gxy, float *Gxz, float *Gyx,
+                                          float *Gyz, float *Gzx, float *Gzy,
+                                          bool apply_horizontal, bool apply_vertical) const = 0;
 
 protected:
   void get_stairstep_wall_id(WINDSGeneralData *, int);
   void set_stairstep_wall_flag(TURBGeneralData *, int);
-  void comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *, TURBGeneralData *);
+  void comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *, TURBGeneralData *,
+                                                bool skip_below = false) const;
+  void comp_velocity_deriv_layer(const WINDSGeneralData *, int k_native,
+                                 float *Gxy, float *Gxz, float *Gyx,
+                                 float *Gyz, float *Gzx, float *Gzy,
+                                 bool apply_horizontal, bool apply_vertical,
+                                 bool skip_below = false) const;
 
   // cell
   std::vector<pairCellFaceID> wall_right_indices; /**< Indices of the cells with wall to right boundary condition */

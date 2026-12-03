@@ -31,7 +31,7 @@
 #include "QESLog.h"
 
 namespace qes::log {
-namespace { Handler handler; }
+namespace { thread_local Handler handler; }
 Handler set_handler(Handler replacement) noexcept
 {
   return std::exchange(handler, std::move(replacement));

@@ -20,7 +20,8 @@ def _forward_native_messages(messages):
 
 
 def _log_solve(result):
-    nz, ny, nx, _ = result["velocity"].shape
+    _, ny, nx, _ = result["velocity"].shape
+    nz = len(result["z"])
     diagnostics = result["diagnostics"]
     logger().info(
         "Wind grid %d x %d x %d, %d buildings: %d iterations, converged=%s, max_divergence=%s s^-1",

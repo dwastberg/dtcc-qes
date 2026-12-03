@@ -26,7 +26,11 @@ public:
   WindData solve(const WindCondition &, const SolverOptions &, Messages &, const SolverControl * = nullptr,
                  const std::function<double()> &native_test_clock = {},
                  const CanyonOptions *experiment = nullptr,
-                 const ReadOnlyTraceOptions *trace = nullptr);
+                 const ReadOnlyTraceOptions *trace = nullptr,
+                 const PlaneOptions *plane = nullptr);
+
+  // Lightweight worker clone sharing immutable Poisson operator and turbulence wall geometry.
+  std::unique_ptr<WindRunner> clone_worker();
 
   // Geometry only: all physical fluid cells, owned output, no wind solve.
   // Retain one geometry-distance cache; changing method replaces that cache.

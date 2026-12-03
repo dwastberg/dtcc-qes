@@ -45,7 +45,8 @@ public:
                    FaceDestination faces,
                    std::optional<CenteredDestination> centered = std::nullopt,
                    MassDiagnostics *final_mass = nullptr,
-                   std::atomic<int> *completed_sweeps = nullptr);
+                   std::atomic<int> *completed_sweeps = nullptr,
+                   LayerRange centered_layers = {0, -1});
 
   int num_levels() const { return static_cast<int>(coarse_.size()) + 1; }
   std::size_t workspace_bytes() const;

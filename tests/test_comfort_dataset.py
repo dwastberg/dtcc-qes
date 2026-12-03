@@ -154,7 +154,7 @@ def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criteri
     monkeypatch.setattr(wind, "_prepared_model", prepare)
     obj = datasets.qes_wind_comfort(**args(criterion=criterion, max_cells=50_000_000, gust_gradient=gradient).model_dump())
     assert isinstance(obj, FieldSlice)
-    assert len(created) == (2 if gradient == "fixed_8m" else 1)
+    assert len(created) == 1
     assert all(model.closed for model in created)
     assert len(fetched) == 1
     assert fetched[0]["bounds"] == [-40.,-40.,70.,64.]
@@ -296,3 +296,18 @@ def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatc
     assert "Wind solve did not converge after 1 iterations" in caplog.text
     assert result.field("valid").values.any()
     json.dumps(context.model_dump(mode="json"), allow_nan=False)
+
+
+def test_single_solve_dual_turbulence_and_worker_equivalence(weather, fetched, monkeypatch):
+    monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "1")
+    local_only = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="local"))
+    fixed_w1 = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="fixed_8m"))
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "4")
+    fixed_w4 = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="fixed_8m"))
+
+    np.testing.assert_array_equal(fixed_w1.field("comfort_local").values, local_only.field("comfort").values)
+    np.testing.assert_array_equal(fixed_w1.field("safety_local").values, local_only.field("safety").values)
+    for name in fixed_w1.field_names:
+        np.testing.assert_array_equal(fixed_w4.field(name).values, fixed_w1.field(name).values)
+

@@ -240,4 +240,68 @@ TurbulenceData run_turbulence(TURBGeneralData &turb, const GridConfig &grid)
   result.invalid_stress_cells = out.invalid_stress_cells;
   return result;
 }
+
+std::pair<TurbulenceData, std::optional<TurbulenceData>> run_turbulence_layer(
+    TURBGeneralData &turb, const GridConfig &grid, int physical_layer, bool also_local)
+{
+  if (grid.nx != turb.domain.nx() - 1 || grid.ny != turb.domain.ny() - 1 || grid.nz != turb.domain.nz() - 2)
+    throw std::invalid_argument("Turbulence extraction grid does not match the native domain");
+  if (physical_layer < 0 || physical_layer >= grid.nz)
+    throw std::invalid_argument("Turbulence extraction layer is outside the physical grid");
+  const auto plane = std::size_t(grid.nx) * grid.ny;
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+
+  auto init_data = [&](TurbulenceData &d, TURBGeneralData::FusedOutput &o) {
+    d.stress.assign(6 * plane, nan);
+    d.tke.assign(plane, nan);
+    d.co_eps.assign(plane, nan);
+    d.mixing_length.assign(plane, nan);
+    d.state.assign(plane, 0);
+    d.stress_valid.assign(plane, 0);
+    o.stress = d.stress.data();
+    o.tke = d.tke.data();
+    o.co_eps = d.co_eps.data();
+    o.mixing_length = d.mixing_length.data();
+    o.state = d.state.data();
+    o.stress_valid = d.stress_valid.data();
+    o.plane_offset = 0;
+  };
+
+  TurbulenceData primary;
+  TURBGeneralData::FusedOutput primary_out;
+  init_data(primary, primary_out);
+
+  std::optional<TurbulenceData> local;
+  TURBGeneralData::FusedOutput local_out;
+  if (also_local) {
+    local.emplace();
+    init_data(*local, local_out);
+  }
+
+  turb.runFusedLayerDual(physical_layer + 1, primary_out, local ? &local_out : nullptr);
+
+  auto fill_meta = [&](TurbulenceData &d, const TURBGeneralData::FusedOutput &o) {
+    d.friction_velocity = turb.getFrictionVelocity();
+    d.reference_speed = turb.getReferenceSpeed();
+    d.reference_height = turb.getReferenceHeight();
+    d.reference_sampling = turb.getReferenceSampling();
+    --d.reference_sampling.lower;
+    --d.reference_sampling.upper;
+    d.roughness_length = turb.getRoughnessLength();
+    d.displacement_height = turb.getDisplacementHeight();
+    d.upper_bound = turb.getUpperBound();
+    d.rotation_fallback_columns = turb.getRotationFallbackColumns();
+    d.ambient_floor_cells = turb.getAmbientFloorCells();
+    d.mixing_length_bound = turb.getMixingLengthBound();
+    d.computed_cells = o.computed_cells;
+    d.capped_cells = o.capped_cells;
+    d.spectral_limited_cells = o.spectral_limited_cells;
+    d.energy_capped_cells = o.energy_capped_cells;
+    d.invalid_stress_cells = o.invalid_stress_cells;
+  };
+  fill_meta(primary, primary_out);
+  if (local) fill_meta(*local, local_out);
+
+  return {std::move(primary), std::move(local)};
+}
 }

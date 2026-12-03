@@ -160,6 +160,46 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
   }
 }
 
+WINDSGeneralData::WINDSGeneralData(const WINDSGeneralData &src, WorkerTag)
+  : domain(src.domain),
+    parameterizations(src.parameterizations),
+    groundRoughness(src.groundRoughness),
+    profileDirection(src.profileDirection),
+    cavity_factor(src.cavity_factor),
+    wake_factor(src.wake_factor),
+    lengthf_coeff(src.lengthf_coeff),
+    z0(src.z0),
+    z0_domain_u(src.z0_domain_u),
+    z0_domain_v(src.z0_domain_v),
+    ibuilding_flag(src.ibuilding_flag),
+    building_id(src.building_id),
+    effective_height(src.effective_height),
+    icellflag(src.icellflag_initial),
+    icellflag_initial(src.icellflag_initial),
+    terrain(src.terrain),
+    terrain_face_id(src.terrain_face_id),
+    wall(std::make_unique<Wall>())
+{
+  const long numcell_face = domain.numFaceCentered();
+  u0.resize(numcell_face, 0.0f);
+  v0.resize(numcell_face, 0.0f);
+  w0.resize(numcell_face, 0.0f);
+  u.resize(numcell_face, 0.0f);
+  v.resize(numcell_face, 0.0f);
+  w.resize(numcell_face, 0.0f);
+  ownedBuildings_.reserve(src.ownedBuildings_.size());
+  allBuildingsV.reserve(src.ownedBuildings_.size());
+  for (const auto &b : src.ownedBuildings_) {
+    ownedBuildings_.push_back(b->clone());
+    allBuildingsV.push_back(ownedBuildings_.back().get());
+  }
+}
+
+std::unique_ptr<WINDSGeneralData> WINDSGeneralData::cloneForWorker(const WINDSGeneralData &src)
+{
+  return std::unique_ptr<WINDSGeneralData>(new WINDSGeneralData(src, WorkerTag{}));
+}
+
 
 void WINDSGeneralData::allocateMemory()
 {

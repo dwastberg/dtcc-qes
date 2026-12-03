@@ -121,8 +121,9 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
 
   // definition of the solid wall for loglaw
   qes::log::info() << "[QES-TURB]\t Defining Solid Walls...\n";
-  wallVec.push_back(std::make_unique<TURBWallBuilding>(m_WGD, this));
-  wallVec.push_back(std::make_unique<TURBWallTerrain>(m_WGD, this));
+  wallVec = std::make_shared<std::vector<std::unique_ptr<TURBWall>>>();
+  wallVec->push_back(std::make_unique<TURBWallBuilding>(m_WGD, this));
+  wallVec->push_back(std::make_unique<TURBWallTerrain>(m_WGD, this));
 
   // mixing length
 
@@ -183,6 +184,34 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   qes::log::info() << "\t\t elapsed time: " << Elapsed.count() << " s" << endl;
 }
 
+TURBGeneralData::TURBGeneralData(const TURBGeneralData &src, WINDSGeneralData *worker_wgd, WorkerTag)
+  : domain(worker_wgd->domain),
+    icellfluid(src.icellfluid),
+    iturbflag(src.iturbflag),
+    Lm(src.Lm),
+    m_WGD(worker_wgd),
+    activeColumn(src.activeColumn),
+    fixedHorizontalSpan(src.fixedHorizontalSpan),
+    mixingLengthBound(src.mixingLengthBound),
+    ambientHeights(src.ambientHeights),
+    ambientTke(src.ambientTke),
+    wallVec(src.wallVec),
+    flagUniformZGrid(src.flagUniformZGrid),
+    z0d(src.z0d),
+    d0d(src.d0d),
+    zRef(src.zRef),
+    turbUpperBound(src.turbUpperBound)
+{
+  // Worker clones skip 3D Gxx..Gzz allocation; single-layer mode uses compact 2D scratch,
+  // while full-3D calls allocate Gxx..Gzz lazily via ensureGradientStorage().
+}
+
+std::unique_ptr<TURBGeneralData> TURBGeneralData::cloneForWorker(const TURBGeneralData &src,
+                                                                 WINDSGeneralData *worker_wgd)
+{
+  return std::unique_ptr<TURBGeneralData>(new TURBGeneralData(src, worker_wgd, WorkerTag{}));
+}
+
 
 
 void TURBGeneralData::allocateMemory(bool allocate_legacy_outputs)
@@ -197,7 +226,17 @@ void TURBGeneralData::allocateMemory(bool allocate_legacy_outputs)
   // local mixing length
   Lm.resize(numcell_cent, 0.0);
 
-  // comp. of the velocity gradient tensor
+  ensureGradientStorage();
+
+  if (allocate_legacy_outputs) {
+    ensureLegacyOutputs();
+  }
+}
+
+void TURBGeneralData::ensureGradientStorage()
+{
+  const std::size_t numcell_cent = static_cast<std::size_t>(domain.numCellCentered());
+  if (Gxx.size() == numcell_cent) return;
   Gxx.resize(numcell_cent, 0);
   Gxy.resize(numcell_cent, 0);
   Gxz.resize(numcell_cent, 0);
@@ -207,10 +246,6 @@ void TURBGeneralData::allocateMemory(bool allocate_legacy_outputs)
   Gzx.resize(numcell_cent, 0);
   Gzy.resize(numcell_cent, 0);
   Gzz.resize(numcell_cent, 0);
-
-  if (allocate_legacy_outputs) {
-    ensureLegacyOutputs();
-  }
 }
 
 void TURBGeneralData::ensureLegacyOutputs()
@@ -307,6 +342,7 @@ void TURBGeneralData::frictionVelocity()
 void TURBGeneralData::derivativeVelocity()
 {
   qes::log::info() << "[QES-TURB]\t Computing Velocity Derivatives..." << std::endl;
+  ensureGradientStorage();
 
   const int nx = domain.nx();
   const int ny = domain.ny();
@@ -440,7 +476,7 @@ void TURBGeneralData::derivativeVelocity()
     }
   }
 
-  for (auto &wall : wallVec) {
+  for (const auto &wall : *wallVec) {
     wall->setWallsVelocityDeriv(m_WGD, this);
   }
 }
@@ -849,6 +885,303 @@ void TURBGeneralData::runFused(FusedOutput &out)
   auto EndTime = std::chrono::high_resolution_clock::now();
   std::chrono::duration<double> Elapsed = EndTime - StartTime;
   qes::log::info() << "[QES-TURB] \t Turbulence model completed.\n";
+  qes::log::info() << "\t\t elapsed time: " << Elapsed.count() << " s" << endl;
+}
+
+void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, FusedOutput *local_out)
+{
+  auto StartTime = std::chrono::high_resolution_clock::now();
+  qes::log::info() << "-------------------------------------------------------------------" << std::endl;
+  qes::log::info() << "[QES-TURB]\t Running single-layer turbulence model (k=" << k_native << ")..." << std::endl;
+
+  frictionVelocity();
+
+  const int nx = domain.nx();
+  const int ny = domain.ny();
+  const int nz = domain.nz();
+  const int cx = nx - 1;
+  const int cy = ny - 1;
+  const int cell_plane = cx * cy;
+  const int face_plane = nx * ny;
+  const int cell_lo = k_native * cell_plane;
+  const int cell_hi = cell_lo + cell_plane;
+
+  auto begin_k = std::lower_bound(icellfluid.begin(), icellfluid.end(), cell_lo);
+  auto end_k = std::lower_bound(begin_k, icellfluid.end(), cell_hi);
+  const std::size_t n_layer = static_cast<std::size_t>(end_k - begin_k);
+
+  auto reset_counts = [](FusedOutput &o) {
+    o.computed_cells = 0;
+    o.spectral_limited_cells = 0;
+    o.energy_capped_cells = 0;
+    o.capped_cells = 0;
+    o.invalid_stress_cells = 0;
+  };
+  if (n_layer == 0 || k_native < 1 || k_native >= nz - 2) {
+    ambientFloorCells = 0;
+    rotationFallbackColumns = 0;
+    reset_counts(primary_out);
+    if (local_out) reset_counts(*local_out);
+    return;
+  }
+
+  const int *layer_ids = &(*begin_k);
+
+  // Precompute 15 m rotation directions once for the active fluid cells on this layer.
+  std::vector<std::array<double, 2>> layer_dirs(n_layer, {1.0, 0.0});
+  std::size_t fallback_cols = 0;
+#pragma omp parallel for reduction(+ : fallback_cols) schedule(static)
+  for (std::size_t idx = 0; idx < n_layer; ++idx) {
+    const int col = layer_ids[idx] - cell_lo;
+    const int j = col / cx;
+    const int i = col - j * cx;
+    bool used_fallback = false;
+    layer_dirs[idx] = computeRotationDirection(i, j, used_fallback);
+    if (used_fallback) ++fallback_cols;
+  }
+  rotationFallbackColumns = fallback_cols;
+
+  const float dx = domain.dx();
+  const float dy = domain.dy();
+  const float dz = domain.dz();
+  const float dx4 = 4.0f * dx;
+  const float dy4 = 4.0f * dy;
+  const float dz4 = 4.0f * dz;
+
+  const float *u = m_WGD->u.data();
+  const float *v = m_WGD->v.data();
+  const float *w = m_WGD->w.data();
+  const int *cell_flags = m_WGD->icellflag.data();
+  const float *z = domain.z.data();
+  const float *dz_array = domain.dz_array.data();
+  const float *lm_data = Lm.data();
+  const float *terrain_data = m_WGD->terrain.data();
+
+  // Compact 2D gradient planes for layer k_native only (fits in L2 cache).
+  std::vector<float> gxx(cell_plane, 0.0f), gxy(cell_plane, 0.0f), gxz(cell_plane, 0.0f);
+  std::vector<float> gyx(cell_plane, 0.0f), gyy(cell_plane, 0.0f), gyz(cell_plane, 0.0f);
+  std::vector<float> gzx(cell_plane, 0.0f), gzy(cell_plane, 0.0f), gzz(cell_plane, 0.0f);
+
+  // Vertical derivatives depend only on mean wind (shared between fixed_8m and local).
+  const bool uniform_z = flagUniformZGrid;
+  const float dz_dn = !uniform_z ? (z[k_native] - z[k_native - 1]) : 0.0f;
+  const float dz_up = !uniform_z ? (z[k_native + 1] - z[k_native]) : 0.0f;
+  const float wu = !uniform_z ? (0.5f * dz_dn / dz_up) : 0.0f;
+  const float wd = !uniform_z ? (0.5f * dz_up / dz_dn) : 0.0f;
+  const float zspan = !uniform_z ? (z[k_native + 1] - z[k_native - 1]) : 1.0f;
+  const float dzk = !uniform_z ? dz_array[k_native] : dz;
+
+#pragma omp parallel for schedule(static)
+  for (std::size_t idx = 0; idx < n_layer; ++idx) {
+    const int col = layer_ids[idx] - cell_lo;
+    const int j = col / cx;
+    const int i = col - j * cx;
+    const int f = i + j * nx + k_native * face_plane;
+    if (uniform_z) {
+      gxz[col] = ((u[f + face_plane] + u[f + 1 + face_plane]) - (u[f - face_plane] + u[f + 1 - face_plane])) / dz4;
+      gyz[col] = ((v[f + face_plane] + v[f + nx + face_plane]) - (v[f - face_plane] + v[f + nx - face_plane])) / dz4;
+      gzz[col] = (w[f + face_plane] - w[f]) / dz;
+    } else {
+      const float u_mid = u[f] + u[f + 1];
+      const float u_hi = u[f + face_plane] + u[f + 1 + face_plane];
+      const float u_lo = u[f - face_plane] + u[f + 1 - face_plane];
+      gxz[col] = (wu * (u_hi - u_mid) + wd * (u_mid - u_lo)) / zspan;
+
+      const float v_mid = v[f] + v[f + nx];
+      const float v_hi = v[f + face_plane] + v[f + nx + face_plane];
+      const float v_lo = v[f - face_plane] + v[f + nx - face_plane];
+      gyz[col] = (wu * (v_hi - v_mid) + wd * (v_mid - v_lo)) / zspan;
+
+      gzz[col] = (w[f + face_plane] - w[f]) / dzk;
+    }
+  }
+  for (const auto &wall : *wallVec) {
+    wall->setWallsVelocityDerivLayer(m_WGD, k_native, nullptr, gxz.data(), nullptr, gyz.data(), nullptr, nullptr,
+                                     /*apply_horizontal=*/false, /*apply_vertical=*/true);
+  }
+
+  const float tkeBound = turbUpperBound * uStar * uStar;
+  const float ambientScale = 3.0f / (sigUConst + sigVConst + sigWConst);
+  const bool has_ambient = !ambientTke.empty();
+  const float ambientCap = tkeBound > 0.0f ? tkeBound : std::numeric_limits<float>::infinity();
+  const double sigU = static_cast<double>(sigUConst);
+  const double sigV = static_cast<double>(sigVConst);
+  const double sigW = static_cast<double>(sigWConst);
+  const double cPopeD = static_cast<double>(cPope);
+  const float zk = z[k_native];
+
+  const auto evaluate_pass = [&](FusedOutput &out, bool use_fixed_span) {
+    float *gxx_p = gxx.data(), *gxy_p = gxy.data(), *gyx_p = gyx.data();
+    float *gyy_p = gyy.data(), *gzx_p = gzx.data(), *gzy_p = gzy.data();
+    const float *gxz_p = gxz.data(), *gyz_p = gyz.data(), *gzz_p = gzz.data();
+
+#pragma omp parallel for schedule(static)
+    for (std::size_t idx = 0; idx < n_layer; ++idx) {
+      const int cellID = layer_ids[idx];
+      const int col = cellID - cell_lo;
+      const int j = col / cx;
+      const int i = col - j * cx;
+      const int f = i + j * nx + k_native * face_plane;
+
+      gxx_p[col] = (u[f + 1] - u[f]) / dx;
+      gyx_p[col] = ((v[f + 1] + v[f + 1 + nx]) - (v[f - 1] + v[f - 1 + nx])) / dx4;
+      gzx_p[col] = ((w[f + 1] + w[f + 1 + face_plane]) - (w[f - 1] + w[f - 1 + face_plane])) / dx4;
+
+      gxy_p[col] = ((u[f + nx] + u[f + 1 + nx]) - (u[f - nx] + u[f + 1 - nx])) / dy4;
+      gyy_p[col] = (v[f + nx] - v[f]) / dy;
+      gzy_p[col] = ((w[f + nx] + w[f + nx + face_plane]) - (w[f - nx] + w[f - nx + face_plane])) / dy4;
+
+      if (use_fixed_span) {
+        for (int axis = 0; axis < 2; ++axis) {
+          const bool along_x = axis == 0;
+          const int room = along_x ? std::min(i - 1, nx - 3 - i) : std::min(j - 1, ny - 3 - j);
+          const int cell_stride = along_x ? 1 : cx;
+          const int face_stride = along_x ? 1 : nx;
+          auto valid = [&](int offset) {
+            const int fl = cell_flags[cellID + offset * cell_stride];
+            return fl != 0 && fl != 2;
+          };
+          auto velocity = [&](int offset) {
+            const int fo = f + offset * face_stride;
+            return std::array<double, 3>{
+              .5 * (u[fo] + u[fo + 1]),
+              .5 * (v[fo] + v[fo + nx]),
+              .5 * (w[fo] + w[fo + face_plane])};
+          };
+          std::array<float, 3> g;
+          if (fixed_span::derivative(along_x ? dx : dy, room, valid, velocity, g)) {
+            (along_x ? gxx_p : gxy_p)[col] = g[0];
+            (along_x ? gyx_p : gyy_p)[col] = g[1];
+            (along_x ? gzx_p : gzy_p)[col] = g[2];
+          }
+        }
+      }
+    }
+
+    for (const auto &wall : *wallVec) {
+      wall->setWallsVelocityDerivLayer(m_WGD, k_native, gxy_p, nullptr, gyx_p, nullptr, gzx_p, gzy_p,
+                                       /*apply_horizontal=*/true, /*apply_vertical=*/false);
+    }
+
+    float *stress_out = out.stress;
+    float *tke_out = out.tke;
+    float *coeps_out = out.co_eps;
+    float *ml_out = out.mixing_length;
+    std::uint8_t *state_out = out.state;
+    std::uint8_t *valid_out = out.stress_valid;
+
+    std::size_t floor_cells = 0;
+    std::size_t spectral_limited = 0;
+    std::size_t energy_capped = 0;
+    std::size_t capped_cells = 0;
+    std::size_t invalid_stress = 0;
+
+#pragma omp parallel for reduction(+ : floor_cells, spectral_limited, energy_capped, capped_cells, invalid_stress) schedule(static)
+    for (std::size_t idx = 0; idx < n_layer; ++idx) {
+      const int cellID = layer_ids[idx];
+      const int col = cellID - cell_lo;
+
+      const float Sxx = gxx_p[col], Syy = gyy_p[col], Szz = gzz_p[col];
+      const float Sxy = static_cast<float>(0.5 * (gxy_p[col] + gyx_p[col]));
+      const float Sxz = static_cast<float>(0.5 * (gxz_p[col] + gzx_p[col]));
+      const float Syz = static_cast<float>(0.5 * (gyz_p[col] + gzy_p[col]));
+      const float LM = lm_data[cellID];
+
+      const float SijSij = static_cast<float>(
+        Sxx * Sxx + Syy * Syy + Szz * Szz + 2.0 * (Sxy * Sxy + Sxz * Sxz + Syz * Syz));
+      float NU_T = static_cast<float>(static_cast<double>(LM * LM) * std::sqrt(2.0 * SijSij));
+      const double ratio = static_cast<double>(NU_T / (cPope * LM));
+      float TKE = static_cast<float>(ratio * ratio);
+
+      const bool e_capped = TKE > tkeBound;
+      if (e_capped) {
+        NU_T *= tkeBound / TKE;
+        TKE = tkeBound;
+      }
+      if (has_ambient) {
+        const float height = zk - terrain_data[col];
+        const float ambient = std::min(ambientScale * ambientTkeAt(height), ambientCap);
+        if (TKE < ambient) {
+          TKE = ambient;
+          NU_T = cPope * LM * std::sqrt(TKE);
+          ++floor_cells;
+        }
+      }
+
+      const float TKE_stress = TKE > tkeBound ? tkeBound : TKE;
+      const double a = std::sqrt(static_cast<double>(TKE_stress)) * cPopeD;
+      const float co_eps = static_cast<float>(5.7 * (a * a * a) / static_cast<double>(LM));
+
+      const float txx0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Sxx));
+      const float tyy0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Syy));
+      const float tzz0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Szz));
+      const float txy0 = static_cast<float>(-2.0 * (NU_T * Sxy));
+      const float txz0 = static_cast<float>(-2.0 * (NU_T * Sxz));
+      const float tyz0 = static_cast<float>(-2.0 * (NU_T * Syz));
+
+      const auto [c, s] = layer_dirs[idx];
+      const double c2 = c * c;
+      const double s2 = s * s;
+      const double cs = c * s;
+      const double c2_s2 = c2 - s2;
+      const double txx_d = static_cast<double>(txx0);
+      const double txy_d = static_cast<double>(txy0);
+      const double tyy_d = static_cast<double>(tyy0);
+
+      const double txx_w = std::fabs(sigU * (c2 * txx_d + 2.0 * cs * txy_d + s2 * tyy_d));
+      const double tyy_w = std::fabs(sigV * (s2 * txx_d - 2.0 * cs * txy_d + c2 * tyy_d));
+      const double txy_w = c2_s2 * txy_d + cs * (tyy_d - txx_d);
+      const double tzz_f = std::fabs(sigW * static_cast<double>(tzz0));
+
+      const double txx_f = c2 * txx_w - 2.0 * cs * txy_w + s2 * tyy_w;
+      const double tyy_f = s2 * txx_w + 2.0 * cs * txy_w + c2 * tyy_w;
+      const double txy_f = c2_s2 * txy_w + cs * (txx_w - tyy_w);
+
+      dtcc_qes::StressTensor stress{
+        static_cast<float>(txx_f), static_cast<float>(txy_f), txz0,
+        static_cast<float>(tyy_f), tyz0, static_cast<float>(tzz_f)};
+      const double scale = dtcc_qes::spectral_limit(stress, tkeBound);
+
+      const std::size_t dst_cell = static_cast<std::size_t>(col);
+      float *s_dst = stress_out + 6 * dst_cell;
+      s_dst[0] = stress[0];
+      s_dst[1] = stress[1];
+      s_dst[2] = stress[2];
+      s_dst[3] = stress[3];
+      s_dst[4] = stress[4];
+      s_dst[5] = stress[5];
+      if (tke_out) tke_out[dst_cell] = TKE;
+      if (coeps_out) coeps_out[dst_cell] = co_eps;
+      if (ml_out) ml_out[dst_cell] = LM;
+
+      const bool spectral = tkeBound > 0.0f && scale < 1.0;
+      const bool energy = tkeBound > 0.0f && e_capped;
+      const bool capped = spectral || energy;
+      if (spectral) ++spectral_limited;
+      if (energy) ++energy_capped;
+      if (capped) ++capped_cells;
+      state_out[dst_cell] = capped ? 2 : 1;
+      const std::uint8_t valid = dtcc_qes::stress_is_valid(stress) ? 1 : 0;
+      valid_out[dst_cell] = valid;
+      if (!valid) ++invalid_stress;
+    }
+
+    ambientFloorCells = floor_cells;
+    out.computed_cells = n_layer;
+    out.spectral_limited_cells = spectral_limited;
+    out.energy_capped_cells = energy_capped;
+    out.capped_cells = capped_cells;
+    out.invalid_stress_cells = invalid_stress;
+  };
+
+  evaluate_pass(primary_out, fixedHorizontalSpan);
+  if (local_out) {
+    evaluate_pass(*local_out, false);
+  }
+
+  auto EndTime = std::chrono::high_resolution_clock::now();
+  std::chrono::duration<double> Elapsed = EndTime - StartTime;
+  qes::log::info() << "[QES-TURB] \t Single-layer turbulence completed.\n";
   qes::log::info() << "\t\t elapsed time: " << Elapsed.count() << " s" << endl;
 }
 

@@ -95,7 +95,8 @@ void TURBWall::set_stairstep_wall_flag(TURBGeneralData *TGD, int cellflag)
   for (int idcell : stairstep_wall_id) turbflag[idcell] = cellflag;
 }
 
-void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, TURBGeneralData *TGD)
+void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, TURBGeneralData *TGD,
+                                                        bool skip_below) const
 {
   const int nx = WGD->domain.nx();
   const int ny = WGD->domain.ny();
@@ -116,22 +117,24 @@ void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, T
 
   // ## HORIZONTAL WALL
   // set BC for horizontal wall below the cell
-  const std::size_t n_below = wall_below_indices.size();
+  if (!skip_below) {
+    const std::size_t n_below = wall_below_indices.size();
 #pragma omp parallel for schedule(static)
-  for (std::size_t idx = 0; idx < n_below; ++idx) {
-    const auto entry = wall_below_indices[idx];
-    const int k = entry.cellID / cell_plane;
-    const float dz_up = z[k + 1] - z[k];
-    const int f = entry.faceID;
+    for (std::size_t idx = 0; idx < n_below; ++idx) {
+      const auto entry = wall_below_indices[idx];
+      const int k = entry.cellID / cell_plane;
+      const float dz_up = z[k + 1] - z[k];
+      const int f = entry.faceID;
 
-    // Gxz = dudz
-    Gxz[entry.cellID] = (0.5 * (u[f + face_plane] + u[f + 1 + face_plane])
-                         - 0.5 * (u[f] + u[f + 1]))
-                        / dz_up;
-    // Gyz = dvdz
-    Gyz[entry.cellID] = (0.5 * (v[f + face_plane] + v[f + nx + face_plane])
-                         - 0.5 * (v[f] + v[f + nx]))
-                        / dz_up;
+      // Gxz = dudz
+      Gxz[entry.cellID] = (0.5 * (u[f + face_plane] + u[f + 1 + face_plane])
+                           - 0.5 * (u[f] + u[f + 1]))
+                          / dz_up;
+      // Gyz = dvdz
+      Gyz[entry.cellID] = (0.5 * (v[f + face_plane] + v[f + nx + face_plane])
+                           - 0.5 * (v[f] + v[f + nx]))
+                          / dz_up;
+    }
   }
 
   // set BC for horizontal wall above the cell
@@ -221,5 +224,103 @@ void TURBWall::comp_velocity_deriv_finitediff_stairstep(WINDSGeneralData *WGD, T
     Gzy[entry.cellID] = (0.5 * (w[f] + w[f + face_plane])
                          - 0.5 * (w[f - nx] + w[f - nx + face_plane]))
                         / dy;
+  }
+}
+
+void TURBWall::comp_velocity_deriv_layer(const WINDSGeneralData *WGD, int k_native,
+                                         float *Gxy, float *Gxz, float *Gyx,
+                                         float *Gyz, float *Gzx, float *Gzy,
+                                         bool apply_horizontal, bool apply_vertical,
+                                         bool skip_below) const
+{
+  const int nx = WGD->domain.nx();
+  const int ny = WGD->domain.ny();
+  const float dx = WGD->domain.dx();
+  const float dy = WGD->domain.dy();
+  const int cell_plane = (nx - 1) * (ny - 1);
+  const int face_plane = nx * ny;
+  const int cell_lo = k_native * cell_plane;
+  const int cell_hi = cell_lo + cell_plane;
+  const float *u = WGD->u.data();
+  const float *v = WGD->v.data();
+  const float *w = WGD->w.data();
+  const float *z = WGD->domain.z.data();
+
+  const auto layer_range = [cell_lo, cell_hi](const std::vector<pairCellFaceID> &vec) {
+    auto begin = std::lower_bound(vec.begin(), vec.end(), cell_lo,
+                                  [](const pairCellFaceID &e, int v) { return e.cellID < v; });
+    auto end = std::lower_bound(begin, vec.end(), cell_hi,
+                                [](const pairCellFaceID &e, int v) { return e.cellID < v; });
+    return std::make_pair(begin, end);
+  };
+
+  if (apply_vertical) {
+    if (!skip_below) {
+      const float dz_up = z[k_native + 1] - z[k_native];
+      auto [b, e] = layer_range(wall_below_indices);
+      for (auto it = b; it != e; ++it) {
+        const int col = it->cellID - cell_lo;
+        const int f = it->faceID;
+        Gxz[col] = (0.5 * (u[f + face_plane] + u[f + 1 + face_plane])
+                    - 0.5 * (u[f] + u[f + 1]))
+                   / dz_up;
+        Gyz[col] = (0.5 * (v[f + face_plane] + v[f + nx + face_plane])
+                    - 0.5 * (v[f] + v[f + nx]))
+                   / dz_up;
+      }
+    }
+    {
+      const float dz_dn = z[k_native] - z[k_native - 1];
+      auto [b, e] = layer_range(wall_above_indices);
+      for (auto it = b; it != e; ++it) {
+        const int col = it->cellID - cell_lo;
+        const int f = it->faceID;
+        Gxz[col] = (0.5 * (u[f] + u[f + 1])
+                    - 0.5 * (u[f - face_plane] + u[f + 1 - face_plane]))
+                   / dz_dn;
+        Gyz[col] = (0.5 * (v[f] + v[f + nx])
+                    - 0.5 * (v[f - face_plane] + v[f + nx - face_plane]))
+                   / dz_dn;
+      }
+    }
+  }
+
+  if (apply_horizontal) {
+    {
+      auto [b, e] = layer_range(wall_back_indices);
+      for (auto it = b; it != e; ++it) {
+        const int col = it->cellID - cell_lo;
+        const int f = it->faceID;
+        Gyx[col] = (0.5 * (v[f + 1] + v[f + 1 + nx]) - 0.5 * (v[f] + v[f + nx])) / dx;
+        Gzx[col] = (0.5 * (w[f + 1] + w[f + 1 + face_plane]) - 0.5 * (w[f] + w[f + face_plane])) / dx;
+      }
+    }
+    {
+      auto [b, e] = layer_range(wall_front_indices);
+      for (auto it = b; it != e; ++it) {
+        const int col = it->cellID - cell_lo;
+        const int f = it->faceID;
+        Gyx[col] = (0.5 * (v[f] + v[f + nx]) - 0.5 * (v[f - 1] + v[f - 1 + nx])) / dx;
+        Gzx[col] = (0.5 * (w[f] + w[f + face_plane]) - 0.5 * (w[f - 1] + w[f - 1 + face_plane])) / dx;
+      }
+    }
+    {
+      auto [b, e] = layer_range(wall_right_indices);
+      for (auto it = b; it != e; ++it) {
+        const int col = it->cellID - cell_lo;
+        const int f = it->faceID;
+        Gxy[col] = (0.5 * (u[f + nx] + u[f + 1 + nx]) - 0.5 * (u[f] + u[f + 1])) / dy;
+        Gzy[col] = (0.5 * (w[f + nx] + w[f + nx + face_plane]) - 0.5 * (w[f] + w[f + face_plane])) / dy;
+      }
+    }
+    {
+      auto [b, e] = layer_range(wall_left_indices);
+      for (auto it = b; it != e; ++it) {
+        const int col = it->cellID - cell_lo;
+        const int f = it->faceID;
+        Gxy[col] = (0.5 * (u[f] + u[f + 1]) - 0.5 * (u[f - nx] + u[f + 1 - nx])) / dy;
+        Gzy[col] = (0.5 * (w[f] + w[f + face_plane]) - 0.5 * (w[f - nx] + w[f - nx + face_plane])) / dy;
+      }
+    }
   }
 }

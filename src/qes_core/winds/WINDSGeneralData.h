@@ -67,6 +67,8 @@ class WINDSGeneralData
 private:
   void validateInflow(const InflowCondition &) const;
   std::vector<std::unique_ptr<Building>> ownedBuildings_;
+  struct WorkerTag {};
+  WINDSGeneralData(const WINDSGeneralData &src, WorkerTag);
 
 public:
   /** Geometry-only model: allocated fields on the domain, no buildings or profile (test fixtures). */
@@ -79,6 +81,8 @@ public:
    */
   WINDSGeneralData(qes::Domain domain_in, const std::vector<BuildingFootprint> &buildings,
                    const BuildingParameterizations &parameterizations, float site_z0);
+
+  static std::unique_ptr<WINDSGeneralData> cloneForWorker(const WINDSGeneralData &src);
 
   virtual ~WINDSGeneralData() = default;
   WINDSGeneralData(const WINDSGeneralData &) = delete;

@@ -104,6 +104,11 @@ public:
     incident_dir = 0;
   }
 
+  std::unique_ptr<Building> clone() const override
+  {
+    return std::make_unique<PolyBuilding>(*this);
+  }
+
   virtual ~PolyBuilding()
   {
   }

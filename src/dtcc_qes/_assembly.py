@@ -1,6 +1,7 @@
 """Result assembly: owned fields plus the provenance metadata of one solve."""
 
 from copy import deepcopy
+from functools import lru_cache
 from importlib.metadata import distribution
 import json
 
@@ -11,11 +12,17 @@ from .result import TurbulenceFields, WakeFields, WindResult
 from .turbulence import _turbulence_metadata
 
 
-def _dtcc_version():
+@lru_cache(maxsize=1)
+def _dtcc_version_cached():
     installed = distribution("dtcc-core")
     direct_url = installed.read_text("direct_url.json")
     details = json.loads(direct_url) if direct_url else {}
-    return dict(version=installed.version, revision=details.get("vcs_info", {}).get("commit_id"))
+    return installed.version, details.get("vcs_info", {}).get("commit_id")
+
+
+def _dtcc_version():
+    version, revision = _dtcc_version_cached()
+    return dict(version=version, revision=revision)
 
 
 def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
@@ -71,7 +78,8 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     metadata["solver"] = dict(spec=solver.to_dict(), record=record,
         environment=dict(precision=solver.precision, backend=_qes.cpu_backend,
             sweep_order=_qes.cpu_sweep_order, native_build=dict(metadata["versions"]["native_build"]),
-            source_revision=_qes.qes_revision, shape=list(native["cell_flags"].shape)))
+            source_revision=_qes.qes_revision,
+            shape=[len(native["z"]), int(native["y"].shape[0]), int(native["x"].shape[0])]))
     if "stop_estimate" in native:
         metadata["solver"]["stop_estimate"] = native["stop_estimate"]
     if "relaxation" in native:

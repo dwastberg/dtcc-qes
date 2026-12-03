@@ -78,11 +78,13 @@ public:
   };
 
   TURBGeneralData(const TurbulenceConfig &, WINDSGeneralData *, bool allocate_legacy_outputs = true);
+  static std::unique_ptr<TURBGeneralData> cloneForWorker(const TURBGeneralData &src, WINDSGeneralData *worker_wgd);
   virtual ~TURBGeneralData()
   {}
 
   virtual void run();
   void runFused(FusedOutput &out);
+  void runFusedLayerDual(int k_native, FusedOutput &primary_out, FusedOutput *local_out = nullptr);
 
   // Read-only native observer, installed only for final diagnostic capture.
   // Caller owns its lifetime and must detach it on every exit.
@@ -190,7 +192,10 @@ protected:
   void boundTurbFields();
 
 private:
+  struct WorkerTag {};
+  TURBGeneralData(const TURBGeneralData &src, WINDSGeneralData *worker_wgd, WorkerTag);
   void allocateMemory(bool allocate_legacy_outputs);
+  void ensureGradientStorage();
   void ensureLegacyOutputs();
   void computeFusedLegacy();
   std::vector<std::array<double, 2>> precomputeRotationDirections();
@@ -204,8 +209,8 @@ private:
   std::vector<float> ambientHeights, ambientTke;
   std::size_t ambientFloorCells = 0;
   float ambientTkeAt(float height) const;
-  // store the wall classes
-  std::vector<std::unique_ptr<TURBWall>> wallVec;
+  // store the wall classes (immutable after construction; shared across worker clones)
+  std::shared_ptr<std::vector<std::unique_ptr<TURBWall>>> wallVec;
 
   // some constants for turbulent model
   const float vonKar = dtcc_qes::mixing_length_von_karman;
