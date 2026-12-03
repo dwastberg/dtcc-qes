@@ -147,3 +147,11 @@ def test_mgcg_prepared_model_reuses_hierarchy():
     np.testing.assert_allclose(r1.velocity, r3.velocity, atol=1e-6)
     # Second solve reuses cached hierarchy so workspace build time is negligible.
     assert r2.metadata["timings"]["native"]["workspace_seconds"] < 1e-3
+
+
+def test_mgcg_method_round_trips_through_dataset_payload():
+    from dtcc_qes.datasets import QESWindArgs
+    payload = wind.Solver(method="mgcg").to_dict()
+    assert payload["method"] == "mgcg"
+    args = QESWindArgs(bounds=[0, 0, 24, 24], solver=payload)
+    assert args.wind_options()["solver"] == wind.Solver(method="mgcg")
