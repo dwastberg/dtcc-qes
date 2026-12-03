@@ -30,6 +30,17 @@ struct MGCGReport {
   std::optional<EstimateReport> estimate;
 };
 
+// MGCG stops at the arithmetic floor when the recursive residual is at most this
+// many machine epsilons (of the solver precision) times the RHS norm. The CG steps
+// still to come could then change A x by no more than that residual, which is
+// below the rounding of A x itself, so they cannot improve mass conservation.
+inline constexpr double mgcg_floor_residual = 8;
+
+// p.Ap, r.z and the CG ratios are positive for the SPD operator and the symmetric
+// V-cycle. A non-finite or non-positive value is numerical breakdown, never a
+// stop: this throws qes::RuntimeError naming the quantity and the iteration.
+void require_positive_cg_scalar(const char *name, double value, int iteration);
+
 // Anisotropy-aware geometric multigrid-preconditioned conjugate gradient solver
 // for the volume-scaled symmetric positive definite QES pressure Poisson system.
 // Hierarchy is built once per geometry (PoissonOperator + solid mask) and reused

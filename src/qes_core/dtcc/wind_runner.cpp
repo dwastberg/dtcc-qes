@@ -73,6 +73,7 @@ const char *termination_name(solver::Termination termination) {
     case solver::Termination::FixedBudget: return "fixed_work";
     case solver::Termination::IterationLimit: return "iteration_limit";
     case solver::Termination::LegacyTolerance: return "legacy_tolerance";
+    case solver::Termination::Exact: return "exact_solution";
     case solver::Termination::None: break;
   }
   return "incomplete"; // A bounded deadline; the control record holds the reason.
@@ -88,7 +89,8 @@ StopEstimateData stop_estimate_data(const solver::EstimateReport &report, const 
   out.stagnation_checks = solver::estimate_stagnation_checks;
   out.stagnation_floor_factor = solver::estimate_stagnation_floor_factor;
   if (termination == solver::Termination::PrecisionFloor)
-    out.floor_trigger = report.stagnation_floor ? "stagnation" : "consecutive_checks";
+    out.floor_trigger = report.residual_floor ? "residual"
+      : report.stagnation_floor ? "stagnation" : "consecutive_checks";
   out.first_counted_check = solver::estimate_first_counted_check;
   out.interval = report.options.interval; out.checks = report.checks;
   out.history_truncated = report.history_truncated;
@@ -701,7 +703,8 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   // native diagnostics keep the multiplier-change meaning for control records.
   result.converged = options.stop_rule == "velocity"
     ? result.stop_estimate && (result.stop_estimate->termination == "velocity_estimate"
-                               || result.stop_estimate->termination == "precision_floor")
+                               || result.stop_estimate->termination == "precision_floor"
+                               || result.stop_estimate->termination == "exact_solution")
     : diagnostics.converged;
   result.precision = options.precision;
   timings.postprocessing_seconds = now()-phase_started;

@@ -5,7 +5,7 @@ import pytest
 
 from dtcc_core.model import Building, City, GeometryType, Surface
 from dtcc_qes import wind
-from fixtures.cases import ONE_BUILDING
+from fixtures.cases import FLAT, ONE_BUILDING
 from fixtures.cities import city_case
 
 
@@ -116,17 +116,21 @@ def test_mgcg_stop_rules_and_calm_wind():
 
     legacy = wind.run(
         city, **condition, **grid,
-        solver=wind.Solver(method="mgcg", stop="multiplier_change", tolerance=1e-5, max_iterations=200),
+        solver=wind.Solver(method="mgcg", stop="multiplier_change", tolerance=1e-4, max_iterations=200),
     )
     assert legacy.diagnostics.converged
     assert legacy.diagnostics.iterations < 60
+    assert legacy.solver["stop_estimate"]["termination"] == "legacy_tolerance"
 
+    # Fixed work reports the multiplier rule, as SOR does: five steps leave a large change.
     fixed = wind.run(
         city, **condition, **grid,
         solver=wind.Solver(method="mgcg", stop="fixed", max_iterations=5),
     )
     assert fixed.diagnostics.iterations == 5
-    assert fixed.diagnostics.converged
+    assert fixed.solver["stop_estimate"]["termination"] == "fixed_work"
+    assert not fixed.diagnostics.converged
+    assert fixed.solver["stop_estimate"]["change"][-1] > 0
 
     calm = wind.run(
         city, speed=0.0, direction=270.0, **grid,
@@ -155,3 +159,60 @@ def test_mgcg_method_round_trips_through_dataset_payload():
     assert payload["method"] == "mgcg"
     args = QESWindArgs(bounds=[0, 0, 24, 24], solver=payload)
     assert args.wind_options()["solver"] == wind.Solver(method="mgcg")
+
+
+_RULES = {
+    "velocity_5e-4": dict(stop="velocity", velocity_tolerance=5e-4),
+    "velocity_1e-6": dict(stop="velocity", velocity_tolerance=1e-6, max_iterations=200),
+    "multiplier_1e-5": dict(stop="multiplier_change", tolerance=1e-5, max_iterations=200),
+    "multiplier_2e-7": dict(stop="multiplier_change", tolerance=2e-7, max_iterations=200),
+    "fixed_5": dict(stop="fixed", max_iterations=5),
+    "fixed_40": dict(stop="fixed", max_iterations=40),
+}
+
+
+@pytest.mark.parametrize("rule", list(_RULES))
+@pytest.mark.parametrize("precision", ["float32", "float64"])
+@pytest.mark.parametrize("case", ["flat", "one_building"])
+def test_mgcg_reported_outcome_satisfies_rule(case, precision, rule):
+    """Whatever MGCG reports must hold for the values it reports."""
+    city, condition, grid, _ = city_case(FLAT if case == "flat" else ONE_BUILDING)
+    spec = wind.Solver(method="mgcg", precision=precision, **_RULES[rule])
+    result = wind.run(city, **condition, **grid, solver=spec)
+    d = result.diagnostics
+    stop = result.solver["stop_estimate"]
+    termination = stop["termination"]
+    exact = termination == "exact_solution"
+    within = d.max_lagrange_multiplier_change <= d.tolerance
+
+    assert result.qualification["solver"]["termination_reason"] == termination
+    assert result.qualification["solver"]["legacy_converged"] == (exact or within)
+    if spec.stop != "velocity":
+        assert d.converged == (exact or within)
+    if termination == "legacy_tolerance":
+        assert spec.stop == "multiplier_change" and within
+    if termination == "fixed_work":
+        assert spec.stop == "fixed" and d.iterations == spec.max_iterations
+    if termination == "velocity_estimate":
+        assert spec.stop == "velocity" and d.converged
+        assert stop["estimate"][-1] <= spec.velocity_tolerance
+    if termination == "precision_floor":
+        assert stop["floor_trigger"] == "residual"
+        assert d.iterations < spec.max_iterations
+        assert d.converged == (spec.stop == "velocity" or within)
+    if termination == "iteration_limit":
+        assert d.iterations == spec.max_iterations and not d.converged
+    if case == "flat":  # log inflow over flat ground is divergence-free
+        assert exact and d.iterations == 0 and d.converged
+    else:
+        assert not exact and d.iterations >= 1
+
+
+def test_mgcg_float32_tolerance_below_floor_is_not_converged():
+    city, condition, grid, _ = city_case(ONE_BUILDING)
+    result = wind.run(city, **condition, **grid, solver=wind.Solver(
+        method="mgcg", precision="float32", stop="multiplier_change", tolerance=2e-7, max_iterations=200))
+    assert result.solver["stop_estimate"]["termination"] == "precision_floor"
+    assert not result.diagnostics.converged
+    assert result.diagnostics.max_lagrange_multiplier_change > 2e-7
+    assert not result.qualification["solver"]["legacy_converged"]

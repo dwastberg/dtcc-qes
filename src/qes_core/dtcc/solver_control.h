@@ -93,6 +93,7 @@ public:
       const auto termination = state.termination();
       record.termination_reason = termination == solver::Termination::VelocityEstimate ? "velocity_estimate"
         : termination == solver::Termination::PrecisionFloor ? "precision_floor"
+        : termination == solver::Termination::Exact ? "exact_solution"
         : !adaptive_ && termination == solver::Termination::FixedBudget ? "fixed_work"
         : !adaptive_ && state.diagnostics().converged ? "legacy_tolerance" : "iteration_limit";
       record.phase = "completed";

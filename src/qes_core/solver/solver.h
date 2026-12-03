@@ -22,7 +22,8 @@ namespace dtcc_qes::solver {
 enum class SweepOrder { Lexicographic, RedBlack };
 enum class StopRule { LegacyTolerance, FixedSweeps, VelocityEstimate };
 enum class Phase { Empty, Active, Finalized, Failed };
-enum class Termination { None, LegacyTolerance, IterationLimit, FixedBudget, VelocityEstimate, PrecisionFloor };
+// Exact: the right-hand side is zero, so the zero multiplier field solves it (MGCG).
+enum class Termination { None, LegacyTolerance, IterationLimit, FixedBudget, VelocityEstimate, PrecisionFloor, Exact };
 
 constexpr SweepOrder default_order() { return SweepOrder::RedBlack; }
 
@@ -72,6 +73,7 @@ struct EstimateReport {
   bool history_truncated = false;
   int checks = 0;
   bool stagnation_floor = false;
+  bool residual_floor = false; // MGCG: the recursive residual reached the arithmetic floor
 };
 // One check from the latest relative change and the changes one and two checks earlier.
 EstimateCheck estimate_step(int iteration, double change, std::optional<double> previous,

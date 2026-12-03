@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <type_traits>
 #ifdef _OPENMP
 #include <omp.h>
@@ -1366,134 +1368,88 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
 
   int iters = 0;
   double last_change = 0.0;
+  double last_alpha = 0.0;
   double last_face_dv = 0.0;
+  int face_dv_iteration = 0; // iteration whose step last_face_dv measures
   double rel_res = 0.0;
   Termination term = Termination::None;
-  bool converged = false;
+  const double eps_real = double(std::numeric_limits<Real>::epsilon());
 
   if (b_norm == 0.0 || n0 == 0) {
-    iters = 1;
-    converged = true;
-    term = (config.stop_rule == StopRule::VelocityEstimate) ? Termination::VelocityEstimate
-         : (config.stop_rule == StopRule::FixedSweeps) ? Termination::FixedBudget
-         : Termination::LegacyTolerance;
-    if (completed_sweeps) completed_sweeps->store(1, std::memory_order_relaxed);
+    // Divergence-free inflow (or no interior): lambda = 0 is exact for every
+    // rule and no iteration runs.
+    term = Termination::Exact;
   } else {
     // Initial preconditioned residual z = M^{-1} r_0 with fused dot(r_0, z_0).
     double rz = vcycle0_rz();
+    require_positive_cg_scalar("r.z", rz, 0);
     const double rz0 = rz;
-    if (!std::isfinite(rz) || rz <= 0.0)
-      throw qes::RuntimeError("MGCG preconditioner produced non-positive inner product");
 #pragma omp parallel for schedule(static)
     for (std::size_t i = 0; i < n0; ++i) {
       p0[i] = za0[i];
     }
 
-    const double eps_real = double(std::numeric_limits<Real>::epsilon());
     // Target energy-norm & face-step stopping criteria for stop="velocity":
     // sqrt(rz / rz0) tracks relative L2 velocity correction error in O(1) cost;
     // once reached, verify the exact max face-velocity change of the step.
     const double vel_energy_tol = std::max(10.0 * eps_real, 0.1 * config.velocity_tolerance);
     const double vel_face_tol = 0.25 * config.velocity_tolerance * config.reference_speed;
-
-    int stagnant_steps = 0;
-    double best_rel = 1.0;
+    const double floor_residual = mgcg_floor_residual * eps_real;
 
     for (int it = 1; it <= config.max_iterations; ++it) {
       // Ap = A * p (stored in za0), fused with pAp = dot(p, Ap).
       const double pAp = apply_A0_dot(p0, za0);
-      if (!std::isfinite(pAp) || pAp <= 0.0) {
-        // Rounding floor reached in float32.
-        term = Termination::PrecisionFloor;
-        converged = (config.stop_rule == StopRule::VelocityEstimate);
-        break;
-      }
-
+      require_positive_cg_scalar("p.Ap", pAp, it);
       const double alpha = rz / pAp;
-      if (!std::isfinite(alpha)) {
-        term = Termination::PrecisionFloor;
-        converged = (config.stop_rule == StopRule::VelocityEstimate);
-        break;
-      }
+      require_positive_cg_scalar("alpha", alpha, it);
 
       double r_norm2 = 0.0;
       double max_p_abs = 0.0;
       axpy_dot_update(n0, x0, r0, p0, za0, Real(alpha), r_norm2, max_p_abs);
       if (!std::isfinite(r_norm2) || !std::isfinite(max_p_abs))
-        throw qes::RuntimeError("Non-finite iterate in MGCG solver");
+        throw qes::RuntimeError("MGCG breakdown: non-finite iterate at iteration " + std::to_string(it));
 
       iters = it;
+      last_alpha = alpha;
       last_change = std::abs(alpha) * max_p_abs;
       rel_res = std::sqrt(r_norm2) / b_norm;
       if (completed_sweeps) completed_sweeps->store(iters, std::memory_order_relaxed);
 
-      if (rel_res < best_rel * 0.995) {
-        best_rel = rel_res;
-        stagnant_steps = 0;
-      } else {
-        ++stagnant_steps;
-      }
-
-      // Check stopping criteria.
+      // The rule's own criterion first: a step that meets it is a rule stop even
+      // at the floor.
       if (config.stop_rule == StopRule::LegacyTolerance) {
         if (last_change <= config.tolerance && rel_res <= 1e-3) {
           term = Termination::LegacyTolerance;
-          converged = true;
-          break;
-        }
-        if (rel_res <= 8.0 * eps_real) {
-          term = Termination::LegacyTolerance;
-          converged = true;
           break;
         }
       } else if (config.stop_rule == StopRule::VelocityEstimate) {
         // Gate the expensive max_face_step scan behind the O(1) energy-norm check.
-        const double rel_energy = std::sqrt(std::max(0.0, rz) / rz0);
+        const double rel_energy = std::sqrt(rz / rz0);
         if (rel_energy <= vel_energy_tol) {
           last_face_dv = max_face_step(input, p0, alpha);
+          face_dv_iteration = it;
           if (last_face_dv <= vel_face_tol) {
             term = Termination::VelocityEstimate;
-            converged = true;
             break;
           }
         }
-        if (rel_res <= 16.0 * eps_real || (stagnant_steps >= 4 && rel_res <= 1e-4)) {
-          last_face_dv = max_face_step(input, p0, alpha);
-          term = Termination::PrecisionFloor;
-          converged = true;
-          break;
-        }
-      } else if (config.stop_rule == StopRule::FixedSweeps) {
-        if (rel_res == 0.0) {
-          term = Termination::FixedBudget;
-          converged = true;
-          break;
-        }
       }
-
+      // Arithmetic floor, for every rule (mgcg_floor_residual). Iterating past it
+      // only adds rounding noise to the multipliers.
+      if (rel_res <= floor_residual) {
+        term = Termination::PrecisionFloor;
+        break;
+      }
       if (it == config.max_iterations) {
-        if (config.stop_rule == StopRule::VelocityEstimate) {
-          last_face_dv = max_face_step(input, p0, alpha);
-        }
         term = (config.stop_rule == StopRule::FixedSweeps) ? Termination::FixedBudget : Termination::IterationLimit;
-        converged = (config.stop_rule == StopRule::FixedSweeps);
         break;
       }
 
       // Precondition: z = M^{-1} r (stored in za0), fused with rz_new = dot(r, z).
       const double rz_new = vcycle0_rz();
-      if (!std::isfinite(rz_new) || rz_new <= 0.0) {
-        term = Termination::PrecisionFloor;
-        converged = (config.stop_rule == StopRule::VelocityEstimate);
-        break;
-      }
-
+      require_positive_cg_scalar("r.z", rz_new, it);
       const double beta = rz_new / rz;
-      if (!std::isfinite(beta)) {
-        term = Termination::PrecisionFloor;
-        converged = (config.stop_rule == StopRule::VelocityEstimate);
-        break;
-      }
+      require_positive_cg_scalar("beta", beta, it);
       const Real beta_r = Real(beta);
 #pragma omp parallel for schedule(static)
       for (std::size_t i = 0; i < n0; ++i) {
@@ -1501,6 +1457,19 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
       }
       rz = rz_new;
     }
+  }
+  // Every rule records the largest face-velocity change of the last step and
+  // the rounding level of face velocities for this iterate (the SOR estimate
+  // floor, estimate_floor_factor * eps * max|lambda| / h_min).
+  double floor_face = 0.0;
+  if (iters > 0) {
+    if (face_dv_iteration != iters) last_face_dv = max_face_step(input, p0, last_alpha);
+    double max_x = 0.0;
+#pragma omp parallel for schedule(static) reduction(max : max_x)
+    for (std::size_t i = 0; i < n0; ++i) max_x = std::max(max_x, std::abs(double(x0[i])));
+    double h_min = std::min(double(domain_.dx()), double(domain_.dy()));
+    for (int iz = 0; iz < nz0_; ++iz) h_min = std::min(h_min, double(dz_scale_[iz]));
+    floor_face = estimate_floor_factor * eps_real * max_x / h_min;
   }
   report.sweeps_seconds = steady_now() - solve_t0;
 
@@ -1608,23 +1577,42 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
   }
   report.finalization_seconds = steady_now() - fin_t0;
 
+  // The velocity rule converges on its estimate or at the floor (as SOR); the
+  // other rules keep the multiplier meaning, change <= tolerance (as SOR).
+  const bool converged = config.stop_rule == StopRule::VelocityEstimate
+      ? (term == Termination::VelocityEstimate || term == Termination::PrecisionFloor || term == Termination::Exact)
+      : (term == Termination::Exact || last_change <= config.tolerance);
   report.diagnostics = {iters, last_change, config.tolerance, converged};
   report.termination = term;
   report.relative_residual = rel_res;
   report.final_face_change = last_face_dv;
 
-  if (config.stop_rule == StopRule::VelocityEstimate || config.stop_rule == StopRule::FixedSweeps) {
-    EstimateReport est;
-    est.options.enabled = true;
-    est.options.reference_speed = config.reference_speed;
-    est.options.tolerance = config.velocity_tolerance;
-    est.options.interval = 1;
-    est.checks = iters;
-    const double rel_face = (config.reference_speed > 0.0) ? (last_face_dv / config.reference_speed) : 0.0;
-    est.history.push_back(EstimateCheck{iters, rel_face, std::numeric_limits<double>::quiet_NaN(), rel_face, 0.0});
-    report.estimate = std::move(est);
+  // MGCG records its outcome for every rule, so exact, floor and limit stops of
+  // the multiplier rule stay distinguishable.
+  EstimateReport est;
+  est.options.enabled = true;
+  est.options.reference_speed = config.reference_speed;
+  est.options.tolerance = config.velocity_tolerance;
+  est.options.interval = 1;
+  est.checks = iters;
+  est.residual_floor = (term == Termination::PrecisionFloor);
+  if (iters > 0) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double speed = config.reference_speed;
+    const double rel_face = speed > 0.0 ? last_face_dv / speed : nan;
+    const double rel_floor = speed > 0.0 ? floor_face / speed : nan;
+    est.history.push_back(EstimateCheck{iters, rel_face, nan, rel_face, rel_floor});
   }
+  report.estimate = std::move(est);
   return report;
+}
+
+void require_positive_cg_scalar(const char *name, double value, int iteration) {
+  if (std::isfinite(value) && value > 0.0) return;
+  char text[160];
+  std::snprintf(text, sizeof text, "MGCG breakdown: %s %s = %.6g at iteration %d",
+                std::isfinite(value) ? "non-positive" : "non-finite", name, value, iteration);
+  throw qes::RuntimeError(text);
 }
 
 template class MGCGSolver<float>;

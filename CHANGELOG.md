@@ -32,6 +32,27 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   34 M-cell demo grid on a 48 GB Mac this picks three or four workers: 108 s → 66 s end to end, 8.2 GB peak,
   results bitwise identical to one worker. `DTCC_QES_COMFORT_WORKERS` and `DTCC_QES_COMFORT_THREADS` still
   override the plan.
+- **`Solver(method="mgcg")` reports what it measured** (opt-in solver; SOR results unchanged).
+  - **What was wrong.** Three outcomes claimed more than the solver had shown:
+    - multiplier-rule solves could report converged with the change above `tolerance`: float32 at 2e-7
+      stopped at 1.06e-5;
+    - divergence-free inflow reported the requested rule's success after "1 iteration";
+    - a non-finite CG inner product counted as a converged precision floor.
+  - **What changes.** Every rule now stops at one measured arithmetic floor: CG residual ≤ 8·ε·‖b‖, reported as
+    `precision_floor` with `floor_trigger="residual"`. Zero RHS reports `exact_solution` after 0 iterations.
+    Breakdown raises.
+  - **Converged.** `"multiplier_change"` and `"fixed"` count as converged only when the change is within
+    `tolerance`, as with SOR, so `fixed` with 5 iterations is no longer "converged". `"fixed"` ends at the
+    floor instead of adding rounding noise.
+  - **Record.** `stop_estimate` is recorded for every rule, with the last face step and floor.
+  - **Smoothers.** The parallel coarse smoother and the explicit-operator fine smoother no longer read a
+    same-colour neighbour across a row or plane end. That load was a data race, though with a zero
+    coefficient, so results did not change.
+  - **Checked.**
+    - 47 MGCG cases: velocity-rule fields are bitwise unchanged, as are all fields after the smoother fix.
+    - Floor stops are closer to the float64 SOR reference: 9.8e-7 → 7.3e-7 m/s RMS.
+    - New contract tests (`tests/test_mgcg.py`) and a native check (`check_mgcg`, which compares compact and
+      explicit storage).
 - **Dataset turbulence requests** accept `mixing_length_bound` and `inflow_tke`, so every `Turbulence` spec
   round-trips through `datasets.qes_wind`.
 

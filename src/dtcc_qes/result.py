@@ -99,7 +99,8 @@ def _qualification(metadata, diagnostics):
     # keeps the multiplier-change meaning for every rule.
     change = diagnostics.max_lagrange_multiplier_change
     legacy_converged = diagnostics.converged if stop is None else bool(
-        diagnostics.iterations > 0 and np.isfinite(change) and change <= diagnostics.tolerance)
+        stop["termination"] == "exact_solution"
+        or (diagnostics.iterations > 0 and np.isfinite(change) and change <= diagnostics.tolerance))
     assessment = ("not_requested" if mode != "adaptive" else record["accuracy_status"])
     reason = record.get("assessment_reason") if record is not None else None
     relaxation = solver.get("relaxation") if spec.get("relaxation") == "grid" else spec.get("relaxation")
@@ -239,7 +240,9 @@ class SolveDiagnostics:
     (``result.solver["stop_estimate"]``); ``qualification["solver"]
     ["legacy_converged"]`` keeps the multiplier-change meaning. Precision-floor
     stops include sustained stagnation near that floor; ``floor_trigger`` names
-    the trigger. They do not certify that the requested velocity tolerance was met.
+    the trigger (``"residual"`` for ``method="mgcg"``, whose zero-RHS solves report
+    ``exact_solution`` with zero iterations). They do not certify that the
+    requested velocity tolerance was met.
     Divergence excludes prescribed lateral cells and the highest physical layer.
     The last solved band has an uncorrected upper face and is reported separately.
     Metrics are None when no fluid cells were assessed in the respective region.
