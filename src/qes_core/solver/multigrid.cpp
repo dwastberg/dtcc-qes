@@ -692,16 +692,21 @@ void MGCGSolver<Real>::smooth0(int color, const Real *b_in, Real *x_io) const {
       for (int iy = 0; iy < ny; ++iy) {
         const std::size_t row = std::size_t(iz) * plane + std::size_t(iy) * nx;
         const int ix0 = (iy + iz + color) & 1;
+        // Guard the +x/+y/+z loads: past a row or plane end the next cell can
+        // have this colour and be written by another thread, so even a load
+        // multiplied by a zero coefficient is a data race. Selecting the value
+        // (not the product) keeps the multiply-add shape and its contraction.
+        const bool has_n = iy + 1 < ny, has_u = iz + 1 < nz;
         for (int ix = ix0; ix < nx; ix += 2) {
           const std::size_t idx = row + ix;
           const Real id = finv_diag_[idx];
           if (id == Real(0)) continue;
           const Real sum = b_in[idx]
-                           + fe_[idx] * x_io[idx + 1]
+                           + fe_[idx] * (ix + 1 < nx ? x_io[idx + 1] : Real(0))
                            + (ix > 0 ? fe_[idx - 1] * x_io[idx - 1] : Real(0))
-                           + fn_[idx] * x_io[idx + nx]
+                           + fn_[idx] * (has_n ? x_io[idx + nx] : Real(0))
                            + (iy > 0 ? fn_[idx - nx] * x_io[idx - nx] : Real(0))
-                           + fu_[idx] * x_io[idx + plane]
+                           + fu_[idx] * (has_u ? x_io[idx + plane] : Real(0))
                            + (iz > 0 ? fu_[idx - plane] * x_io[idx - plane] : Real(0));
           x_io[idx] = id * sum;
         }
@@ -802,17 +807,18 @@ double MGCGSolver<Real>::smooth0_dot(int color, const Real *b_in, Real *x_io) co
       for (int iy = 0; iy < ny; ++iy) {
         const std::size_t row = std::size_t(iz) * plane + std::size_t(iy) * nx;
         const int ix0 = (iy + iz + color) & 1;
+        const bool has_n = iy + 1 < ny, has_u = iz + 1 < nz; // see smooth0
         double row_dot = 0.0;
         for (int ix = ix0; ix < nx; ix += 2) {
           const std::size_t idx = row + ix;
           const Real id = finv_diag_[idx];
           if (id == Real(0)) continue;
           const Real sum = b_in[idx]
-                           + fe_[idx] * x_io[idx + 1]
+                           + fe_[idx] * (ix + 1 < nx ? x_io[idx + 1] : Real(0))
                            + (ix > 0 ? fe_[idx - 1] * x_io[idx - 1] : Real(0))
-                           + fn_[idx] * x_io[idx + nx]
+                           + fn_[idx] * (has_n ? x_io[idx + nx] : Real(0))
                            + (iy > 0 ? fn_[idx - nx] * x_io[idx - nx] : Real(0))
-                           + fu_[idx] * x_io[idx + plane]
+                           + fu_[idx] * (has_u ? x_io[idx + plane] : Real(0))
                            + (iz > 0 ? fu_[idx - plane] * x_io[idx - plane] : Real(0));
           const Real xv = id * sum;
           x_io[idx] = xv;
@@ -840,16 +846,17 @@ void MGCGSolver<Real>::smooth_coarse(int l, int color, const Real *b_in, Real *x
     for (int iy = 0; iy < ny; ++iy) {
       const std::size_t row = std::size_t(iz) * plane + std::size_t(iy) * nx;
       const int ix0 = (iy + iz + color) & 1;
+      const bool has_n = iy + 1 < ny, has_u = iz + 1 < nz; // see smooth0
       for (int ix = ix0; ix < nx; ix += 2) {
         const std::size_t idx = row + ix;
         const Real invd = id[idx];
         if (invd == Real(0)) continue;
         const Real sum = b_in[idx]
-                         + ce[idx] * x_io[idx + 1]
+                         + ce[idx] * (ix + 1 < nx ? x_io[idx + 1] : Real(0))
                          + (ix > 0 ? ce[idx - 1] * x_io[idx - 1] : Real(0))
-                         + cn[idx] * x_io[idx + nx]
+                         + cn[idx] * (has_n ? x_io[idx + nx] : Real(0))
                          + (iy > 0 ? cn[idx - nx] * x_io[idx - nx] : Real(0))
-                         + cu[idx] * x_io[idx + plane]
+                         + cu[idx] * (has_u ? x_io[idx + plane] : Real(0))
                          + (iz > 0 ? cu[idx - plane] * x_io[idx - plane] : Real(0));
         x_io[idx] = invd * sum;
       }
