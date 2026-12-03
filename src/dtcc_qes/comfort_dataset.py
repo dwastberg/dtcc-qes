@@ -186,16 +186,61 @@ class QESWindComfortDataset(SolvedDataset):
         return result
 
 
+_WORKER_BYTES_PER_CELL = 72  # Measured ~61 B/cell on a 34 M-cell grid; kept conservative.
+_MIN_EXTRA_WORKER_BYTES = 1536 * 1024 * 1024  # Floor: never fewer workers than the original fixed budget.
+_PHYSICAL_MEMORY_FRACTION = 0.25
+_AVAILABLE_MEMORY_FRACTION = 0.5
+
+
+def _system_memory() -> tuple[int | None, int | None]:
+    """Physical and currently available memory in bytes; None where unknown."""
+    physical = available = None
+    try:
+        physical = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:
+        with open("/proc/meminfo") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    available = int(line.split()[1]) * 1024
+                    break
+    except (OSError, ValueError):
+        pass
+    if available is None:
+        try:
+            import psutil
+            available = int(psutil.virtual_memory().available)
+        except Exception:
+            pass
+    physical = physical if physical and physical > 0 else None
+    available = available if available and available > 0 else None
+    return physical, available
+
+
+def _extra_worker_budget() -> int:
+    """Bytes the comfort screen may spend on cloned workers beyond the prepared model."""
+    physical, available = _system_memory()
+    limits = []
+    if physical is not None:
+        limits.append(int(_PHYSICAL_MEMORY_FRACTION * physical))
+    if available is not None:
+        limits.append(int(_AVAILABLE_MEMORY_FRACTION * available))
+    return max(_MIN_EXTRA_WORKER_BYTES, min(limits)) if limits else _MIN_EXTRA_WORKER_BYTES
+
+
 def _comfort_worker_plan(cells: int, n_directions: int) -> tuple[int, int]:
     max_threads = _qes._openmp_max_threads()
     override = os.environ.get("DTCC_QES_COMFORT_WORKERS")
     if override is not None:
         workers = max(1, min(int(override), n_directions))
     else:
-        # Each cloned worker owns per-direction wind/solver/2D-turb buffers (~72 B/cell)
+        # Each cloned worker owns per-direction wind/solver/2D-turb buffers
         # while sharing immutable Poisson coefficients and turbulence wall geometry.
-        max_extra_bytes = 1536 * 1024 * 1024
-        bytes_per_worker = max(1, cells * 72)
+        # The budget scales with the machine: a quarter of physical memory, at most
+        # half of what is available now (when known), and never below the floor.
+        max_extra_bytes = _extra_worker_budget()
+        bytes_per_worker = max(1, cells * _WORKER_BYTES_PER_CELL)
         mem_workers = 1 + max_extra_bytes // bytes_per_worker
         cpu_workers = max(1, min(4, max_threads // 2))
         workers = max(1, min(n_directions, cpu_workers, int(mem_workers)))

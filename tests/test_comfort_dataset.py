@@ -311,3 +311,43 @@ def test_single_solve_dual_turbulence_and_worker_equivalence(weather, fetched, m
     for name in fixed_w1.field_names:
         np.testing.assert_array_equal(fixed_w4.field(name).values, fixed_w1.field(name).values)
 
+
+
+GiB = 1024 ** 3
+DEMO_CELLS = 570 * 570 * 105  # 2.46 GB per worker at 72 B/cell
+
+
+@pytest.mark.parametrize("memory, expected", [
+    ((48 * GiB, None), (4, 3)),         # 12 GiB budget; four workers limited by CPU
+    ((48 * GiB, 13 * GiB), (3, 4)),     # half of available memory binds
+    ((8 * GiB, None), (1, 14)),         # 2 GiB budget: no room for a clone
+    ((64 * GiB, 2 * GiB), (1, 14)),     # low available memory falls to the floor
+    ((None, None), (1, 14)),            # unknown memory: original fixed 1.5 GiB budget
+])
+def test_worker_plan_scales_with_memory(monkeypatch, memory, expected):
+    from dtcc_qes import comfort_dataset as cd
+    monkeypatch.delenv("DTCC_QES_COMFORT_WORKERS", raising=False)
+    monkeypatch.delenv("DTCC_QES_COMFORT_THREADS", raising=False)
+    monkeypatch.setattr(cd._qes, "_openmp_max_threads", lambda: 14)
+    monkeypatch.setattr(cd, "_system_memory", lambda: memory)
+    assert cd._comfort_worker_plan(DEMO_CELLS, 16) == expected
+
+
+def test_worker_plan_floor_and_overrides(monkeypatch):
+    from dtcc_qes import comfort_dataset as cd
+    monkeypatch.setattr(cd._qes, "_openmp_max_threads", lambda: 14)
+    monkeypatch.setattr(cd, "_system_memory", lambda: (1 * GiB, 1 * GiB))
+    monkeypatch.delenv("DTCC_QES_COMFORT_WORKERS", raising=False)
+    monkeypatch.delenv("DTCC_QES_COMFORT_THREADS", raising=False)
+    # The floor keeps small grids parallel even on a small machine, as before.
+    assert cd._comfort_worker_plan(1_000_000, 16) == (4, 3)
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "2")
+    monkeypatch.setenv("DTCC_QES_COMFORT_THREADS", "5")
+    assert cd._comfort_worker_plan(DEMO_CELLS, 16) == (2, 5)
+
+
+def test_system_memory_reports_positive_or_unknown():
+    from dtcc_qes import comfort_dataset as cd
+    physical, available = cd._system_memory()
+    assert physical is None or physical > 0
+    assert available is None or (available > 0 and (physical is None or available <= physical))

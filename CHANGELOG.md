@@ -26,6 +26,12 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 - **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
   release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
   qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
+- **Comfort screening uses parallel direction workers on large grids.** The worker memory budget was a
+  fixed 1.5 GiB, so grids above ~20 M cells always ran one worker. It now scales with the machine: a quarter
+  of physical memory, at most half of the memory available now (when known), never below 1.5 GiB. On the
+  34 M-cell demo grid on a 48 GB Mac this picks three or four workers: 108 s → 66 s end to end, 8.2 GB peak,
+  results bitwise identical to one worker. `DTCC_QES_COMFORT_WORKERS` and `DTCC_QES_COMFORT_THREADS` still
+  override the plan.
 - **Dataset turbulence requests** accept `mixing_length_bound` and `inflow_tke`, so every `Turbulence` spec
   round-trips through `datasets.qes_wind`.
 
