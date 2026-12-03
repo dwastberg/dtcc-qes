@@ -32,6 +32,9 @@ struct ModelSettings {
   int tall_buildings_flag = 0; // 1: root-sum-of-squares shelter and the tall-building zone; needs wake_flag 3
   double angle_fade = 0.0; // degrees; 0 keeps the 10 degree switch of the sidewall and upwind cavity
   double wake_blend = 0.0; // Code-2 lateral Gaussian spread (sigma per metre of fetch).
+  double edge_diffusion = 0.0; // Shear-layer spread of the composed perturbation (sigma per metre of fetch).
+  double edge_diffusion_floor = 0.0; // Lower bound on that sigma, in cells.
+  bool edge_diffusion_keep_far_wake = false; // No across-wind spread inside the code-2 far wake (flag 5).
 };
 
 struct WindCondition {

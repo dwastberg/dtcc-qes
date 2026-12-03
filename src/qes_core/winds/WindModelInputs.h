@@ -40,6 +40,9 @@ struct BuildingParameterizations
   float angleFade = 0; /**< half-width (degrees) of the ramp replacing the 10 degree switch of the sidewall and upwind cavity; 0 keeps the switch */
 
   double wakeBlend = 0; /**< shear-layer growth for the code-2 wake */
+  double edgeDiffusion = 0; /**< shear-layer growth (sigma per metre of fetch) of the composed perturbation; 0 off */
+  double edgeDiffusionFloor = 0; /**< lower bound on the edge-diffusion sigma, in cells */
+  bool edgeDiffusionKeepFarWake = false; /**< no across-wind edge diffusion between two far-wake (flag 5) cells */
 
   void validateWakeDependencies() const
   {
@@ -51,6 +54,16 @@ struct BuildingParameterizations
       throw std::invalid_argument("wake_blend must be finite and in [0, 0.5]");
     if (wakeBlend > 0 && wakeFlag != 2)
       throw std::invalid_argument("wake_blend requires wake=2");
+    if (!(edgeDiffusion >= 0 && edgeDiffusion <= .5))
+      throw std::invalid_argument("edge_diffusion must be finite and in [0, 0.5]");
+    if (!(edgeDiffusionFloor >= 0 && edgeDiffusionFloor <= 1))
+      throw std::invalid_argument("edge_diffusion_floor must be finite and in [0, 1]");
+    if (edgeDiffusionFloor > 0 && edgeDiffusion == 0)
+      throw std::invalid_argument("edge_diffusion_floor requires edge_diffusion");
+    if (edgeDiffusionKeepFarWake && edgeDiffusion == 0)
+      throw std::invalid_argument("edge_diffusion_keep_far_wake requires edge_diffusion");
+    if (edgeDiffusion > 0 && (wakeFlag == 3 || wakeBlend > 0))
+      throw std::invalid_argument("edge_diffusion cannot be combined with wake=3 or wake_blend");
     if (tallBuildingsFlag != 0 && wakeFlag != 3)
       throw std::invalid_argument("tall_buildings_flag requires wake_flag 3");
   }

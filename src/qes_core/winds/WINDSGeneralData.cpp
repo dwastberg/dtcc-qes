@@ -38,6 +38,7 @@
 #include "WINDSGeneralData.h"
 #include "LogProfile.h"
 #include "LayerProfile.h"
+#include "EdgeDiffusion.h"
 #include "PolyBuilding.h"
 
 #include <algorithm>
@@ -293,6 +294,8 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
     const std::function<void(const char *,int)> &building_observer)
 {
   parameterizations.validateWakeDependencies();
+  edge_diffusion::Inflow edge_inflow;
+  if (parameterizations.edgeDiffusion > 0) edge_inflow = edge_diffusion::capture(*this);
   // The undisturbed inflow per layer, before any zone is written (the tall-building zone scales it).
   std::vector<float> inflow_u, inflow_v;
   if (parameterizations.tallBuildingsFlag != 0) {
@@ -395,6 +398,12 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
   if (stage) stage("rooftop");
   wall->setVelocityZero(this);
   if (stage) stage("solid_mask");
+  if (parameterizations.edgeDiffusion > 0) {
+    qes::log::info() << "[QES-WINDS]\t Applying edge diffusion...\n";
+    edge_diffusion::apply(*this, edge_inflow, parameterizations.edgeDiffusion, parameterizations.edgeDiffusionFloor,
+                          parameterizations.edgeDiffusionKeepFarWake);
+    if (stage) stage("edge_diffusion");
+  }
   tallBuildingWeight.clear();
   if (parameterizations.tallBuildingsFlag != 0) {
     qes::log::info() << "[QES-WINDS]\t Applying tall-building zone...\n";

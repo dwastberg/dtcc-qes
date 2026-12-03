@@ -40,6 +40,19 @@ class Parameterizations:
     original zones. The primary experimental value 0.072 is motivated by the
     plane mixing-layer growth measured by Brown and Roshko (1974).
 
+    ``edge_diffusion`` (experimental) spreads the hard edges of every zone like a
+    shear layer. After all zones are written, the change they made to each layer's
+    horizontal wind is spread by a Gaussian of width ``edge_diffusion`` times the
+    distance along the wind to the nearest building, up- or downstream, at most
+    150 m. Spreading stops at buildings, so the field next to a wall is kept. The
+    primary experimental value 0.072 is the plane mixing-layer growth measured by
+    Brown and Roshko (1974). ``edge_diffusion_floor`` (cells, at most 1) keeps a
+    minimum width that vanishes under refinement. Zero keeps the original
+    zones. ``edge_diffusion_keep_far_wake=True`` leaves the code-2 far wake's own
+    lateral profile alone: no across-wind spread between two far-wake cells, so its
+    centreline stays the empirical one. It cannot be combined with ``wake=3`` or
+    ``wake_blend``. See ``docs/edge-diffusion.md``.
+
     ``angle_fade`` (degrees, experimental) replaces the on/off test of the sidewall
     zone and the upwind cavity. QES applies both to a wall only within 10 degrees
     of its aligned direction, so a whole zone appears between two wind
@@ -69,6 +82,9 @@ class Parameterizations:
     angle_fade: float = 0.0
     tall_buildings: int = 0
     wake_blend: float = 0.0
+    edge_diffusion: float = 0.0
+    edge_diffusion_floor: float = 0.0
+    edge_diffusion_keep_far_wake: bool = False
 
     def __post_init__(self):
         for name, maximum in _FLAG_MAXIMA.items():
@@ -85,6 +101,23 @@ class Parameterizations:
         if blend > 0 and self.wake != 2:
             raise ValueError("wake_blend requires wake=2")
         object.__setattr__(self, "wake_blend", blend)
+        diffusion = real(self.edge_diffusion, "edge_diffusion", nonnegative=True)
+        if diffusion > 0.5:
+            raise ValueError("edge_diffusion must be at most 0.5")
+        floor = real(self.edge_diffusion_floor, "edge_diffusion_floor", nonnegative=True)
+        if floor > 1:
+            raise ValueError("edge_diffusion_floor must be at most 1 cell")
+        if floor > 0 and diffusion == 0:
+            raise ValueError("edge_diffusion_floor requires edge_diffusion")
+        if diffusion > 0 and (self.wake == 3 or blend > 0):
+            raise ValueError("edge_diffusion cannot be combined with wake=3 or wake_blend")
+        object.__setattr__(self, "edge_diffusion", diffusion)
+        object.__setattr__(self, "edge_diffusion_floor", floor)
+        keep = self.edge_diffusion_keep_far_wake
+        if type(keep) is not bool:
+            raise ValueError("edge_diffusion_keep_far_wake must be a bool")
+        if keep and diffusion == 0:
+            raise ValueError("edge_diffusion_keep_far_wake requires edge_diffusion")
         if self.tall_buildings and self.wake != 3:
             raise ValueError("tall_buildings requires wake=3")
         if self.wake == 0 and (self.rooftop or self.street_canyon or self.sidewall):
@@ -104,9 +137,14 @@ class Parameterizations:
         model.wall_roughness = self.wall_roughness
         model.angle_fade = self.angle_fade
         model.wake_blend = self.wake_blend
+        model.edge_diffusion = self.edge_diffusion
+        model.edge_diffusion_floor = self.edge_diffusion_floor
+        model.edge_diffusion_keep_far_wake = self.edge_diffusion_keep_far_wake
 
     @classmethod
     def _from_model(cls, model):
         """The settings a native ModelSettings carries."""
         return cls(**{name: getattr(model, f"{name}_flag") for name in _FLAG_MAXIMA},
-                   wall_roughness=model.wall_roughness, angle_fade=model.angle_fade, wake_blend=model.wake_blend)
+                   wall_roughness=model.wall_roughness, angle_fade=model.angle_fade, wake_blend=model.wake_blend,
+                   edge_diffusion=model.edge_diffusion, edge_diffusion_floor=model.edge_diffusion_floor,
+                   edge_diffusion_keep_far_wake=bool(model.edge_diffusion_keep_far_wake))

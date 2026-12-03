@@ -183,6 +183,11 @@ def _native_consolidation_metadata(left,right,identity_pair):
             left[key]=np.array(json.dumps(a,sort_keys=True))
 
 
+# Opt-in parameterization settings added after a baseline; absent equals the default 0.0.
+_ADDED_DEFAULT_SETTINGS = {"wake_blend": 0.0, "edge_diffusion": 0.0, "edge_diffusion_floor": 0.0,
+                           "edge_diffusion_keep_far_wake": False}
+
+
 def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,
                     native_consolidation=False, identity_pair=None, allow_added_wake_blend=False):
     """Return the keys whose values differ; arrays must match dtype, shape and bytes."""
@@ -198,8 +203,11 @@ def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,
             if allow_added_wake_blend and key.endswith(("/metadata/model/scalars",
                                                          "/metadata/model/parameterizations/scalars")):
                 left, right = json.loads(str(u)), json.loads(str(v))
-                if "wake_blend" not in left and type(right.get("wake_blend")) is float and right["wake_blend"] == 0.0:
-                    right.pop("wake_blend")
+                added = [name for name, default in _ADDED_DEFAULT_SETTINGS.items()
+                         if name not in left and type(right.get(name)) is type(default) and right[name] == default]
+                if added:
+                    for name in added:
+                        right.pop(name)
                     v = np.array(json.dumps(right, sort_keys=True))
             if key.endswith(("/metadata/versions/native_build/scalars",
                              "/metadata/solver/environment/native_build/scalars")):
@@ -491,8 +499,10 @@ def main():
     ap.add_argument("--backend-pair", action="store_true", help="report candidate serial/OpenMP differences (expected before S2)")
     ap.add_argument("--require-backend-parity", action="store_true", help="also fail if the backend pair differs (S2 gate)")
     ap.add_argument("--serial-red-black-migration", action="store_true", help="S2 only: require serial to match the unchanged OpenMP oracle and the exact expected serial change set")
-    ap.add_argument("--allow-added-wake-blend", action="store_true",
-                    help="allow only the new default wake_blend=0.0 model metadata in revision comparisons")
+    ap.add_argument("--allow-added-wake-blend", "--allow-added-defaults", dest="allow_added_wake_blend", action="store_true",
+                    help="allow only newly added parameterization settings at their defaults (wake_blend, "
+                         "edge_diffusion, edge_diffusion_floor 0.0; edge_diffusion_keep_far_wake false) "
+                         "in revision comparisons")
     ap.add_argument("--allow-added-contraction", action="store_true", help="S0 only: allow the new fp_contract provenance field against the old baseline")
     ap.add_argument("--native-consolidation",action="store_true",help="Phase 9 only: declared legacy timings and build-qualification metadata additions")
     ap.add_argument("--identity-pair",nargs=2,help="Exact baseline/candidate native identities required for Phase 9 metadata migration")

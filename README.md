@@ -213,6 +213,15 @@ across the wind and tapers their downstream transitions. Positive values require
 estimate. It missed the prespecified comfort-map and wind-tunnel accuracy gates.
 Use the default `wake_blend=0` for comfort maps.
 
+`edge_diffusion` (experimental, range 0–0.5) spreads the edges of every zone like
+a shear layer whose width grows with the distance from the building that started
+it (σ = rate × age), and stops at buildings. It cannot be combined with `wake=3`
+or `wake_blend`; `edge_diffusion_floor` sets a minimum width in cells. At 0.072
+it smooths open-ground steps and makes far-wake edges grid-independent;
+`edge_diffusion_keep_far_wake=True` keeps the empirical far-wake centreline. On
+the AIJ cases it is neutral to slightly better. It misses some of its predeclared
+gates, so use the default 0 for comfort maps. See [edge diffusion](docs/edge-diffusion.md).
+
 `angle_fade` (degrees; experimental, opt-in; default 0) replaces the on/off
 test of the sidewall zone and the upwind cavity at 10° from alignment by a
 weight that fades over 10 ± `angle_fade` degrees. `2.5` halves the largest

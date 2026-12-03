@@ -26,6 +26,18 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 - **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
   release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
   qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
+- **Experimental `Parameterizations(edge_diffusion=...)`.** Spreads the edges of every empirical zone like a
+  shear layer: the change the zones made to each layer is convolved with a Gaussian of width rate × the age of the
+  youngest shear layer (distance from the nearest building along the wind, or across it at twice the rate, at most
+  150 m), with no flux through buildings. `edge_diffusion_floor` sets a minimum width in cells. Opt-in; the default
+  0 is bitwise unchanged and a non-zero value is outside `pedestrian-v1`. At the primary 0.072 it removes 63 % and
+  32 % of the open-ground steps at 247.5° and 270° on the demo city and makes the far-wake edge gradient
+  grid-independent (1 m / 2 m ratio 1.71 → 1.07), but raises the far-wake centreline by up to 0.037 U and costs
+  +25 % on a 1 m comfort assessment. `edge_diffusion_keep_far_wake=True` leaves the
+  code-2 far wake's own lateral profile alone and keeps the centreline within 0.001 U. On the AIJ cases both settings
+  pass the held-out and development headline criteria with small gains and fail the strict windy-tail criterion by
+  one observation in Case D. It misses its predeclared step-count and cost gates (`docs/edge-diffusion.md`). The
+  native identity changes.
 - **`fixed_8m` gusts no longer grow along stair-step walls.** Where a wall blocks the centred 8 m span, the
   derivative is now taken one-sided into the open air over the clear run (8 m at most, 4 m at least), instead of a
   one-cell difference. On walls at an angle to the grid, the old one-cell strain grew as the grid was refined: the

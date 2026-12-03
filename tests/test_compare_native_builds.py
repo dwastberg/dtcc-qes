@@ -223,3 +223,14 @@ def test_blend_metadata_migration_is_limited_to_the_zero_default(tmp_path, value
     candidate = save(tmp_path / "new.npz", **{key: np.array('{"wake": 2, "wake_blend": ' + value + '}')})
     assert bool(harness.compare_results(baseline, candidate)[0])
     assert (not harness.compare_results(baseline, candidate, allow_added_wake_blend=True)[0]) == allowed
+
+
+@pytest.mark.parametrize("added, allowed", [('"edge_diffusion": 0.0, "edge_diffusion_floor": 0.0', True),
+                                            ('"edge_diffusion": 0.072, "edge_diffusion_floor": 0.0', False),
+                                            ('"wake_blend": 0.0, "edge_diffusion": 0.0', True)])
+def test_added_default_settings_migration(tmp_path, added, allowed):
+    key = "public/case/metadata/model/scalars"
+    baseline = save(tmp_path / "old.npz", **{key: np.array('{"wake_flag": 2}')})
+    candidate = save(tmp_path / "new.npz", **{key: np.array('{"wake_flag": 2, ' + added + '}')})
+    assert bool(harness.compare_results(baseline, candidate)[0])
+    assert (not harness.compare_results(baseline, candidate, allow_added_wake_blend=True)[0]) == allowed

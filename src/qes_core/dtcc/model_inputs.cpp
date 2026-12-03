@@ -226,6 +226,13 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
   if (!(model.wake_blend >= 0.0 && model.wake_blend <= 0.5))
     throw std::invalid_argument("wake_blend must be between 0 and 0.5");
   parameterizations.wakeBlend = model.wake_blend;
+  if (!(model.edge_diffusion >= 0.0 && model.edge_diffusion <= 0.5))
+    throw std::invalid_argument("edge_diffusion must be between 0 and 0.5");
+  if (!(model.edge_diffusion_floor >= 0.0 && model.edge_diffusion_floor <= 1.0))
+    throw std::invalid_argument("edge_diffusion_floor must be between 0 and 1");
+  parameterizations.edgeDiffusion = model.edge_diffusion;
+  parameterizations.edgeDiffusionFloor = model.edge_diffusion_floor;
+  parameterizations.edgeDiffusionKeepFarWake = model.edge_diffusion_keep_far_wake;
   parameterizations.exposedFaces = model.exposed_faces;
   parameterizations.canonicalFaces = !arrays.ring_offsets.empty();
 
