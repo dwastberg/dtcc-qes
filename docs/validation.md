@@ -18,6 +18,12 @@ model, and its turbulence output is algebraic screening.
   runs a fixed matrix of 509 cases against a baseline revision on both backends
   ([requalification](solver-control-requalification.md)).
 
+## AIJ wind-tunnel benchmarks
+
+From the repository root, run `uv run --group validate python validation/run_full_validation.py --fast`
+to compare cases A–E with the tunnel measurements at 2 m grid spacing.
+The [validation guide](../validation/README.md) describes the full matrix and report files.
+
 ## Qualification and validation records
 
 These are kept on the `develop` branch, with the study tools that produced them
