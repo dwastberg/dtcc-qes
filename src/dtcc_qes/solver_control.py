@@ -138,7 +138,8 @@ class Solver:
     reference speed, with a grid-dependent SOR factor and a cap of 20,000
     sweeps. ``stop`` chooses the rule: ``"velocity"`` (the default), ``"multiplier_change"`` (the former default: ``tolerance`` on
     the Lagrange multiplier change) or ``"fixed"`` (exactly ``max_iterations``
-    sweeps, recording the estimate). ``relaxation`` is a number, None (1.78) or
+    sweeps, recording the estimate; ``method="mgcg"`` ends earlier on an exact
+    solution or at the arithmetic floor, see docs/solver-control.md). ``relaxation`` is a number, None (1.78) or
     ``"grid"``: 2 - 16/N for N cells across the shorter horizontal side of the
     domain, clipped to [1.78, 1.98]; the value used is
     ``result.solver["relaxation"]``. ``max_iterations`` caps every rule.

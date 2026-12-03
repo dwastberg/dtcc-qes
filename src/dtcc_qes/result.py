@@ -271,6 +271,10 @@ class ConvergenceError(RuntimeError):
         else:
             reason = (f"maximum Lagrange multiplier change {diagnostics.max_lagrange_multiplier_change:g} "
                       f"> tolerance {diagnostics.tolerance:g}")
+            if stop_estimate is not None and stop_estimate["termination"] == "precision_floor":
+                # More iterations cannot help at the arithmetic floor (method="mgcg").
+                reason += (f" at the precision_floor of {diagnostics.precision} arithmetic; use "
+                           f"precision=\"float64\" or a larger tolerance")
         super().__init__(f"Wind solve did not converge after {diagnostics.iterations} iterations: {reason}"
                          + (f" (termination: {record['termination_reason']})" if record else ""))
 

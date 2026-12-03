@@ -1441,7 +1441,11 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
         break;
       }
       if (it == config.max_iterations) {
-        term = (config.stop_rule == StopRule::FixedSweeps) ? Termination::FixedBudget : Termination::IterationLimit;
+        // At the cap a change within tolerance is the multiplier rule's stop (as
+        // SOR), even where the early-stop guard rel_res <= 1e-3 is not yet met.
+        term = (config.stop_rule == StopRule::FixedSweeps) ? Termination::FixedBudget
+             : (config.stop_rule == StopRule::LegacyTolerance && last_change <= config.tolerance)
+                 ? Termination::LegacyTolerance : Termination::IterationLimit;
         break;
       }
 

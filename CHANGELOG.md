@@ -49,7 +49,9 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
     same-colour neighbour across a row or plane end. That load was a data race, though with a zero
     coefficient, so results did not change.
   - **Checked.**
-    - 47 MGCG cases: velocity-rule fields are bitwise unchanged, as are all fields after the smoother fix.
+    - 47 MGCG cases: every field is bitwise unchanged after the smoother fix, and every `velocity_estimate`
+      stop is bitwise unchanged after the outcome fix. Velocity solves that end at the floor take one more
+      iteration (bigA/bigB at 1e-6: 22 → 23 and 23 → 24).
     - Floor stops are closer to the float64 SOR reference: 9.8e-7 → 7.3e-7 m/s RMS.
     - New contract tests (`tests/test_mgcg.py`) and a native check (`check_mgcg`, which compares compact and
       explicit storage).

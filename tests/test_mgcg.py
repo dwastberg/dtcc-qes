@@ -216,3 +216,23 @@ def test_mgcg_float32_tolerance_below_floor_is_not_converged():
     assert not result.diagnostics.converged
     assert result.diagnostics.max_lagrange_multiplier_change > 2e-7
     assert not result.qualification["solver"]["legacy_converged"]
+
+
+def test_mgcg_multiplier_rule_at_cap_reports_its_rule():
+    """A change within tolerance at the iteration cap is the rule's stop, as with SOR."""
+    city, condition, grid, _ = city_case(ONE_BUILDING)
+    result = wind.run(city, **condition, **grid, solver=wind.Solver(
+        method="mgcg", stop="multiplier_change", tolerance=100.0, max_iterations=1))
+    d = result.diagnostics
+    assert d.iterations == 1 and d.max_lagrange_multiplier_change <= 100.0 and d.converged
+    assert result.solver["stop_estimate"]["termination"] == "legacy_tolerance"
+    assert result.qualification["solver"]["execution"] == "completed"
+
+
+def test_mgcg_floor_stop_message_names_the_floor():
+    city, condition, grid, _ = city_case(ONE_BUILDING)
+    with pytest.raises(wind.ConvergenceError, match="precision_floor.*float64") as caught:
+        wind.run(city, **condition, **grid, solver=wind.Solver(
+            method="mgcg", precision="float32", stop="multiplier_change", tolerance=2e-7,
+            max_iterations=200, raise_on_failure=True))
+    assert "max_iterations" not in str(caught.value)
