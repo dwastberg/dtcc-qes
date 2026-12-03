@@ -10,7 +10,10 @@ import numpy as np
 from dtcc_core.model import Bounds, Field, Transform, VolumeGrid
 from . import _qes
 from ._grid import nearest_index, uniform_faces
-from ._statistics import _stress_validity, _velocity_magnitude, _streamwise_std, _turbulence_intensity, _physical_k
+from ._statistics import (
+    _stress_validity, _velocity_magnitude, _streamwise_std, _streamwise_std_and_ti,
+    _turbulence_intensity, _physical_k,
+)
 from ._validation import finite_float
 
 __all__ = ["WindResult", "WindSample", "WindPointSample", "SamplingSupport", "SolveDiagnostics",
@@ -31,7 +34,55 @@ def _no_turbulence(owner):
 
 def _dtcc_order(values):
     """(z, y, x[, component]) values as an owned copy in DTCC's y, x, z-fastest cell order."""
-    return values.transpose(1, 2, 0, *range(3, values.ndim)).reshape(-1, *values.shape[3:]).copy()
+    arr = np.asarray(values)
+    if arr.ndim >= 3 and arr.flags.c_contiguous:
+        nz, ny, nx = arr.shape[:3]
+        trailing = arr.shape[3:]
+        c = int(np.prod(trailing)) if trailing else 1
+        out_shape = (ny * nx * nz, *trailing)
+        if arr.dtype == np.float32:
+            out = np.empty(out_shape, dtype=np.float32)
+            _qes._transpose_zyx_to_yxz_f32(arr, out, nz, ny, nx, c)
+            return out
+        if arr.dtype == np.float64:
+            out = np.empty(out_shape, dtype=np.float64)
+            _qes._transpose_zyx_to_yxz_f64(arr, out, nz, ny, nx, c)
+            return out
+        if arr.dtype == np.int32:
+            out = np.empty(out_shape, dtype=np.int32)
+            _qes._transpose_zyx_to_yxz_i32(arr, out, nz, ny, nx, c)
+            return out
+        if arr.dtype == np.uint8:
+            out = np.empty(out_shape, dtype=np.uint8)
+            _qes._transpose_zyx_to_yxz_u8(arr, out, nz, ny, nx, c)
+            return out
+        if arr.dtype == np.bool_:
+            out = np.empty(out_shape, dtype=np.bool_)
+            _qes._transpose_zyx_to_yxz_u8(arr.view(np.uint8), out.view(np.uint8), nz, ny, nx, c)
+            return out
+    return arr.transpose(1, 2, 0, *range(3, arr.ndim)).reshape(-1, *arr.shape[3:]).copy()
+
+
+def _dtcc_order_masked_nan(values, mask):
+    """Fuse np.where(mask, values, np.nan) directly into the tiled y, x, z-fastest transpose."""
+    arr = np.asarray(values)
+    msk = np.asarray(mask, dtype=bool)
+    if arr.ndim >= 3 and arr.shape[:3] == msk.shape and arr.flags.c_contiguous:
+        nz, ny, nx = arr.shape[:3]
+        trailing = arr.shape[3:]
+        c = int(np.prod(trailing)) if trailing else 1
+        out_shape = (ny * nx * nz, *trailing)
+        msk_u8 = np.ascontiguousarray(msk, dtype=bool).view(np.uint8)
+        if arr.dtype == np.float32:
+            out = np.empty(out_shape, dtype=np.float32)
+            _qes._transpose_zyx_to_yxz_masked_nan_f32(arr, msk_u8, out, nz, ny, nx, c)
+            return out
+        if arr.dtype == np.float64:
+            out = np.empty(out_shape, dtype=np.float64)
+            _qes._transpose_zyx_to_yxz_masked_nan_f64(arr, msk_u8, out, nz, ny, nx, c)
+            return out
+    expanded = msk.reshape(*msk.shape, *([1] * (arr.ndim - msk.ndim)))
+    return _dtcc_order(np.where(expanded, arr, np.nan))
 
 
 def _qualification(metadata, diagnostics):
@@ -842,17 +893,20 @@ class WindResult:
                              ymax=ny * self.resolution,
                              zmax=float(self.z_faces[-1]) if self.z_faces is not None else nz * self.resolution)
         velocity = _dtcc_order(self.velocity)
+        speed = _velocity_magnitude(velocity)
         flags = _dtcc_order(self.cell_flags)
         qualification = self.qualification
         qualification_json = json.dumps(qualification, sort_keys=True, allow_nan=False)
         grid.add_field(Field(name="velocity", unit="m/s", values=velocity, dim=3, association="cell",
                              description="Wind velocity (u, v, w); cell order y, x, z fastest; qualification=" + qualification_json))
-        grid.add_field(Field(name="speed", unit="m/s", values=np.linalg.norm(velocity.astype(np.float64), axis=1),
+        grid.add_field(Field(name="speed", unit="m/s", values=speed,
                              association="cell", description="Wind speed magnitude"))
         grid.add_field(Field(name="cell_flags", unit="1", values=flags, association="cell",
                              description="QES cell classification; 0 building, 2 terrain"))
         if include_speedup:
-            grid.add_field(Field(name="speedup", unit="1", values=_dtcc_order(self.speedup),
+            reference = self.reference_speed
+            speedup = speed / reference if reference is not None and reference > 0 else np.full_like(speed, np.nan)
+            grid.add_field(Field(name="speedup", unit="1", values=speedup,
                                  association="cell", description="Mean speed / declared profile reference; undefined for calm reference"))
         if self.wake is not None:
             grid.add_field(Field(name="wake_deficit", unit="1", association="cell",
@@ -870,39 +924,45 @@ class WindResult:
             # validity snapshot. Covariance validity does not require a mean
             # direction and is independent of capping.
             validity = _stress_validity(fields.stress)
-            valid = validity[0] & computed
-            std = _streamwise_std(fields.stress,self.velocity,computed & ~self.solid_mask,validity=validity)
-            intensity = _turbulence_intensity(std,self.velocity)
-            metadata = self.metadata.get("turbulence",{})
-            revision = self.metadata.get("versions",{}).get("qes",{}).get("revision","unspecified")
+            computed_fluid = computed & ~self.solid_mask
+            metadata = self.metadata.get("turbulence", {})
+            revision = self.metadata.get("versions", {}).get("qes", {}).get("revision", "unspecified")
             provenance = ("QES-Turb algebraic mixing-length screening model; "
-                f"numerics_version={metadata.get('numerics_version','unspecified')}; "
-                f"mixing_length={metadata.get('mixing_length','unspecified')}; QES revision={revision}; "
+                f"numerics_version={metadata.get('numerics_version', 'unspecified')}; "
+                f"mixing_length={metadata.get('mixing_length', 'unspecified')}; QES revision={revision}; "
                 "not validated for pedestrian gusts; wind_basis=" +
                 json.dumps(qualification["turbulence"]["wind_basis"] if qualification["turbulence"] is not None else
-                    {key:qualification["solver"][key] for key in WIND_BASIS},
+                    {key: qualification["solver"][key] for key in WIND_BASIS},
                     sort_keys=True, allow_nan=False))
-            exports = (
-                ("stress","m^2/s^2",6,np.where(computed[...,None],fields.stress,np.nan),
-                 "Raw stress (xx, xy, xz, yy, yz, zz); invalid computed tensors retained; uncomputed NaN"),
-                ("tke","m^2/s^2",1,np.where(computed,fields.tke,np.nan),
-                 "QES TKE before stress anisotropy scaling, not half the stress trace; uncomputed NaN"),
-                ("streamwise_std","m/s",1,std,
-                 "Standard deviation projected along the current 3D mean direction; uncomputed, invalid stress "
-                 "and undefined direction NaN; roundoff-sized negative variance clamped to zero"),
-                ("turbulence_intensity","1",1,intensity,
-                 "Streamwise standard deviation / mean speed; uncomputed, invalid stress and undefined direction NaN"),
-                ("stress_valid","1",1,valid.astype(np.uint8),
-                 "Current covariance validity, encoded 0/1; finite lambda_min >= "
-                 "-32 * eps(float32) * max(abs(eigenvalues)); finite zero valid; uncomputed 0; "
-                 "independent of capping and mean direction"),
-            )
-            if include_physical_k:
-                exports += (("physical_k", "m^2/s^2", 1,
-                    _physical_k(fields.stress, computed & ~self.solid_mask, validity=validity),
-                    "Half the final covariance trace; computed, currently valid fluid cells only; "
-                    "unusable NaN; calm zero valid; roundoff-sized negative energy clamped to zero"),)
-            for name,unit,dim,values,description in exports:
-                grid.add_field(Field(name=name,unit=unit,dim=dim,values=_dtcc_order(values),association="cell",
+
+            def _add_turb(name, unit, dim, values, description):
+                grid.add_field(Field(name=name, unit=unit, dim=dim, values=values, association="cell",
                                      description=f"{description}; cell order y, x, z fastest. {provenance}"))
+
+            _add_turb("stress", "m^2/s^2", 6, _dtcc_order_masked_nan(fields.stress, computed),
+                      "Raw stress (xx, xy, xz, yy, yz, zz); invalid computed tensors retained; uncomputed NaN")
+            _add_turb("tke", "m^2/s^2", 1, _dtcc_order_masked_nan(fields.tke, computed),
+                      "QES TKE before stress anisotropy scaling, not half the stress trace; uncomputed NaN")
+            std, intensity = _streamwise_std_and_ti(
+                fields.stress, self.velocity, computed_fluid, validity=validity, include_ti=True
+            )
+            _add_turb("streamwise_std", "m/s", 1, _dtcc_order(std),
+                      "Standard deviation projected along the current 3D mean direction; uncomputed, invalid stress "
+                      "and undefined direction NaN; roundoff-sized negative variance clamped to zero")
+            del std
+            _add_turb("turbulence_intensity", "1", 1, _dtcc_order(intensity),
+                      "Streamwise standard deviation / mean speed; uncomputed, invalid stress and undefined direction NaN")
+            del intensity
+            valid = validity[0] & computed
+            _add_turb("stress_valid", "1", 1, _dtcc_order(valid.view(np.uint8)),
+                      "Current covariance validity, encoded 0/1; finite lambda_min >= "
+                      "-32 * eps(float32) * max(abs(eigenvalues)); finite zero valid; uncomputed 0; "
+                      "independent of capping and mean direction")
+            del valid
+            if include_physical_k:
+                pk = _physical_k(fields.stress, computed_fluid, validity=validity)
+                _add_turb("physical_k", "m^2/s^2", 1, _dtcc_order(pk),
+                          "Half the final covariance trace; computed, currently valid fluid cells only; "
+                          "unusable NaN; calm zero valid; roundoff-sized negative energy clamped to zero")
+                del pk
         return grid

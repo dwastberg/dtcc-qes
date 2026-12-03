@@ -10,6 +10,7 @@
 #include "turbulence_reference.h"
 #include "control_bindings.h"
 #include "wake_model.h"
+#include "postprocess.h"
 #include <chrono>
 #include <cstring>
 #include <exception>
@@ -494,4 +495,147 @@ NB_MODULE(_qes, m)
         raise_control_error("NumericalFailureError",failure.record);
       }
     }, "condition"_a, "options"_a = SolverOptions{},nb::kw_only(),"control"_a=nb::none(),"_test_clock_steps"_a=nb::none());
+
+  using F32In = nb::ndarray<nb::numpy, const float, nb::c_contig, nb::device::cpu>;
+  using F64In = nb::ndarray<nb::numpy, const double, nb::c_contig, nb::device::cpu>;
+  using I32In = nb::ndarray<nb::numpy, const std::int32_t, nb::c_contig, nb::device::cpu>;
+  using U8In = nb::ndarray<nb::numpy, const std::uint8_t, nb::c_contig, nb::device::cpu>;
+  using F32Out = nb::ndarray<nb::numpy, float, nb::c_contig, nb::device::cpu>;
+  using F64Out = nb::ndarray<nb::numpy, double, nb::c_contig, nb::device::cpu>;
+  using I32Out = nb::ndarray<nb::numpy, std::int32_t, nb::c_contig, nb::device::cpu>;
+  using U8Out = nb::ndarray<nb::numpy, std::uint8_t, nb::c_contig, nb::device::cpu>;
+
+  m.def("_stress_validity_batch_f32", [](F32In stress, U8Out valid, F64Out tolerance) {
+    const std::size_t n = valid.size();
+    if (stress.size() != n * 6 || tolerance.size() != n)
+      throw std::invalid_argument("stress_validity_batch_f32 buffer size mismatch");
+    stress_validity_batch_f32(stress.data(), n, valid.data(), tolerance.data());
+  }, nb::arg("stress").noconvert(), nb::arg("valid").noconvert(), nb::arg("tolerance").noconvert(),
+     nb::call_guard<nb::gil_scoped_release>());
+  m.def("_stress_validity_batch_f64", [](F64In stress, U8Out valid, F64Out tolerance) {
+    const std::size_t n = valid.size();
+    if (stress.size() != n * 6 || tolerance.size() != n)
+      throw std::invalid_argument("stress_validity_batch_f64 buffer size mismatch");
+    stress_validity_batch_f64(stress.data(), n, valid.data(), tolerance.data());
+  }, nb::arg("stress").noconvert(), nb::arg("valid").noconvert(), nb::arg("tolerance").noconvert(),
+     nb::call_guard<nb::gil_scoped_release>());
+
+  m.def("_speed_batch_f32", [](F32In velocity, F64Out out) {
+    const std::size_t n = out.size();
+    if (velocity.size() != n * 3) throw std::invalid_argument("speed_batch_f32 buffer size mismatch");
+    speed_batch_f32(velocity.data(), n, out.data());
+  }, nb::arg("velocity").noconvert(), nb::arg("out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+  m.def("_speed_batch_f64", [](F64In velocity, F64Out out) {
+    const std::size_t n = out.size();
+    if (velocity.size() != n * 3) throw std::invalid_argument("speed_batch_f64 buffer size mismatch");
+    speed_batch_f64(velocity.data(), n, out.data());
+  }, nb::arg("velocity").noconvert(), nb::arg("out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+
+  m.def("_physical_k_batch_f32", [](F32In stress, U8In covered, U8In valid, F64Out out) {
+    const std::size_t n = out.size();
+    if (stress.size() != n * 6 || covered.size() != n || valid.size() != n)
+      throw std::invalid_argument("physical_k_batch_f32 buffer size mismatch");
+    physical_k_batch_f32(stress.data(), covered.data(), valid.data(), n, out.data());
+  }, nb::arg("stress").noconvert(), nb::arg("covered").noconvert(), nb::arg("valid").noconvert(),
+     nb::arg("out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+  m.def("_physical_k_batch_f64", [](F64In stress, U8In covered, U8In valid, F64Out out) {
+    const std::size_t n = out.size();
+    if (stress.size() != n * 6 || covered.size() != n || valid.size() != n)
+      throw std::invalid_argument("physical_k_batch_f64 buffer size mismatch");
+    physical_k_batch_f64(stress.data(), covered.data(), valid.data(), n, out.data());
+  }, nb::arg("stress").noconvert(), nb::arg("covered").noconvert(), nb::arg("valid").noconvert(),
+     nb::arg("out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+
+  m.def("_streamwise_std_batch_f32_f32", [](F32In stress, F32In velocity, U8In covered, U8In valid, F64In tolerance, F64Out std_out, F64Out ti_out) {
+    const std::size_t n = std_out.size();
+    if (stress.size() != n * 6 || velocity.size() != n * 3 || covered.size() != n || valid.size() != n || tolerance.size() != n)
+      throw std::invalid_argument("streamwise_std_batch buffer size mismatch");
+    double *ti_ptr = nullptr;
+    if (ti_out.size() != 0) {
+      if (ti_out.size() != n) throw std::invalid_argument("streamwise_std_batch ti_out size mismatch");
+      ti_ptr = ti_out.data();
+    }
+    streamwise_std_batch_f32_f32(stress.data(), velocity.data(), covered.data(), valid.data(), tolerance.data(), n, std_out.data(), ti_ptr);
+  }, nb::arg("stress").noconvert(), nb::arg("velocity").noconvert(), nb::arg("covered").noconvert(),
+     nb::arg("valid").noconvert(), nb::arg("tolerance").noconvert(), nb::arg("std_out").noconvert(),
+     nb::arg("ti_out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+  m.def("_streamwise_std_batch_f64_f64", [](F64In stress, F64In velocity, U8In covered, U8In valid, F64In tolerance, F64Out std_out, F64Out ti_out) {
+    const std::size_t n = std_out.size();
+    if (stress.size() != n * 6 || velocity.size() != n * 3 || covered.size() != n || valid.size() != n || tolerance.size() != n)
+      throw std::invalid_argument("streamwise_std_batch buffer size mismatch");
+    double *ti_ptr = nullptr;
+    if (ti_out.size() != 0) {
+      if (ti_out.size() != n) throw std::invalid_argument("streamwise_std_batch ti_out size mismatch");
+      ti_ptr = ti_out.data();
+    }
+    streamwise_std_batch_f64_f64(stress.data(), velocity.data(), covered.data(), valid.data(), tolerance.data(), n, std_out.data(), ti_ptr);
+  }, nb::arg("stress").noconvert(), nb::arg("velocity").noconvert(), nb::arg("covered").noconvert(),
+     nb::arg("valid").noconvert(), nb::arg("tolerance").noconvert(), nb::arg("std_out").noconvert(),
+     nb::arg("ti_out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+  m.def("_streamwise_std_batch_f32_f64", [](F32In stress, F64In velocity, U8In covered, U8In valid, F64In tolerance, F64Out std_out, F64Out ti_out) {
+    const std::size_t n = std_out.size();
+    if (stress.size() != n * 6 || velocity.size() != n * 3 || covered.size() != n || valid.size() != n || tolerance.size() != n)
+      throw std::invalid_argument("streamwise_std_batch buffer size mismatch");
+    double *ti_ptr = nullptr;
+    if (ti_out.size() != 0) {
+      if (ti_out.size() != n) throw std::invalid_argument("streamwise_std_batch ti_out size mismatch");
+      ti_ptr = ti_out.data();
+    }
+    streamwise_std_batch_f32_f64(stress.data(), velocity.data(), covered.data(), valid.data(), tolerance.data(), n, std_out.data(), ti_ptr);
+  }, nb::arg("stress").noconvert(), nb::arg("velocity").noconvert(), nb::arg("covered").noconvert(),
+     nb::arg("valid").noconvert(), nb::arg("tolerance").noconvert(), nb::arg("std_out").noconvert(),
+     nb::arg("ti_out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+  m.def("_streamwise_std_batch_f64_f32", [](F64In stress, F32In velocity, U8In covered, U8In valid, F64In tolerance, F64Out std_out, F64Out ti_out) {
+    const std::size_t n = std_out.size();
+    if (stress.size() != n * 6 || velocity.size() != n * 3 || covered.size() != n || valid.size() != n || tolerance.size() != n)
+      throw std::invalid_argument("streamwise_std_batch buffer size mismatch");
+    double *ti_ptr = nullptr;
+    if (ti_out.size() != 0) {
+      if (ti_out.size() != n) throw std::invalid_argument("streamwise_std_batch ti_out size mismatch");
+      ti_ptr = ti_out.data();
+    }
+    streamwise_std_batch_f64_f32(stress.data(), velocity.data(), covered.data(), valid.data(), tolerance.data(), n, std_out.data(), ti_ptr);
+  }, nb::arg("stress").noconvert(), nb::arg("velocity").noconvert(), nb::arg("covered").noconvert(),
+     nb::arg("valid").noconvert(), nb::arg("tolerance").noconvert(), nb::arg("std_out").noconvert(),
+     nb::arg("ti_out").noconvert(), nb::call_guard<nb::gil_scoped_release>());
+
+  m.def("_transpose_zyx_to_yxz_f32", [](F32In src, F32Out dst, std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) {
+    if (src.size() != nz * ny * nx * c || dst.size() != nz * ny * nx * c)
+      throw std::invalid_argument("transpose_zyx_to_yxz_f32 buffer size mismatch");
+    transpose_zyx_to_yxz_f32(src.data(), dst.data(), nz, ny, nx, c);
+  }, nb::arg("src").noconvert(), nb::arg("dst").noconvert(), "nz"_a, "ny"_a, "nx"_a, "c"_a,
+     nb::call_guard<nb::gil_scoped_release>());
+  m.def("_transpose_zyx_to_yxz_f64", [](F64In src, F64Out dst, std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) {
+    if (src.size() != nz * ny * nx * c || dst.size() != nz * ny * nx * c)
+      throw std::invalid_argument("transpose_zyx_to_yxz_f64 buffer size mismatch");
+    transpose_zyx_to_yxz_f64(src.data(), dst.data(), nz, ny, nx, c);
+  }, nb::arg("src").noconvert(), nb::arg("dst").noconvert(), "nz"_a, "ny"_a, "nx"_a, "c"_a,
+     nb::call_guard<nb::gil_scoped_release>());
+  m.def("_transpose_zyx_to_yxz_i32", [](I32In src, I32Out dst, std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) {
+    if (src.size() != nz * ny * nx * c || dst.size() != nz * ny * nx * c)
+      throw std::invalid_argument("transpose_zyx_to_yxz_i32 buffer size mismatch");
+    transpose_zyx_to_yxz_i32(src.data(), dst.data(), nz, ny, nx, c);
+  }, nb::arg("src").noconvert(), nb::arg("dst").noconvert(), "nz"_a, "ny"_a, "nx"_a, "c"_a,
+     nb::call_guard<nb::gil_scoped_release>());
+  m.def("_transpose_zyx_to_yxz_u8", [](U8In src, U8Out dst, std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) {
+    if (src.size() != nz * ny * nx * c || dst.size() != nz * ny * nx * c)
+      throw std::invalid_argument("transpose_zyx_to_yxz_u8 buffer size mismatch");
+    transpose_zyx_to_yxz_u8(src.data(), dst.data(), nz, ny, nx, c);
+  }, nb::arg("src").noconvert(), nb::arg("dst").noconvert(), "nz"_a, "ny"_a, "nx"_a, "c"_a,
+     nb::call_guard<nb::gil_scoped_release>());
+
+  m.def("_transpose_zyx_to_yxz_masked_nan_f32", [](F32In src, U8In mask, F32Out dst, std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) {
+    const std::size_t cells = nz * ny * nx;
+    if (src.size() != cells * c || dst.size() != cells * c || mask.size() != cells)
+      throw std::invalid_argument("transpose_zyx_to_yxz_masked_nan_f32 buffer size mismatch");
+    transpose_zyx_to_yxz_masked_nan_f32(src.data(), mask.data(), dst.data(), nz, ny, nx, c);
+  }, nb::arg("src").noconvert(), nb::arg("mask").noconvert(), nb::arg("dst").noconvert(),
+     "nz"_a, "ny"_a, "nx"_a, "c"_a, nb::call_guard<nb::gil_scoped_release>());
+  m.def("_transpose_zyx_to_yxz_masked_nan_f64", [](F64In src, U8In mask, F64Out dst, std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) {
+    const std::size_t cells = nz * ny * nx;
+    if (src.size() != cells * c || dst.size() != cells * c || mask.size() != cells)
+      throw std::invalid_argument("transpose_zyx_to_yxz_masked_nan_f64 buffer size mismatch");
+    transpose_zyx_to_yxz_masked_nan_f64(src.data(), mask.data(), dst.data(), nz, ny, nx, c);
+  }, nb::arg("src").noconvert(), nb::arg("mask").noconvert(), nb::arg("dst").noconvert(),
+     "nz"_a, "ny"_a, "nx"_a, "c"_a, nb::call_guard<nb::gil_scoped_release>());
 }
