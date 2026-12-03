@@ -40,9 +40,27 @@ public:
     while (state.termination() == solver::Termination::None) {
       const int before = state.diagnostics().iterations;
       if (!check("before_sweep",before)) break;
-      started = now();
       const int interval = record.requested.residual_interval;
-      state.advance(1,interval > 0 && (before+1)%interval == 0);
+      int batch = 1;
+      if (!synthetic_clock_ && !(adaptive_ && invalid_initial_support_)) {
+        const int rem_cp = record.requested.checkpoint_interval - (before % record.requested.checkpoint_interval);
+        int max_batch = 25;
+        if (before == 0 && record.requested.max_solve_seconds < 2.0) {
+          max_batch = 1;
+        } else if (before > 0 && record.timings.sweeps_seconds > 0.0) {
+          const double sweep_s = record.timings.sweeps_seconds / double(before);
+          const double remaining_s = std::max(0.0, record.requested.max_solve_seconds - (last_time_ - started_));
+          max_batch = std::clamp(int(remaining_s / (4.0 * sweep_s)), 1, 25);
+        }
+        batch = std::min(rem_cp, max_batch);
+        if (interval > 0) {
+          const int rem_res = interval - (before % interval);
+          if (rem_res == 1) batch = 1;
+          else batch = std::min(batch, rem_res - 1);
+        }
+      }
+      started = now();
+      state.advance(batch, interval > 0 && (before + batch) % interval == 0);
       record.timings.sweeps_seconds += now()-started;
       const auto diagnostics = state.diagnostics();
       record.iterations = diagnostics.iterations;
@@ -86,6 +104,7 @@ public:
   }
 private:
   MonotonicClock clock_;
+  bool synthetic_clock_ = false;
   double started_ = 0, last_time_ = 0;
   std::unique_ptr<Monitor> monitor_;
   bool adaptive_ = false, invalid_initial_support_ = false;

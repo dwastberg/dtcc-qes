@@ -94,6 +94,23 @@ public:
   std::size_t storage_bytes() const;
   std::size_t table_index(std::size_t c, int k) const { return std::size_t(k)*64 + masks_[c]; }
   const std::vector<Stencil> &tables() const { return tables_; }
+  const std::vector<std::uint8_t> &rb_masks() const { return rb_masks_; }
+  static inline std::size_t half_row_off(int k, int j, int col, int cx, int cy, int cz) {
+    const std::size_t plane = std::size_t(cx) * cy;
+    if (col == 0) {
+      const std::size_t pk = std::size_t(k >> 1) * plane + ((k & 1) ? ((plane + 1) >> 1) : 0);
+      const std::size_t pj = std::size_t(j >> 1) * cx + ((j & 1) ? std::size_t((cx + 1 - (k & 1)) >> 1) : 0);
+      return pk + pj;
+    }
+    const std::size_t n_red = (plane * cz + 1) >> 1;
+    const std::size_t pk = std::size_t(k >> 1) * plane + ((k & 1) ? (plane >> 1) : 0);
+    const std::size_t pj = std::size_t(j >> 1) * cx + ((j & 1) ? std::size_t((cx + (k & 1)) >> 1) : 0);
+    return n_red + pk + pj;
+  }
+  static inline std::size_t rb_index(int i, int j, int k, int cx, int cy, int cz) {
+    const int color = (i + j + k) & 1;
+    return half_row_off(k, j, color, cx, cy, cz) + std::size_t(i >> 1);
+  }
   template<bool Compact> Stencil stencil(std::size_t c, int k) const {
     if constexpr (Compact) return tables_[table_index(c,k)];
     else return {explicit_[0][c],explicit_[1][c],explicit_[2][c],explicit_[3][c],explicit_[4][c],explicit_[5][c]};
@@ -106,6 +123,7 @@ private:
   dtcc_qes::ResourceAccount resources_{dtcc_qes::ResourceKind::Operator};
   bool compact_ = false;
   std::vector<std::uint8_t> masks_;
+  std::vector<std::uint8_t> rb_masks_;
   std::vector<Stencil> tables_;
   std::array<std::vector<float>,6> explicit_;
   void build(const WINDSGeneralData &, WINDSGeneralData *, OperatorStorage);
@@ -282,6 +300,11 @@ private:
     std::size_t cells = 0;
     void merge(const TrendTotals &b);
   };
+  inline std::size_t cell_index(int i, int j, int k) const {
+    if (order_ == SweepOrder::RedBlack)
+      return PoissonOperator::rb_index(i, j, k, domain.nx() - 1, domain.ny() - 1, domain.nz() - 1);
+    return std::size_t(domain.cell(i, j, k));
+  }
   void add_residual(TrendTotals &out,std::size_t c,int k,const Stencil &a,Real previous) const {
     if (fields_->icellflag[c] == 0 || fields_->icellflag[c] == 2) return;
     const double neighbours = double(a.e)*double(lambda[domain.cellAdd(c,1,0,0)])
@@ -296,12 +319,25 @@ private:
     out.maximum = std::max(out.maximum,std::abs(residual));
     out.weighted_square += volume*residual*residual; out.volume += volume; ++out.cells;
   }
-  void finish_residual(const TrendTotals &);
-  double row_residual(std::size_t c, int k) const;
+  void add_residual_values(TrendTotals &out,std::size_t orig_c,int k,const Stencil &a,
+                           Real le,Real lw,Real ln,Real ls,Real lu,Real ld,Real rhs_val,Real previous) const {
+    if (fields_->icellflag[orig_c] == 0 || fields_->icellflag[orig_c] == 2) return;
+    const double neighbours = double(a.e)*double(le) + double(a.f)*double(lw)
+      + double(a.g)*double(ln) + double(a.h)*double(ls)
+      + double(a.m)*double(lu) + double(a.n)*double(ld);
+    const double diagonal = double(a.e)+a.f+a.g+a.h+a.m+a.n;
+    const double residual = (neighbours-double(rhs_val))-diagonal*double(previous);
+    const double volume = double(domain.dx())*domain.dy()*domain.dz_array[k];
+    out.maximum = std::max(out.maximum,std::abs(residual));
+    out.weighted_square += volume*residual*residual; out.volume += volume; ++out.cells;
+  }
+  void finish_residual(const TrendTotals &, int iteration);
+  double row_residual(int i, int j, int k) const;
   void require_iterate() const;
   void build_rhs();
   Real sweep_lexicographic();
   Real sweep_red_black();
+  int sweep_red_black_batch(int batch, bool check_legacy_stop, bool collect_trend_on_last, Real &out_last_change);
   float corrected_face(int component, int i, int j, int k) const;
   float face_value(int component, int i, int j, int k) const;
   bool solid(int i, int j, int k) const;
@@ -311,18 +347,21 @@ private:
   }
   template<bool Compact> void rhs32();
   template<bool Compact, bool Trend> Real lex32();
-  template<bool Compact, bool Trend> Real rb32();
+  template<bool Compact, bool Trend> int rb32_batch(int batch, bool check_legacy_stop, Real &out_last_change);
   template<bool Compact> void rhs64();
   template<bool Compact, bool Trend> Real ordered64();
+  template<bool Compact, bool Trend> int rb64_batch(int batch, bool check_legacy_stop, Real &out_last_change);
 };
 
 template<> void SolverState<float>::build_rhs();
 template<> float SolverState<float>::sweep_lexicographic();
 template<> float SolverState<float>::sweep_red_black();
+template<> int SolverState<float>::sweep_red_black_batch(int, bool, bool, float &);
 template<> float SolverState<float>::corrected_face(int, int, int, int) const;
 template<> void SolverState<double>::build_rhs();
 template<> double SolverState<double>::sweep_lexicographic();
 template<> double SolverState<double>::sweep_red_black();
+template<> int SolverState<double>::sweep_red_black_batch(int, bool, bool, double &);
 template<> float SolverState<double>::corrected_face(int, int, int, int) const;
 extern template class SolverState<float>;
 extern template class SolverState<double>;

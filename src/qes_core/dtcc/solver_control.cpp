@@ -8,7 +8,7 @@
 
 namespace dtcc_qes {
 SolverController::SolverController(const SolverControl &spec,MonotonicClock clock)
-  : clock_(std::move(clock)) {
+  : clock_(std::move(clock)), synthetic_clock_(static_cast<bool>(clock_)) {
   if ((spec.mode != "bounded" && spec.mode != "adaptive") || !std::isfinite(spec.max_solve_seconds) || spec.max_solve_seconds <= 0
       || spec.checkpoint_interval < 1 || spec.residual_interval < 0)
     throw qes::InputError("Solver controls require bounded/adaptive mode, a positive finite time budget and valid intervals");

@@ -54,17 +54,36 @@ void PoissonOperator::build(const WINDSGeneralData &wind, WINDSGeneralData *take
     }
   }
   if (!compact_) {
-    std::vector<std::uint8_t>().swap(masks_); std::vector<Stencil>().swap(tables_);
+    std::vector<std::uint8_t>().swap(masks_); std::vector<std::uint8_t>().swap(rb_masks_); std::vector<Stencil>().swap(tables_);
     if (take) {
       std::array<std::vector<float> *,6> owned{&take->e,&take->f,&take->g,&take->h,&take->m,&take->n};
       for (unsigned axis = 0; axis < 6; ++axis) explicit_[axis].swap(*owned[axis]);
     } else for (unsigned axis = 0; axis < 6; ++axis) explicit_[axis] = *arrays[axis];
+  } else {
+    rb_masks_.resize(count);
+    const int cx = domain.nx() - 1;
+    const int cy = domain.ny() - 1;
+    const int cz = domain.nz() - 1;
+#pragma omp parallel for collapse(2) schedule(static)
+    for (int k = 0; k < cz; ++k) {
+      for (int j = 0; j < cy; ++j) {
+        const std::size_t row = (std::size_t(k) * cy + j) * cx;
+        std::uint8_t *dst_red = rb_masks_.data() + half_row_off(k, j, 0, cx, cy, cz);
+        std::uint8_t *dst_blk = rb_masks_.data() + half_row_off(k, j, 1, cx, cy, cz);
+        const std::uint8_t *src = masks_.data() + row;
+        const int p0 = (j + k) & 1;
+        for (int i = 0; i < cx; ++i) {
+          if (((i + p0) & 1) == 0) dst_red[i >> 1] = src[i];
+          else dst_blk[i >> 1] = src[i];
+        }
+      }
+    }
   }
   if (take) for (auto *a : {&take->e,&take->f,&take->g,&take->h,&take->m,&take->n}) std::vector<float>().swap(*a);
   resources_.set_bytes(storage_bytes());
 }
 std::size_t PoissonOperator::storage_bytes() const {
-  std::size_t bytes = masks_.capacity()*sizeof(std::uint8_t)+tables_.capacity()*sizeof(Stencil);
+  std::size_t bytes = (masks_.capacity()+rb_masks_.capacity())*sizeof(std::uint8_t)+tables_.capacity()*sizeof(Stencil);
   for (const auto &a : explicit_) bytes += a.capacity()*sizeof(float);
   return bytes;
 }
@@ -186,20 +205,62 @@ template<class Real> void SolverState<Real>::check_estimate() {
   const auto &d = domain;
   const double dx = d.dx(), dy = d.dy();
   double change = 0, magnitude = 0;
-#pragma omp parallel for reduction(max : change, magnitude) if(order_ == SweepOrder::RedBlack)
-  for (int k = 1; k < d.nz()-2; ++k)
-    for (int j = 1; j < d.ny()-1; ++j) for (int i = 1; i < d.nx()-1; ++i) {
-      if (solid(i,j,k)) continue;
-      const auto c = d.cell(i,j,k);
-      const auto a = operator_.stencil(c,k);
-      const auto block = [&](std::size_t n) { return double(lambda[n])-double(snapshot_[n]); };
-      const double here = block(c);
-      magnitude = std::max(magnitude,std::abs(double(lambda[c])));
-      if (!solid(i-1,j,k)) change = std::max(change,std::abs(.5*double(a.f)*dx*(here-block(d.cellAdd(c,-1,0,0)))));
-      if (!solid(i,j-1,k)) change = std::max(change,std::abs(.5*double(a.h)*dy*(here-block(d.cellAdd(c,0,-1,0)))));
-      if (!solid(i,j,k-1)) change = std::max(change,std::abs(.5*double(a.n)*double(d.dz_array[k])
-                                                            *(here-block(d.cellAdd(c,0,0,-1)))));
+  const int cx = d.nx() - 1, cy = d.ny() - 1, cz = d.nz() - 1;
+  const int *flags = fields_->icellflag.data();
+  const Real *lam_ptr = lambda.data();
+  const Real *snap_ptr = snapshot_.data();
+  const bool rb = order_ == SweepOrder::RedBlack;
+  const std::size_t plane = std::size_t(cx) * cy;
+#pragma omp parallel for collapse(2) schedule(guided, 4) reduction(max : change, magnitude) if(rb)
+  for (int k = 1; k < cz - 1; ++k) {
+    for (int j = 1; j < cy; ++j) {
+      const double dz_k = double(d.dz_array[k]);
+      const std::size_t row = std::size_t(k) * plane + std::size_t(j) * cx;
+      const int *fl_c = flags + row;
+      const int *fl_s = fl_c - cx;
+      const int *fl_d = fl_c - plane;
+      const std::size_t r_c0 = rb ? PoissonOperator::half_row_off(k, j, 0, cx, cy, cz) : 0;
+      const std::size_t r_c1 = rb ? PoissonOperator::half_row_off(k, j, 1, cx, cy, cz) : 0;
+      const std::size_t r_s0 = rb ? PoissonOperator::half_row_off(k, j - 1, 0, cx, cy, cz) : 0;
+      const std::size_t r_s1 = rb ? PoissonOperator::half_row_off(k, j - 1, 1, cx, cy, cz) : 0;
+      const std::size_t r_d0 = rb ? PoissonOperator::half_row_off(k - 1, j, 0, cx, cy, cz) : 0;
+      const std::size_t r_d1 = rb ? PoissonOperator::half_row_off(k - 1, j, 1, cx, cy, cz) : 0;
+      const int p0 = (j + k) & 1;
+      for (int i = 1; i < cx; ++i) {
+        const int f_here = fl_c[i];
+        if (f_here == 0 || f_here == 2) continue;
+        const std::size_t c = row + i;
+        const auto a = operator_.stencil(c, k);
+        std::size_t idx_here, idx_w, idx_s, idx_d;
+        if (rb) {
+          const int col = (i + p0) & 1;
+          const int h = i >> 1;
+          idx_here = (col ? r_c1 : r_c0) + h;
+          idx_w = (col ? r_c0 : r_c1) + ((i - 1) >> 1);
+          idx_s = (col ? r_s0 : r_s1) + h;
+          idx_d = (col ? r_d0 : r_d1) + h;
+        } else {
+          idx_here = c;
+          idx_w = c - 1;
+          idx_s = c - cx;
+          idx_d = c - plane;
+        }
+        const double here = double(lam_ptr[idx_here]) - double(snap_ptr[idx_here]);
+        magnitude = std::max(magnitude, std::abs(double(lam_ptr[idx_here])));
+        const int fw = fl_c[i - 1];
+        if (fw != 0 && fw != 2) {
+          change = std::max(change, std::abs(.5 * double(a.f) * dx * (here - (double(lam_ptr[idx_w]) - double(snap_ptr[idx_w])))));
+        }
+        const int fs = fl_s[i];
+        if (fs != 0 && fs != 2) {
+          change = std::max(change, std::abs(.5 * double(a.h) * dy * (here - (double(lam_ptr[idx_s]) - double(snap_ptr[idx_s])))));
+        }
+        if (k == 1 || (fl_d[i] != 0 && fl_d[i] != 2)) {
+          change = std::max(change, std::abs(.5 * double(a.n) * dz_k * (here - (double(lam_ptr[idx_d]) - double(snap_ptr[idx_d])))));
+        }
+      }
     }
+  }
   const double scale = estimate_.reference_speed;
   const double relative = change/scale;
   const double floor = estimate_floor_factor*double(std::numeric_limits<Real>::epsilon())*magnitude/(minimum_spacing_*scale);
@@ -223,7 +284,11 @@ template<class Real> void SolverState<Real>::check_estimate() {
       stagnation_floor_ = true;
     }
   }
-  std::copy(lambda.begin(),lambda.end(),snapshot_.begin());
+  const std::size_t n = lambda.size();
+  const Real *src = lambda.data();
+  Real *dst = snapshot_.data();
+#pragma omp parallel for schedule(static) if(order_ == SweepOrder::RedBlack)
+  for (std::size_t idx = 0; idx < n; ++idx) dst[idx] = src[idx];
 }
 template<class Real> WorkReport SolverState<Real>::advance(int sweeps, bool collect_residual_trend) {
   require_iterate();
@@ -234,11 +299,39 @@ template<class Real> WorkReport SolverState<Real>::advance(int sweeps, bool coll
   const int before = iterations_;
   const int work = std::min(sweeps,total_sweeps_-iterations_);
   try {
-    for (int i = 0; i < work && termination() == Termination::None; ++i) {
-      last_change_ = order_ == SweepOrder::RedBlack ? sweep_red_black() : sweep_lexicographic();
-      ++iterations_;
-      if (estimate_.enabled && iterations_ % estimate_.interval == 0) check_estimate();
-      if (completed_sweeps_) completed_sweeps_->store(iterations_,std::memory_order_relaxed);
+    if (order_ == SweepOrder::RedBlack) {
+      int done = 0;
+      const bool check_legacy = stop_rule_ == StopRule::LegacyTolerance;
+      while (done < work && termination() == Termination::None) {
+        int chunk = work - done;
+        if (estimate_.enabled) {
+          const int to_est = estimate_.interval - (iterations_ % estimate_.interval);
+          chunk = std::min(chunk, to_est);
+        }
+        bool trend_on_last = false;
+        if (collect_residual_) {
+          if (check_legacy) {
+            chunk = 1;
+            trend_on_last = true;
+          } else {
+            trend_on_last = (done + chunk == work);
+          }
+        }
+        Real batch_change = 0;
+        const int executed = sweep_red_black_batch(chunk, check_legacy, trend_on_last, batch_change);
+        last_change_ = batch_change;
+        iterations_ += executed;
+        done += executed;
+        if (estimate_.enabled && iterations_ % estimate_.interval == 0) check_estimate();
+        if (completed_sweeps_) completed_sweeps_->store(iterations_,std::memory_order_relaxed);
+      }
+    } else {
+      for (int i = 0; i < work && termination() == Termination::None; ++i) {
+        last_change_ = sweep_lexicographic();
+        ++iterations_;
+        if (estimate_.enabled && iterations_ % estimate_.interval == 0) check_estimate();
+        if (completed_sweeps_) completed_sweeps_->store(iterations_,std::memory_order_relaxed);
+      }
     }
   } catch (...) { phase_ = Phase::Failed; fields_.reset(); throw; }
   return {iterations_-before,diagnostics(),termination()};
@@ -259,12 +352,14 @@ template<class Real> float SolverState<Real>::face_value(int component,int i,int
 
 // The same collocation expression is used for pure observation and full output.
 template<class FaceValue> static void centers(const qes::Domain &domain, const std::vector<int> &flags,
-    LayerRange layers, CenteredDestination out, FaceValue face) {
+    LayerRange layers, CenteredDestination out, FaceValue face, bool parallel = false) {
   const int nx = domain.nx()-1, ny = domain.ny()-1;
   if (layers.first < 0 || layers.last < layers.first || layers.last > domain.nz()-2)
     throw qes::InputError("Observation layers are outside the physical grid");
   const auto count = std::size_t(layers.last-layers.first)*ny*nx;
   out.velocity.resize(count*3); out.cell_flags.resize(count);
+  const int nlayers = layers.last - layers.first;
+#pragma omp parallel for collapse(2) schedule(static) if(parallel && nlayers > 0)
   for (int k = layers.first+1; k <= layers.last; ++k)
     for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
       const auto c = (std::size_t(k-1-layers.first)*ny+j)*nx+i;
@@ -286,7 +381,7 @@ template<class Real> void SolverState<Real>::observe(LayerRange layers, Centered
       || static_cast<const void *>(&out.cell_flags) == static_cast<const void *>(&fields_->icellflag))
     throw qes::InputError("Observation destinations must not alias condition inputs");
   centers(domain,fields_->icellflag,layers,out,
-          [&](int c,int i,int j,int k) { return face_value(c,i,j,k); });
+          [&](int c,int i,int j,int k) { return face_value(c,i,j,k); }, order_ == SweepOrder::RedBlack);
 }
 template<class Real> MassDiagnostics SolverState<Real>::diagnose(MassRegion region, FluxOptions flux) const {
   require_iterate();
@@ -303,7 +398,7 @@ template<class Real> void SolverState<Real>::observe_faces(FaceDestination out) 
     throw qes::InputError("Observation face destinations must be distinct from immutable solver inputs");
   const auto count = std::size_t(domain.numFaceCentered());
   out.u.resize(count); out.v.resize(count); out.w.resize(count);
-#pragma omp parallel for if(order_ == SweepOrder::RedBlack)
+#pragma omp parallel for collapse(2) schedule(static) if(order_ == SweepOrder::RedBlack)
   for (int k = 0; k < domain.nz(); ++k)
     for (int j = 0; j < domain.ny(); ++j) for (int i = 0; i < domain.nx(); ++i) {
       const auto f = domain.face(i,j,k);
@@ -328,7 +423,7 @@ template<class Real> void SolverState<Real>::finalize(FaceDestination out, std::
   try {
     const auto count = std::size_t(domain.numFaceCentered());
     out.u.resize(count); out.v.resize(count); out.w.resize(count);
-#pragma omp parallel for if(order_ == SweepOrder::RedBlack)
+#pragma omp parallel for collapse(2) schedule(static) if(order_ == SweepOrder::RedBlack)
     for (int k = 0; k < domain.nz(); ++k)
       for (int j = 0; j < domain.ny(); ++j) for (int i = 0; i < domain.nx(); ++i) {
         const auto f = domain.face(i,j,k);
@@ -339,7 +434,8 @@ template<class Real> void SolverState<Real>::finalize(FaceDestination out, std::
         if (!std::all_of(a->begin(),a->end(),[](float x) { return std::isfinite(x); }))
           throw qes::RuntimeError("Non-finite corrected velocity during solve");
     if (centered) centers(domain,fields_->icellflag,{0,domain.nz()-2},*centered,
-        [&](int c,int i,int j,int k) { const auto f = domain.face(i,j,k); return c == 0 ? out.u[f] : c == 1 ? out.v[f] : out.w[f]; });
+        [&](int c,int i,int j,int k) { const auto f = domain.face(i,j,k); return c == 0 ? out.u[f] : c == 1 ? out.v[f] : out.w[f]; },
+        order_ == SweepOrder::RedBlack);
     // The final caller already needs these complete faces. Read them directly
     // for its global diagnostic instead of reconstructing all six again.
     if (final_mass) *final_mass = mass_diagnostics(operator_,fields_->icellflag,
@@ -352,15 +448,45 @@ template<class Real> std::size_t SolverState<Real>::workspace_bytes() const {
 }
 template<class Real> StudyState<Real> SolverState<Real>::copy_state_for_study() const {
   require_iterate();
-  return {lambda,R};
+  if (order_ != SweepOrder::RedBlack) return {lambda,R};
+  StudyState<Real> out;
+  out.multipliers.resize(lambda.size());
+  out.rhs.resize(R.size());
+  const int cx = domain.nx() - 1;
+  const int cy = domain.ny() - 1;
+  const int cz = domain.nz() - 1;
+  for (int k = 0; k < cz; ++k) {
+    for (int j = 0; j < cy; ++j) {
+      const std::size_t row = (std::size_t(k) * cy + j) * cx;
+      const std::size_t r0 = PoissonOperator::half_row_off(k, j, 0, cx, cy, cz);
+      const std::size_t r1 = PoissonOperator::half_row_off(k, j, 1, cx, cy, cz);
+      const Real *lam_red = lambda.data() + r0;
+      const Real *lam_blk = lambda.data() + r1;
+      const Real *r_red = R.data() + r0;
+      const Real *r_blk = R.data() + r1;
+      const int p0 = (j + k) & 1;
+      for (int i = 0; i < cx; ++i) {
+        if (((i + p0) & 1) == 0) {
+          out.multipliers[row + i] = lam_red[i >> 1];
+          out.rhs[row + i] = r_red[i >> 1];
+        } else {
+          out.multipliers[row + i] = lam_blk[i >> 1];
+          out.rhs[row + i] = r_blk[i >> 1];
+        }
+      }
+    }
+  }
+  return out;
 }
 
-template<class Real> double SolverState<Real>::row_residual(std::size_t c, int k) const {
+template<class Real> double SolverState<Real>::row_residual(int i, int j, int k) const {
+  const auto c = domain.cell(i,j,k);
   const auto a = operator_.stencil(c,k);
-  const double values[] = {double(lambda[c]),double(R[c]),
-    double(lambda[domain.cellAdd(c,1,0,0)]),double(lambda[domain.cellAdd(c,-1,0,0)]),
-    double(lambda[domain.cellAdd(c,0,1,0)]),double(lambda[domain.cellAdd(c,0,-1,0)]),
-    double(lambda[domain.cellAdd(c,0,0,1)]),double(lambda[domain.cellAdd(c,0,0,-1)])};
+  const auto idx = cell_index(i,j,k);
+  const double values[] = {double(lambda[idx]),double(R[idx]),
+    double(lambda[cell_index(i+1,j,k)]),double(lambda[cell_index(i-1,j,k)]),
+    double(lambda[cell_index(i,j+1,k)]),double(lambda[cell_index(i,j-1,k)]),
+    double(lambda[cell_index(i,j,k+1)]),double(lambda[cell_index(i,j,k-1)])};
   for (double value : values) if (!std::isfinite(value))
     throw qes::RuntimeError("Non-finite completed-iterate residual operand");
   const double neighbours = double(a.e)*values[2]+double(a.f)*values[3]
@@ -394,7 +520,7 @@ template<class Real> EquationResidual SolverState<Real>::equation_residual(
         if (fields_->icellflag[c] == 0 || fields_->icellflag[c] == 2) {
           ++out.excluded_solid_cells; continue;
         }
-        const double r=row_residual(c,k), b=double(R[c]);
+        const double r=row_residual(i,j,k), b=double(R[cell_index(i,j,k)]);
         const double volume=double(domain.dx())*domain.dy()*domain.dz_array[k];
         out.maximum=std::max(out.maximum,std::abs(r));
         out.rhs_maximum=std::max(out.rhs_maximum,std::abs(b));
@@ -420,13 +546,14 @@ template<class Real> CellDiagnostics SolverState<Real>::diagnose_cell(int i,int 
     throw qes::InputError("Cell diagnostic requires an interior solved physical cell");
   const int sk=k+1;
   const auto c=domain.cell(i,j,sk);
+  const auto idx=cell_index(i,j,sk);
   CellDiagnostics out; out.i=i; out.j=j; out.k=k; out.flag=fields_->icellflag[c];
   out.assessed=out.flag!=0 && out.flag!=2; out.top_band=sk==domain.nz()-3;
-  out.multiplier=double(lambda[c]); out.rhs=double(R[c]); out.coefficients=operator_.stencil(c,sk);
+  out.multiplier=double(lambda[idx]); out.rhs=double(R[idx]); out.coefficients=operator_.stencil(c,sk);
   // Residual on excluded solid rows is retained as evidence, never assessed.
-  out.equation_residual=row_residual(c,sk);
+  out.equation_residual=row_residual(i,j,sk);
   const int di[]={1,-1,0,0,0,0}, dj[]={0,0,1,-1,0,0}, dk[]={0,0,0,0,1,-1};
-  for (int a=0;a<6;++a) out.neighbour_multipliers[a]=double(lambda[domain.cell(i+di[a],j+dj[a],sk+dk[a])]);
+  for (int a=0;a<6;++a) out.neighbour_multipliers[a]=double(lambda[cell_index(i+di[a],j+dj[a],sk+dk[a])]);
   out.faces={face_value(0,i+1,j,sk),face_value(0,i,j,sk),face_value(1,i,j+1,sk),
              face_value(1,i,j,sk),face_value(2,i,j,sk+1),face_value(2,i,j,sk)};
   out.initial_faces={fields_->u0[domain.face(i+1,j,sk)],fields_->u0[domain.face(i,j,sk)],
@@ -441,10 +568,10 @@ template<class Real> void SolverState<Real>::TrendTotals::merge(const TrendTotal
   maximum = std::max(maximum,b.maximum); weighted_square += b.weighted_square;
   volume += b.volume; cells += b.cells;
 }
-template<class Real> void SolverState<Real>::finish_residual(const TrendTotals &out) {
+template<class Real> void SolverState<Real>::finish_residual(const TrendTotals &out, int iteration) {
   if (!std::isfinite(out.maximum) || !std::isfinite(out.weighted_square))
     throw qes::RuntimeError("Non-finite algebraic residual trend");
-  last_trend_ = ResidualTrend{iterations_+1,out.maximum,
+  last_trend_ = ResidualTrend{iteration,out.maximum,
     out.cells ? std::sqrt(out.weighted_square/out.volume) : 0,out.cells};
 }
 

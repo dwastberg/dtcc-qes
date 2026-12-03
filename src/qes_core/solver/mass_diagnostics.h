@@ -25,13 +25,83 @@ template<class FaceValue> MassDiagnostics mass_diagnostics(const PoissonOperator
   MassDiagnostics stats;
   double weighted_square = 0, volume_sum = 0;
   double relative_square[2] = {0,0}, relative_volume[2] = {0,0};
+  if (!options.enabled) {
+    const int k_first = region.k_first + 1;
+    const int k_last = region.k_last + 1;
+    const int nlayers = std::max(0, k_last - k_first);
+    struct LayerAccum {
+      double interior_max = 0, top_band_max = 0, weighted_square = 0, volume_sum = 0;
+      std::size_t cells = 0, top_band_cells = 0;
+      int bad_face = 0, bad_div = 0;
+    };
+    std::vector<LayerAccum> layers(static_cast<std::size_t>(nlayers));
+#pragma omp parallel for schedule(static) if(nlayers > 1)
+    for (int li = 0; li < nlayers; ++li) {
+      const int k = k_first + li;
+      auto &acc = layers[static_cast<std::size_t>(li)];
+      const double dz = d.dz_array[k], volume = dx * dy * dz;
+      const double z_up_scale = dz * 0.5 * (dz + d.dz_array[k + 1]);
+      const double z_dn_scale = dz * 0.5 * (dz + d.dz_array[k - 1]);
+      const bool top = (k == nz - 1);
+      for (int j = region.j_first; j < region.j_last; ++j) {
+        for (int i = region.i_first; i < region.i_last; ++i) {
+          const auto c = d.cell(i,j,k);
+          if (flags[c] == 0 || flags[c] == 2) continue;
+          const double ue = face(0,i+1,j,k), uw = face(0,i,j,k);
+          const double vn = face(1,i,j+1,k), vs = face(1,i,j,k);
+          const double wt = face(2,i,j,k+1), wb = face(2,i,j,k);
+          if (!std::isfinite(ue) || !std::isfinite(uw) || !std::isfinite(vn) ||
+              !std::isfinite(vs) || !std::isfinite(wt) || !std::isfinite(wb)) {
+            acc.bad_face = 1;
+            continue;
+          }
+          const auto a = data.stencil(c,k);
+          const double east = a.e * dx * dx, west = a.f * dx * dx;
+          const double north = a.g * dy * dy, south = a.h * dy * dy;
+          const double above = a.m * z_up_scale;
+          const double below = a.n * z_dn_scale;
+          const double net = (east * ue - west * uw) * dy * dz
+                           + (north * vn - south * vs) * dx * dz
+                           + (above * wt - below * wb) * dx * dy;
+          const double divergence = net / volume;
+          if (!std::isfinite(divergence)) {
+            acc.bad_div = 1;
+            continue;
+          }
+          if (top) {
+            acc.top_band_max = std::max(acc.top_band_max, std::abs(divergence));
+            ++acc.top_band_cells;
+          } else {
+            acc.interior_max = std::max(acc.interior_max, std::abs(divergence));
+            acc.weighted_square += volume * divergence * divergence;
+            acc.volume_sum += volume;
+            ++acc.cells;
+          }
+        }
+      }
+    }
+    for (int li = 0; li < nlayers; ++li) {
+      const auto &acc = layers[static_cast<std::size_t>(li)];
+      if (acc.bad_face) throw std::runtime_error("Non-finite face velocity in divergence diagnostic");
+      if (acc.bad_div) throw std::runtime_error("Non-finite conservative divergence");
+      stats.interior_max = std::max(stats.interior_max, acc.interior_max);
+      stats.top_band_max = std::max(stats.top_band_max, acc.top_band_max);
+      weighted_square += acc.weighted_square;
+      volume_sum += acc.volume_sum;
+      stats.cells += acc.cells;
+      stats.top_band_cells += acc.top_band_cells;
+    }
+    if (stats.cells) stats.interior_rms = std::sqrt(weighted_square / volume_sum);
+    return stats;
+  }
   const auto contained = [&](int i,int j,int k,bool top) {
     if (i < region.i_first || i >= region.i_last || j < region.j_first || j >= region.j_last
         || k < region.k_first+1 || k >= region.k_last+1 || ((k == nz-1) != top)) return false;
     const auto flag = flags[d.cell(i,j,k)];
     return flag != 0 && flag != 2;
   };
-  for (int k = region.k_first+1; k < region.k_last+1; ++k)
+  for (int k = region.k_first+1; k < region.k_last+1; ++k) {
+    double layer_ws = 0, layer_vol = 0;
     for (int j = region.j_first; j < region.j_last; ++j)
       for (int i = region.i_first; i < region.i_last; ++i) {
         const auto c = d.cell(i,j,k);
@@ -83,11 +153,14 @@ template<class FaceValue> MassDiagnostics mass_diagnostics(const PoissonOperator
           ++stats.top_band_cells;
         } else {
           stats.interior_max = std::max(stats.interior_max, std::abs(divergence));
-          weighted_square += volume * divergence * divergence;
-          volume_sum += volume;
+          layer_ws += volume * divergence * divergence;
+          layer_vol += volume;
           ++stats.cells;
         }
       }
+    weighted_square += layer_ws;
+    volume_sum += layer_vol;
+  }
   if (stats.cells) stats.interior_rms = std::sqrt(weighted_square / volume_sum);
   if (relative_volume[0]) stats.interior_flux.relative_rms = std::sqrt(relative_square[0]/relative_volume[0]);
   if (relative_volume[1]) stats.top_band_flux.relative_rms = std::sqrt(relative_square[1]/relative_volume[1]);
