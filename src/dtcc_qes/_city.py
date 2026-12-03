@@ -278,7 +278,7 @@ def default_domain_top(heights, reference_height, vertical_clearance, spacing, *
 
 def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, resolution,
                    bounds, horizontal_padding, vertical_clearance, max_cells, terrain, vertical_grid=None,
-                   turbulence=False, _footprints=None):
+                   turbulence=False, _footprints=None, _finalize_cache=None):
     if not isinstance(turbulence, bool):
         raise ValueError("turbulence must be a bool")
     z_ref = turbulence_reference_height(city.heights, roughness_length) if turbulence else None
@@ -454,8 +454,18 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     final_footprints = None
     if _footprints is not None:
         from ._footprints import finalize_footprints
-        final_footprints = finalize_footprints(_footprints, effective_faces=faces,
-            origin=origin, resolution=spacing, shape=(nz,ny,nx), terrain=terrain, max_cells=max_cells)
+        cache_key = (
+            (tuple(map(float, origin)), (nz, ny, nx), spacing, tuple(faces.tolist()), terrain, max_cells)
+            if _finalize_cache is not None
+            else None
+        )
+        if cache_key is not None and cache_key in _finalize_cache:
+            final_footprints = _finalize_cache[cache_key]
+        else:
+            final_footprints = finalize_footprints(_footprints, effective_faces=faces,
+                origin=origin, resolution=spacing, shape=(nz,ny,nx), terrain=terrain, max_cells=max_cells)
+            if cache_key is not None:
+                _finalize_cache[cache_key] = final_footprints
         local_rings = [np.asarray(c.polygon.exterior.coords)+np.asarray(_footprints.anchor)-origin[:2]
                        for c in final_footprints.solids]
         vertical_metadata["roof_representation"] = [dict(native_id=r["native_id"],

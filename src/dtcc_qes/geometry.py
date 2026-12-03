@@ -14,6 +14,7 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
+from . import _qes
 from ._grid import cell_centres, uniform_centres
 from .result import WindResult, _solid
 from .vertical_grid import GridPreview, VerticalGrid
@@ -49,30 +50,10 @@ def bounded_passage(solid, index, spacing):
 
 
 def _raster_labels(fluid, deadline=float('inf')):
-    """Four-face components; fixed numeric arrays, no per-cell Python graph."""
-    ny, nx = fluid.shape
-    labels = np.zeros(fluid.size, np.int32)
-    queue = np.empty(fluid.size, np.int64)
-    flat = fluid.reshape(-1)
-    component = 0
-    for seed in np.flatnonzero(flat):
-        if labels[seed]:
-            continue
-        component += 1
-        head, tail = 0, 1
-        queue[0] = seed
-        labels[seed] = component
-        while head < tail:
-            if head % 4096 == 0:
-                _deadline(deadline)
-            index = int(queue[head]); head += 1
-            j, i = divmod(index, nx)
-            for other in (index-1 if i else -1, index+1 if i+1<nx else -1,
-                          index-nx if j else -1, index+nx if j+1<ny else -1):
-                if other >= 0 and flat[other] and not labels[other]:
-                    labels[other] = component
-                    queue[tail] = other; tail += 1
-    return labels.reshape(fluid.shape)
+    """Four-face components via native row-major 4-connected BFS."""
+    _deadline(deadline)
+    labels, _ = _qes._label_fluid_2d(np.ascontiguousarray(fluid, dtype=np.bool_))
+    return labels
 
 
 def _component_labels(polygons, xy, deadline):

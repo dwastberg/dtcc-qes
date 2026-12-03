@@ -32,6 +32,8 @@ static inline double spmv0_interior8_dot(const Real *__restrict__ x,
   double acc = 0.0;
 #if defined(__clang__)
 #pragma clang loop vectorize(enable)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
 #endif
   for (int u = 0; u < 8; ++u) {
     const Real yu = diag * x[u]
@@ -43,6 +45,56 @@ static inline double spmv0_interior8_dot(const Real *__restrict__ x,
   }
   return acc;
 }
+
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__AVX2__)
+#define DTCC_QES_HAS_AVX2_DISPATCH 1
+
+static inline bool cpu_supports_avx2() {
+  static const bool supported = (__builtin_cpu_supports("avx2") != 0);
+  return supported;
+}
+
+template<class Real>
+__attribute__((noinline, target("avx2")))
+static int spmv0_interior8_dot_run_avx2(int ix, int nx,
+                                        const std::uint8_t *__restrict__ mnr,
+                                        const Real *__restrict__ xr,
+                                        Real *__restrict__ yr,
+                                        const Real *__restrict__ xn,
+                                        const Real *__restrict__ xs,
+                                        const Real *__restrict__ xu,
+                                        const Real *__restrict__ xd,
+                                        Real diag, Real kx, Real ky, Real ku, Real kd,
+                                        double &row_dot) {
+  double acc = row_dot;
+  for (; ix + 8 <= nx; ix += 8) {
+    std::uint64_t m8;
+    std::memcpy(&m8, mnr + ix, 8);
+    if (m8 != 0x3F3F3F3F3F3F3F3FULL) break;
+    const Real *__restrict__ x = xr + ix;
+    Real *__restrict__ y = yr + ix;
+    const Real *__restrict__ xni = xn + ix;
+    const Real *__restrict__ xsi = xs + ix;
+    const Real *__restrict__ xui = xu + ix;
+    const Real *__restrict__ xdi = xd + ix;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
+#endif
+    for (int u = 0; u < 8; ++u) {
+      const Real yu = diag * x[u]
+                      - (kx * (x[u + 1] + x[u - 1])
+                         + ky * (xni[u] + xsi[u])
+                         + ku * xui[u] + kd * xdi[u]);
+      y[u] = yu;
+      acc += double(x[u]) * double(yu);
+    }
+  }
+  row_dot = acc;
+  return ix;
+}
+#endif
 
 template<class Real>
 static inline void smooth0_interior4(Real *__restrict__ x,
@@ -528,6 +580,9 @@ double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
     const std::uint8_t *mf = mask_full_.data();
     const std::uint8_t *mn = mask_nbr_.data();
     const Real *dtbl = diag_tbl_.data();
+#ifdef DTCC_QES_HAS_AVX2_DISPATCH
+    const bool use_avx2 = cpu_supports_avx2();
+#endif
 #pragma omp parallel for collapse(2) schedule(guided, 4) reduction(+ : dot)
     for (int iz = 0; iz < nz; ++iz) {
       for (int iy = 0; iy < ny; ++iy) {
@@ -545,11 +600,18 @@ double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
         const std::uint8_t *mfr = mf + row;
         double row_dot = 0.0;
         int ix = 0;
-        for (; ix + 8 <= nx; ix += 8) {
+        while (ix + 8 <= nx) {
           std::uint64_t m8;
           std::memcpy(&m8, mnr + ix, 8);
           if (m8 == 0x3F3F3F3F3F3F3F3FULL) {
+#ifdef DTCC_QES_HAS_AVX2_DISPATCH
+            if (use_avx2) {
+              ix = spmv0_interior8_dot_run_avx2(ix, nx, mnr, xr, yr, xn, xs, xu, xd, d63, kx, ky, ku, kd, row_dot);
+              continue;
+            }
+#endif
             row_dot += spmv0_interior8_dot(xr + ix, yr + ix, xn + ix, xs + ix, xu + ix, xd + ix, d63, kx, ky, ku, kd);
+            ix += 8;
           } else {
             for (int u = 0; u < 8; ++u) {
               const int i = ix + u;
@@ -567,6 +629,7 @@ double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
               yr[i] = yv;
               row_dot += double(xr[i]) * double(yv);
             }
+            ix += 8;
           }
         }
         for (; ix < nx; ++ix) {

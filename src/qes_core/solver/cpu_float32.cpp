@@ -61,6 +61,8 @@ static inline void sor32_interior8(float *__restrict__ s,
                                    float ae, float af, float ag, float ah, float am, float an) {
 #if defined(__clang__)
 #pragma clang loop vectorize(enable)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
 #endif
   for (int u = 0; u < 8; ++u) {
     const float prev = s[u];
@@ -83,6 +85,8 @@ static inline void sor32_interior8_track(float *__restrict__ s,
   float errs[8];
 #if defined(__clang__)
 #pragma clang loop vectorize(enable)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
 #endif
   for (int u = 0; u < 8; ++u) {
     const float prev = s[u];
@@ -97,6 +101,106 @@ static inline void sor32_interior8_track(float *__restrict__ s,
     if (err > local_max) local_max = err;
   }
 }
+
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__AVX2__)
+#define DTCC_QES_HAS_AVX2_DISPATCH 1
+
+static inline bool cpu_supports_avx2() {
+  static const bool supported = (__builtin_cpu_supports("avx2") != 0);
+  return supported;
+}
+
+__attribute__((noinline, target("avx2")))
+static int sor32_interior8_run_avx2(int h, int h_end,
+                                    const std::uint8_t *__restrict__ m_row,
+                                    float *__restrict__ s_row,
+                                    const float *__restrict__ r_row,
+                                    const float *__restrict__ o_e,
+                                    const float *__restrict__ o_w,
+                                    const float *__restrict__ o_n,
+                                    const float *__restrict__ o_s,
+                                    const float *__restrict__ o_u,
+                                    const float *__restrict__ o_d,
+                                    float fac, float one_minus_omega,
+                                    float ae, float af, float ag, float ah, float am, float an) {
+  for (; h + 8 <= h_end; h += 8) {
+    std::uint64_t m8;
+    std::memcpy(&m8, m_row + h, 8);
+    if (m8 != 0x3F3F3F3F3F3F3F3FULL) break;
+    float *__restrict__ s = s_row + h;
+    const float *__restrict__ r = r_row + h;
+    const float *__restrict__ oe = o_e + h;
+    const float *__restrict__ ow = o_w + h;
+    const float *__restrict__ on = o_n + h;
+    const float *__restrict__ os = o_s + h;
+    const float *__restrict__ ou = o_u + h;
+    const float *__restrict__ od = o_d + h;
+#if defined(__clang__)
+#pragma clang loop vectorize(enable)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
+#endif
+    for (int u = 0; u < 8; ++u) {
+      const float prev = s[u];
+      s[u] = fac * (ae * oe[u] + af * ow[u] + ag * on[u] + ah * os[u] + am * ou[u] + an * od[u] - r[u])
+             + one_minus_omega * prev;
+    }
+  }
+  return h;
+}
+
+__attribute__((noinline, target("avx2")))
+static int sor32_interior8_track_run_avx2(int h, int h_end,
+                                          const std::uint8_t *__restrict__ m_row,
+                                          float *__restrict__ s_row,
+                                          const float *__restrict__ r_row,
+                                          const float *__restrict__ o_e,
+                                          const float *__restrict__ o_w,
+                                          const float *__restrict__ o_n,
+                                          const float *__restrict__ o_s,
+                                          const float *__restrict__ o_u,
+                                          const float *__restrict__ o_d,
+                                          float fac, float one_minus_omega,
+                                          float ae, float af, float ag, float ah, float am, float an,
+                                          float &local_max, int &local_nf) {
+  float lmax = local_max;
+  int lnf = local_nf;
+  for (; h + 8 <= h_end; h += 8) {
+    std::uint64_t m8;
+    std::memcpy(&m8, m_row + h, 8);
+    if (m8 != 0x3F3F3F3F3F3F3F3FULL) break;
+    float *__restrict__ s = s_row + h;
+    const float *__restrict__ r = r_row + h;
+    const float *__restrict__ oe = o_e + h;
+    const float *__restrict__ ow = o_w + h;
+    const float *__restrict__ on = o_n + h;
+    const float *__restrict__ os = o_s + h;
+    const float *__restrict__ ou = o_u + h;
+    const float *__restrict__ od = o_d + h;
+    float errs[8];
+#if defined(__clang__)
+#pragma clang loop vectorize(enable)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
+#endif
+    for (int u = 0; u < 8; ++u) {
+      const float prev = s[u];
+      const float next = fac * (ae * oe[u] + af * ow[u] + ag * on[u] + ah * os[u] + am * ou[u] + an * od[u] - r[u])
+                         + one_minus_omega * prev;
+      s[u] = next;
+      errs[u] = fabsf(next - prev);
+    }
+    for (int u = 0; u < 8; ++u) {
+      const float err = errs[u];
+      if (!std::isfinite(err)) lnf = 1;
+      if (err > lmax) lmax = err;
+    }
+  }
+  local_max = lmax;
+  local_nf = lnf;
+  return h;
+}
+#endif
 } // namespace
 
 template<class Real> template<bool Compact> void SolverState<Real>::rhs32() {
@@ -196,6 +300,9 @@ int SolverState<Real>::rb32_batch(int batch, bool check_legacy_stop, Real &out_l
   const Stencil *tables = Compact ? operator_.tables().data() : nullptr;
   const float *factors = Compact ? factors_.data() : nullptr;
   const float one_minus_omega = 1.0f - omega;
+#ifdef DTCC_QES_HAS_AVX2_DISPATCH
+  const bool use_avx2 = cpu_supports_avx2();
+#endif
 
   auto run_row = [&](int k, int j, int col, bool track, bool do_trend,
                      float &local_max, int &local_nf, TrendTotals &local_trend) {
@@ -231,12 +338,20 @@ int SolverState<Real>::rb32_batch(int batch, bool check_legacy_stop, Real &out_l
       int h = h_start;
       if (!do_trend) {
         if (!track) {
-          for (; h + 8 <= h_end; h += 8) {
+          while (h + 8 <= h_end) {
             std::uint64_t m8;
             std::memcpy(&m8, m_row + h, 8);
             if (m8 == 0x3F3F3F3F3F3F3F3FULL) {
+#ifdef DTCC_QES_HAS_AVX2_DISPATCH
+              if (use_avx2) {
+                h = sor32_interior8_run_avx2(h, h_end, m_row, s_row, r_row, o_e, o_w, o_n, o_s, o_u, o_d,
+                                             fac63, one_minus_omega, ae63, af63, ag63, ah63, am63, an63);
+                continue;
+              }
+#endif
               sor32_interior8(s_row + h, r_row + h, o_e + h, o_w + h, o_n + h, o_s + h, o_u + h, o_d + h,
                               fac63, one_minus_omega, ae63, af63, ag63, ah63, am63, an63);
+              h += 8;
             } else {
               for (int u = 0; u < 8; ++u) {
                 const int hu = h + u;
@@ -249,6 +364,7 @@ int SolverState<Real>::rb32_batch(int batch, bool check_legacy_stop, Real &out_l
                                    + a.m * o_u[hu] + a.n * o_d[hu] - r_row[hu])
                               + one_minus_omega * prev;
               }
+              h += 8;
             }
           }
           for (; h < h_end; ++h) {
@@ -262,13 +378,22 @@ int SolverState<Real>::rb32_batch(int batch, bool check_legacy_stop, Real &out_l
                          + one_minus_omega * prev;
           }
         } else {
-          for (; h + 8 <= h_end; h += 8) {
+          while (h + 8 <= h_end) {
             std::uint64_t m8;
             std::memcpy(&m8, m_row + h, 8);
             if (m8 == 0x3F3F3F3F3F3F3F3FULL) {
+#ifdef DTCC_QES_HAS_AVX2_DISPATCH
+              if (use_avx2) {
+                h = sor32_interior8_track_run_avx2(h, h_end, m_row, s_row, r_row, o_e, o_w, o_n, o_s, o_u, o_d,
+                                                   fac63, one_minus_omega, ae63, af63, ag63, ah63, am63, an63,
+                                                   local_max, local_nf);
+                continue;
+              }
+#endif
               sor32_interior8_track(s_row + h, r_row + h, o_e + h, o_w + h, o_n + h, o_s + h, o_u + h, o_d + h,
                                     fac63, one_minus_omega, ae63, af63, ag63, ah63, am63, an63,
                                     local_max, local_nf);
+              h += 8;
             } else {
               for (int u = 0; u < 8; ++u) {
                 const int hu = h + u;
@@ -285,6 +410,7 @@ int SolverState<Real>::rb32_batch(int batch, bool check_legacy_stop, Real &out_l
                 if (!std::isfinite(err)) local_nf = 1;
                 if (err > local_max) local_max = err;
               }
+              h += 8;
             }
           }
           for (; h < h_end; ++h) {

@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -663,4 +664,65 @@ NB_MODULE(_qes, m)
     transpose_zyx_to_yxz_masked_nan_f64(src.data(), mask.data(), dst.data(), nz, ny, nx, c);
   }, nb::arg("src").noconvert(), nb::arg("mask").noconvert(), nb::arg("dst").noconvert(),
      "nz"_a, "ny"_a, "nx"_a, "c"_a, nb::call_guard<nb::gil_scoped_release>());
+
+  using Bool2D = nb::ndarray<nb::numpy, const bool, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+  m.def("_label_fluid_2d", [](Bool2D fluid) {
+    const std::size_t ny = fluid.shape(0);
+    const std::size_t nx = fluid.shape(1);
+    const std::size_t total = ny * nx;
+    if (total > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+      throw std::invalid_argument("fluid mask exceeds int32 label capacity");
+    nb::object labels_obj = nb::module_::import_("numpy").attr("zeros")(nb::make_tuple(ny, nx), "dtype"_a = "int32");
+    auto labels_arr = nb::cast<nb::ndarray<nb::numpy, std::int32_t, nb::ndim<2>, nb::c_contig, nb::device::cpu>>(labels_obj);
+    std::int32_t *labels = labels_arr.data();
+    const bool *fluid_data = fluid.data();
+    std::int32_t component = 0;
+    {
+      nb::gil_scoped_release release;
+      if (total > 0) {
+        std::vector<std::uint32_t> queue(total);
+        for (std::size_t seed = 0; seed < total; ++seed) {
+          if (!fluid_data[seed] || labels[seed] != 0) continue;
+          ++component;
+          std::size_t head = 0, tail = 0;
+          queue[tail++] = static_cast<std::uint32_t>(seed);
+          labels[seed] = component;
+          while (head < tail) {
+            const std::size_t idx = queue[head++];
+            const std::size_t j = idx / nx;
+            const std::size_t i = idx - j * nx;
+            if (i > 0) {
+              const std::size_t nb = idx - 1;
+              if (fluid_data[nb] && labels[nb] == 0) {
+                labels[nb] = component;
+                queue[tail++] = static_cast<std::uint32_t>(nb);
+              }
+            }
+            if (i + 1 < nx) {
+              const std::size_t nb = idx + 1;
+              if (fluid_data[nb] && labels[nb] == 0) {
+                labels[nb] = component;
+                queue[tail++] = static_cast<std::uint32_t>(nb);
+              }
+            }
+            if (j > 0) {
+              const std::size_t nb = idx - nx;
+              if (fluid_data[nb] && labels[nb] == 0) {
+                labels[nb] = component;
+                queue[tail++] = static_cast<std::uint32_t>(nb);
+              }
+            }
+            if (j + 1 < ny) {
+              const std::size_t nb = idx + nx;
+              if (fluid_data[nb] && labels[nb] == 0) {
+                labels[nb] = component;
+                queue[tail++] = static_cast<std::uint32_t>(nb);
+              }
+            }
+          }
+        }
+      }
+    }
+    return nb::make_tuple(labels_obj, static_cast<int>(component));
+  }, "fluid"_a);
 }
