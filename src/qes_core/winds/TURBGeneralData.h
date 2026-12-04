@@ -60,6 +60,10 @@
  */
 class TURBGeneralData
 {
+private:
+  std::shared_ptr<std::vector<int>> icellfluid_storage_;
+  std::shared_ptr<std::vector<int>> iturbflag_storage_;
+  std::shared_ptr<std::vector<float>> Lm_storage_;
 
 public:
   struct FusedOutput {
@@ -104,12 +108,13 @@ public:
   float getMixingLengthBound() const noexcept { return mixingLengthBound; }
 
   void derivativeVelocity();
+  std::vector<int> &mutableTurbFlag() { return *iturbflag_storage_; }
 
   // General QES Domain Data
   qes::Domain domain;
 
-  std::vector<int> icellfluid; /**< fluid cells, excluding the domain shell and top layer */
-  std::vector<int> iturbflag; /**< 0 solid, 1 fluid, 2 stair-step terrain wall, 4 stair-step building wall */
+  const std::vector<int> &icellfluid; /**< fluid cells, excluding the domain shell and top layer (immutable after prepare) */
+  const std::vector<int> &iturbflag; /**< 0 solid, 1 fluid, 2 stair-step terrain wall, 4 stair-step building wall (immutable after prepare) */
 
   ///@{
   /** Velocity gradient tensor */
@@ -124,7 +129,7 @@ public:
   std::vector<float> Gzz;
   ///@}
 
-  std::vector<float> Lm; /**< mixing length */
+  const std::vector<float> &Lm; /**< mixing length (immutable after prepare) */
 
   ///@{
   /** stress tensor */

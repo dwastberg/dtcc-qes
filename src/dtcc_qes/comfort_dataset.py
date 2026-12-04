@@ -186,7 +186,7 @@ class QESWindComfortDataset(SolvedDataset):
         return result
 
 
-_WORKER_BYTES_PER_CELL = 72  # Measured ~61 B/cell on a 34 M-cell grid; kept conservative.
+_WORKER_BYTES_PER_CELL = 48  # Measured ~41 B/cell after sharing immutable wind/turb arrays across workers; kept conservative.
 _MIN_EXTRA_WORKER_BYTES = 1536 * 1024 * 1024  # Floor: never fewer workers than the original fixed budget.
 _PHYSICAL_MEMORY_FRACTION = 0.25
 _AVAILABLE_MEMORY_FRACTION = 0.5

@@ -104,7 +104,8 @@ template<class Real> template<bool Compact> void SolverState<Real>::rhs32() {
   const int nx = domain.nx(), ny = domain.ny(), nz = domain.nz();
   const int cx = nx - 1, cy = ny - 1, cz = nz - 1;
   const bool rb = order_ == SweepOrder::RedBlack;
-#pragma omp parallel for collapse(2) schedule(static) if(rb) default(none) shared(WGD, R, nx, ny, nz, cx, cy, cz, rb)
+  const float neg2_alpha1_sq = -2.0f * float(alpha1) * float(alpha1);
+#pragma omp parallel for collapse(2) schedule(static) if(rb) default(none) shared(WGD, R, nx, ny, nz, cx, cy, cz, rb, neg2_alpha1_sq)
   for (int k = 1; k < nz - 2; ++k) {
     for (int j = 0; j < cy; ++j) {
       for (int i = 0; i < cx; ++i) {
@@ -116,7 +117,7 @@ template<class Real> template<bool Compact> void SolverState<Real>::rhs32() {
         // Calculate divergence of initial velocity field
         // m/n already include 1/(dz * centre separation). Cancel only the
         // centre separation here, retaining 1/dz for the vertical divergence.
-        R[dst] = (-2.0f * pow(alpha1, 2.0))
+        R[dst] = neg2_alpha1_sq
                    * (((a.e * WGD->u0[domain.faceAdd(icell_face, 1, 0, 0)]
                         - a.f * WGD->u0[icell_face])
                        * domain.dx())
@@ -484,14 +485,21 @@ template<> float SolverState<float>::corrected_face(int component, int i, int j,
   const auto icell_cent = domain.cell(i, j, k), icell_face = domain.face(i, j, k);
   const auto a = operator_.stencil(icell_cent, k);
   const auto idx = cell_index(i, j, k);
-  if (component == 0) return WGD->u0[icell_face]
-                             + (1.0f / (2.0f * (float)pow(alpha1, 2.0))) * a.f * domain.dx()
-                                 * (lambda[idx] - lambda[cell_index(i - 1, j, k)]);
-  if (component == 1) return WGD->v0[icell_face]
-                             + (1.0f / (2.0f * (float)pow(alpha1, 2.0))) * a.h * domain.dy()
-                                 * (lambda[idx] - lambda[cell_index(i, j - 1, k)]);
+  if (component == 0) {
+    const float alpha1_sq = float(alpha1) * float(alpha1);
+    return WGD->u0[icell_face]
+           + (1.0f / (2.0f * alpha1_sq)) * a.f * domain.dx()
+               * (lambda[idx] - lambda[cell_index(i - 1, j, k)]);
+  }
+  if (component == 1) {
+    const float alpha1_sq = float(alpha1) * float(alpha1);
+    return WGD->v0[icell_face]
+           + (1.0f / (2.0f * alpha1_sq)) * a.h * domain.dy()
+               * (lambda[idx] - lambda[cell_index(i, j - 1, k)]);
+  }
+  const float alpha2_sq = float(alpha2) * float(alpha2);
   return WGD->w0[icell_face]
-                             + (1.0f / (2.0f * (float)pow(alpha2, 2.0))) * a.n * domain.dz_array[k]
-                                 * (lambda[idx] - lambda[cell_index(i, j, k - 1)]);
+         + (1.0f / (2.0f * alpha2_sq)) * a.n * domain.dz_array[k]
+             * (lambda[idx] - lambda[cell_index(i, j, k - 1)]);
 }
 }

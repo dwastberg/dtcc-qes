@@ -262,7 +262,7 @@ void PolyBuilding::rasterizeCellFlags(WINDSGeneralData *WGD, int building_number
           long icell_cent = WGD->domain.cell(i, j, k);
           WGD->icellflag[icell_cent] = 0;
           if (WGD->ibuilding_flag[icell_cent] == -1) {
-            WGD->ibuilding_flag[icell_cent] = building_number;
+            WGD->mutableBuildingFlags()[icell_cent] = building_number;
           }
         }
       }

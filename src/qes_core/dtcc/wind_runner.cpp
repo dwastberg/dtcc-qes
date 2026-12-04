@@ -173,13 +173,16 @@ struct WindRunner::Impl {
        const TurbulenceSettings &t)
     : grid(g), inputs(g, m, b, t),model(m),
       data(std::make_unique<WINDSGeneralData>(make_domain(inputs), inputs.buildings,
-        inputs.parameterizations, inputs.inflow.site_z0))
+        inputs.parameterizations, inputs.inflow.site_z0, false))
   {
     poisson = std::make_shared<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
     if (inputs.turbulence_enabled) {
       check_turbulence_margin(inputs, *data, grid);
       turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get(), false);
-      mixing_length_method = inputs.turbulence.methodLocalMixing;
+      // TURBGeneralData copied mixingLengths (double) into Lm (float); release the double cache.
+      // Explicit WindRunner::mixing_length() calls recompute on demand via fast EDT.
+      std::vector<double>().swap(data->mixingLengths);
+      mixing_length_method = -1;
     }
     refresh_memory();
   }
@@ -188,19 +191,22 @@ struct WindRunner::Impl {
       data(WINDSGeneralData::cloneForWorker(*src.data)),
       turbulence(src.turbulence ? TURBGeneralData::cloneForWorker(*src.turbulence, data.get()) : nullptr),
       poisson(src.poisson),
-      mixing_length_method(src.mixing_length_method)
+      mixing_length_method(-1)
   {
     refresh_memory();
   }
   void refresh_memory() {
     const auto &d=*data;
     std::size_t bytes=0;
-    for (const auto *a : {&d.z0_domain_u,&d.z0_domain_v,&d.e,&d.f,&d.g,&d.h,&d.m,&d.n,
+    for (const auto *a : {&d.e,&d.f,&d.g,&d.h,&d.m,&d.n,
                          &d.terrain,
                          &d.effective_height,&d.u0,&d.v0,&d.w0,&d.u,&d.v,&d.w})
       bytes+=a->capacity()*sizeof(float);
-    for (const auto *a : {&d.ibuilding_flag,&d.building_id,&d.icellflag,&d.icellflag_initial,&d.terrain_face_id})
+    for (const auto *a : {&d.building_id,&d.icellflag,&d.terrain_face_id})
       bytes+=a->capacity()*sizeof(int);
+    if (!d.isWorker()) {
+      bytes+=(d.ibuilding_flag.capacity()+d.icellflag_initial.capacity())*sizeof(int);
+    }
     bytes+=d.mixingLengths.capacity()*sizeof(double);
     resources.set_bytes(bytes);
   }
@@ -255,7 +261,7 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
   auto &data = *state.data;
   const auto &d = data.domain;
   MixingLengthData out;
-  out.reused = state.mixing_length_method == method;
+  out.reused = state.mixing_length_method == method && !data.mixingLengths.empty();
   if (!out.reused) {
     progress_phase("mixing_length_computation");
     const auto started = std::chrono::steady_clock::now();
@@ -280,21 +286,39 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
   out.z.assign(d.z.begin()+1, d.z.end());
   out.z_faces.assign(d.z_face.begin()+1, d.z_face.end());
   const auto count = std::size_t(out.nx) * out.ny * out.nz;
-  out.values.assign(count, std::numeric_limits<float>::quiet_NaN());
-  out.fluid.resize(count, 0);
-  for (int k = 1; k <= out.nz; ++k)
-    for (int j = 0; j < out.ny; ++j)
+  out.values.resize(count);
+  out.fluid.resize(count);
+  const float nan_f = std::numeric_limits<float>::quiet_NaN();
+  const int *init_flags = data.icellflag_initial.data();
+  const double *ml_src = data.mixingLengths.data();
+  float *val_dst = out.values.data();
+  std::uint8_t *fl_dst = out.fluid.data();
+  int invalid = 0;
+#pragma omp parallel for collapse(2) schedule(static) reduction(| : invalid)
+  for (int k = 1; k <= out.nz; ++k) {
+    for (int j = 0; j < out.ny; ++j) {
+      const std::size_t dst_row = (std::size_t(k - 1) * out.ny + j) * out.nx;
+      const std::size_t src_row = std::size_t(d.cell(0, j, k));
       for (int i = 0; i < out.nx; ++i) {
-        const auto source = d.cell(i,j,k);
-        const int flag = data.icellflag_initial[source];
-        if (flag == 0 || flag == 2) continue;
-        const auto target = (std::size_t(k-1) * out.ny + j) * out.nx + i;
-        const float value = float(mixing_length_von_karman * data.mixingLengths[source]);
-        if (!std::isfinite(value) || value < 0)
-          throw std::runtime_error("Invalid geometry mixing length in a physical fluid cell");
-        out.values[target] = value;
-        out.fluid[target] = 1;
+        const std::size_t target = dst_row + std::size_t(i);
+        const int flag = init_flags[src_row + std::size_t(i)];
+        if (flag == 0 || flag == 2) {
+          val_dst[target] = nan_f;
+          fl_dst[target] = 0;
+          continue;
+        }
+        const float value = float(mixing_length_von_karman * ml_src[src_row + std::size_t(i)]);
+        if (!std::isfinite(value) || value < 0) {
+          invalid = 1;
+          continue;
+        }
+        val_dst[target] = value;
+        fl_dst[target] = 1;
       }
+    }
+  }
+  if (invalid)
+    throw std::runtime_error("Invalid geometry mixing length in a physical fluid cell");
   progress_scope.finish();
   return out;
 }
@@ -424,6 +448,11 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.data->canyon_incident_u.clear();state.data->canyon_incident_v.clear();
       state.data->canyon_fallback_reasons.clear();
       state.data->resetCanyonCounters();
+      std::vector<float>().swap(state.data->wakeDeficitU);
+      std::vector<float>().swap(state.data->wakeDeficitV);
+      std::vector<float>().swap(state.data->wakeRoofSpeed2U);
+      std::vector<unsigned char>().swap(state.data->wakeCavity);
+      std::vector<float>().swap(state.data->tallBuildingWeight);
       state.refresh_memory();
 
       if (!success) {
@@ -486,6 +515,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     trace_recorder->frame(name,building);
   }}:std::function<void(const char *,int)>{});
   if (!data.wakeDeficitU.empty()) result.wake = wake_fields(data);
+  std::vector<float>().swap(data.wakeDeficitU);
+  std::vector<float>().swap(data.wakeDeficitV);
+  std::vector<float>().swap(data.wakeRoofSpeed2U);
+  std::vector<unsigned char>().swap(data.wakeCavity);
   if(experiment) {
     auto& out=*result.experiment;
     out.canyon_model=data.research_canyon_model;
@@ -514,6 +547,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   if (controller) {
     controller->check("after_initialization");
   }
+  const bool need_faces = bool(state.turbulence) || (experiment != nullptr) || bool(trace_recorder);
+  const auto face_dest = need_faces
+      ? std::optional<solver::FaceDestination>(solver::FaceDestination(data))
+      : std::nullopt;
   solver::SolveDiagnostics diagnostics;
   try {
     const auto run = [&](auto &workspace) {
@@ -552,9 +589,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       const solver::LayerRange centered_layers = extract_layer >= 0
         ? solver::LayerRange{extract_layer, extract_layer + 1}
         : solver::LayerRange{0, -1};
-      workspace.finalize(solver::FaceDestination(data),
+      workspace.finalize(face_dest,
                          solver::CenteredDestination{result.velocity,result.cell_flags},&mass,centered_layers);
       if (result.wake && !data.tallBuildingWeight.empty()) add_tall_building_turbulence(data, result.velocity, *result.wake);
+      std::vector<float>().swap(data.tallBuildingWeight);
       if (const auto report = workspace.estimate_report())
         result.stop_estimate = stop_estimate_data(*report,options.stop_rule,workspace.termination());
       stage_progress("projection");
@@ -612,7 +650,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
           : solver::LayerRange{0, -1};
         const auto rep = active->solve(
             solver::ConditionInputs(data), cfg,
-            solver::FaceDestination(data),
+            face_dest,
             solver::CenteredDestination{result.velocity, result.cell_flags},
             &mass, &completed_sweeps_, centered_layers);
         timings.rhs_seconds = rep.rhs_seconds;
@@ -620,6 +658,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
         timings.finalization_seconds = rep.finalization_seconds;
         if (result.wake && !data.tallBuildingWeight.empty())
           add_tall_building_turbulence(data, result.velocity, *result.wake);
+        std::vector<float>().swap(data.tallBuildingWeight);
         if (rep.estimate)
           result.stop_estimate = stop_estimate_data(*rep.estimate, options.stop_rule, rep.termination);
         stage_progress("projection");

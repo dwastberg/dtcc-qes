@@ -84,7 +84,7 @@ void TURBWall::get_stairstep_wall_id(WINDSGeneralData *WGD, int cellflag)
 
 void TURBWall::set_stairstep_wall_flag(TURBGeneralData *TGD, int cellflag)
 {
-  int *turbflag = TGD->iturbflag.data();
+  int *turbflag = TGD->mutableTurbFlag().data();
 
   for (const auto &entry : wall_below_indices) turbflag[entry.cellID] = cellflag;
   for (const auto &entry : wall_above_indices) turbflag[entry.cellID] = cellflag;

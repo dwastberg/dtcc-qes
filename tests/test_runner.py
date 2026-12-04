@@ -40,13 +40,17 @@ def test_bound_runner_matches_reference(case):
     assert result["cell_flags"].shape == (g.nz, g.ny, g.nx)
     for name in ("x", "y", "z", "velocity", "cell_flags"):
         array = result[name]
-        assert array.flags.c_contiguous and array.flags.owndata
+        assert array.flags.c_contiguous and array.flags.writeable
         assert array.dtype == (np.int32 if name == "cell_flags" else np.float32)
     diagnostics = result["diagnostics"]
     assert diagnostics["converged"]
     assert diagnostics["max_lagrange_multiplier_change"] <= diagnostics["tolerance"]
     assert result["building_count"] == len(case.buildings)
     assert result["turbulence"] is None
+    saved_velocity = result["velocity"].copy()
+    del runner
+    gc.collect()
+    np.testing.assert_array_equal(result["velocity"], saved_velocity)
 
 
 from fixtures.specs import native_turbulence as turbulence_settings
@@ -86,7 +90,7 @@ def test_turbulence_arrays_masks_metadata_and_ownership(method, precision):
         array = turb[name]
         assert array.shape == ((*shape, 6) if name == "stress" else shape)
         assert array.dtype == (np.float32 if name in float_arrays else np.uint8)
-        assert array.flags.c_contiguous and array.flags.owndata
+        assert array.flags.c_contiguous and array.flags.writeable
     computed = turb["state"] > 0
     assert computed.sum() == turb["computed_cells"]
     assert not computed[-1].any() and not computed[:, (0, -1), :].any()

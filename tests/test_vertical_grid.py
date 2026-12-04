@@ -1,4 +1,5 @@
 from dataclasses import FrozenInstanceError
+import gc
 
 import numpy as np
 import pytest
@@ -156,8 +157,10 @@ def test_native_layers_are_snapshotted_and_owned():
     first["z_faces"][:] = -1
     second = runner.solve(condition, solver)
     del runner
+    gc.collect()
     np.testing.assert_array_equal(second["z_faces"], saved)
-    assert second["z_faces"].flags.owndata
+    assert second["z_faces"].flags.c_contiguous and second["z_faces"].flags.writeable
+    assert not np.shares_memory(first["z_faces"], second["z_faces"])
     assert second["z_faces"].dtype == np.float32
 
 

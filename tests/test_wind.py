@@ -1,4 +1,5 @@
 from fixtures.oracles import assert_wind_archive
+import gc
 import json
 import logging
 from pathlib import Path
@@ -33,7 +34,11 @@ def test_public_api_matches_references(case, translation):
     assert result.metadata["model"]["backend"] == _qes.cpu_backend
     assert result.metadata["versions"]["dtcc_core"]["version"]
     assert result.metadata["model"]["sensor"] == (case.wind.sensor_x, case.wind.sensor_y)
-    assert result.velocity.flags.owndata and result.velocity.dtype == np.float32
+    saved_velocity = result.velocity.copy()
+    gc.collect()
+    assert result.velocity.flags.c_contiguous and result.velocity.flags.writeable
+    assert result.velocity.dtype == np.float32
+    np.testing.assert_array_equal(result.velocity, saved_velocity)
     for old, building in zip(before, city.buildings):
         np.testing.assert_array_equal(building.lod0.vertices, old)
     json.dumps(result.metadata, allow_nan=False)

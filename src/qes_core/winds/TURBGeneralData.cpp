@@ -83,7 +83,13 @@ struct SpanStencil {
 
 TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralData *WGD,
                                  bool allocate_legacy_outputs)
-  : domain(WGD->domain)
+  : icellfluid_storage_(std::make_shared<std::vector<int>>()),
+    iturbflag_storage_(std::make_shared<std::vector<int>>()),
+    Lm_storage_(std::make_shared<std::vector<float>>()),
+    domain(WGD->domain),
+    icellfluid(*icellfluid_storage_),
+    iturbflag(*iturbflag_storage_),
+    Lm(*Lm_storage_)
 {
 
   auto StartTime = std::chrono::high_resolution_clock::now();
@@ -131,11 +137,12 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   const int cy = domain.ny() - 1;
   const int cz = domain.nz() - 1;
   activeColumn.assign(static_cast<std::size_t>(cx) * cy, 0);
+  auto &fluid_vec = *icellfluid_storage_;
   if (cx > 2 && cy > 2 && cz > 2) {
-    icellfluid.reserve(static_cast<std::size_t>(cx - 2) * (cy - 2) * (cz - 2));
+    fluid_vec.reserve(static_cast<std::size_t>(cx - 2) * (cy - 2) * (cz - 2));
   }
   const int *cell_flags = m_WGD->icellflag.data();
-  int *turb_flags = iturbflag.data();
+  int *turb_flags = iturbflag_storage_->data();
   const int cell_plane = cx * cy;
   for (int k = 1; k < domain.nz() - 2; k++) {
     const int k_off = k * cell_plane;
@@ -146,7 +153,7 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
         const int id = i + row_3d;
         const int f = cell_flags[id];
         if (f != 0 && f != 2) {
-          icellfluid.push_back(id);
+          fluid_vec.push_back(id);
           turb_flags[id] = 1;
           activeColumn[static_cast<std::size_t>(row_2d + i)] = 1;
         }
@@ -178,7 +185,7 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
   const std::size_t n_fluid = icellfluid.size();
   const int *fluid_ids = icellfluid.data();
   const double *raw_ml = m_WGD->mixingLengths.data();
-  float *lm_data = Lm.data();
+  float *lm_data = Lm_storage_->data();
   const float kappa = vonKar;
   const float lm_bound = mixingLengthBound;
 #pragma omp parallel for schedule(static)
@@ -221,10 +228,13 @@ TURBGeneralData::TURBGeneralData(const TurbulenceConfig &config, WINDSGeneralDat
 }
 
 TURBGeneralData::TURBGeneralData(const TURBGeneralData &src, WINDSGeneralData *worker_wgd, WorkerTag)
-  : domain(worker_wgd->domain),
-    icellfluid(src.icellfluid),
-    iturbflag(src.iturbflag),
-    Lm(src.Lm),
+  : icellfluid_storage_(src.icellfluid_storage_),
+    iturbflag_storage_(src.iturbflag_storage_),
+    Lm_storage_(src.Lm_storage_),
+    domain(worker_wgd->domain),
+    icellfluid(*icellfluid_storage_),
+    iturbflag(*iturbflag_storage_),
+    Lm(*Lm_storage_),
     m_WGD(worker_wgd),
     activeColumn(src.activeColumn),
     fixedHorizontalSpan(src.fixedHorizontalSpan),
@@ -257,10 +267,10 @@ void TURBGeneralData::allocateMemory(bool allocate_legacy_outputs)
   long numcell_cent = domain.numCellCentered();
 
   // logic variable
-  iturbflag.resize(numcell_cent, 0);
+  iturbflag_storage_->resize(numcell_cent, 0);
 
   // local mixing length
-  Lm.resize(numcell_cent, 0.0);
+  Lm_storage_->resize(numcell_cent, 0.0);
 
   ensureGradientStorage();
 
@@ -357,11 +367,13 @@ void TURBGeneralData::frictionVelocity()
   }
   // The ground ghost is excluded. Interpolate vectors before taking magnitude,
   // and retain a double accumulator independent of horizontal population size.
+  const bool has_faces = !m_WGD->u.empty() && !m_WGD->v.empty() && !m_WGD->w.empty();
   referenceSampling = dtcc_qes::sample_reference(domain.z, zRef,
     std::size_t(domain.nx()-1)*(domain.ny()-1), [&](int k, std::size_t column) {
       const int i = column % (domain.nx()-1), j = column / (domain.nx()-1);
       const auto cell = domain.cell(i,j,k), face = domain.face(i,j,k);
       const bool fluid = m_WGD->icellflag[cell] != 0 && m_WGD->icellflag[cell] != 2;
+      if (!has_faces) return std::make_pair(fluid, std::array<double,3>{0.0, 0.0, 0.0});
       // Preserve the existing native face-pair addition before widening.
       return std::make_pair(fluid, std::array<double,3>{
         .5*(m_WGD->u[face]+m_WGD->u[face+1]),

@@ -53,7 +53,7 @@ public:
   MGCGSolver &operator=(const MGCGSolver &) = delete;
 
   MGCGReport solve(ConditionInputs input, const MGCGConfig &config,
-                   FaceDestination faces,
+                   std::optional<FaceDestination> faces,
                    std::optional<CenteredDestination> centered = std::nullopt,
                    MassDiagnostics *final_mass = nullptr,
                    std::atomic<int> *completed_sweeps = nullptr,
@@ -116,6 +116,10 @@ private:
 
   void build_rhs(const ConditionInputs &input);
   double max_face_step(const ConditionInputs &input, const Real *p_vec, double alpha) const;
+  template<bool Compact>
+  void finalize_impl(const ConditionInputs &input, std::optional<FaceDestination> faces,
+                     std::optional<CenteredDestination> centered, MassDiagnostics *final_mass,
+                     LayerRange centered_layers) const;
 };
 
 extern template class MGCGSolver<float>;

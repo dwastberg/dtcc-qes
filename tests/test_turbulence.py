@@ -237,7 +237,8 @@ def test_run_returns_wind_and_turbulence_in_one_call(method,precision,monkeypatc
         expected_shape = (*actual.cell_flags.shape,6) if name == "stress" else actual.cell_flags.shape
         assert array.shape == expected_shape
         assert array.dtype == (bool if name in ("computed","capped","stress_valid") else np.float32)
-        assert array.flags.c_contiguous and array.flags.owndata
+        assert array.flags.c_contiguous and array.flags.writeable
+    assert not np.shares_memory(actual.velocity, baseline.velocity)
     assert actual.streamwise_std.dtype == actual.turbulence_intensity.dtype == np.float64
 
 
