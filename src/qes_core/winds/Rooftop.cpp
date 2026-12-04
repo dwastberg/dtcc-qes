@@ -128,12 +128,15 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
   }
 
   if (k_ref < nz - 1) {
+    const float cos_u = std::cos(upwind_dir);
+    const float sin_u = std::sin(upwind_dir);
     // Smaller of H and the effective cross-wind width (Weff)
     small_dimension = MIN_S(width_eff, H);
     // Larger of H and the effective cross-wind width (Weff)
     long_dimension = MAX_S(width_eff, H);
     R_scale = pow(small_dimension, (2.0 / 3.0)) * pow(long_dimension, (1.0 / 3.0));// Scaling length
     R_cx = 0.99 * R_scale;// Normalized cavity length
+    const float inv_half_Rcx = 1.0f / (0.5f * R_cx);
     vd = 0.22 * R_scale;// Cavity height
     z_ref = (vd / sqrt(0.5 * R_cx));
     // Finding index related to height of building plus rooftop height
@@ -188,13 +191,13 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
           // No solid cell and at least one velocity component is applicable for the parameterization
           if ((u_flag + v_flag + w_flag) > 0 && WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
             // x location of u component in local coordinates
-            x_u = (i * dx - building_cent_x) * cos(upwind_dir) + ((j + 0.5) * dy - building_cent_y) * sin(upwind_dir);
+            x_u = (i * dx - building_cent_x) * cos_u + ((j + 0.5) * dy - building_cent_y) * sin_u;
             // y location of u component in local coordinates
-            y_u = -(i * dx - building_cent_x) * sin(upwind_dir) + ((j + 0.5) * dy - building_cent_y) * cos(upwind_dir);
+            y_u = -(i * dx - building_cent_x) * sin_u + ((j + 0.5) * dy - building_cent_y) * cos_u;
             // x location of v component in local coordinates
-            x_v = ((i + 0.5) * dx - building_cent_x) * cos(upwind_dir) + (j * dy - building_cent_y) * sin(upwind_dir);
+            x_v = ((i + 0.5) * dx - building_cent_x) * cos_u + (j * dy - building_cent_y) * sin_u;
             // y location of v component in local coordinates
-            y_v = -((i + 0.5) * dx - building_cent_x) * sin(upwind_dir) + (j * dy - building_cent_y) * cos(upwind_dir);
+            y_v = -((i + 0.5) * dx - building_cent_x) * sin_u + (j * dy - building_cent_y) * cos_u;
             // Distance from front face of the building in x direction for u component
             h_x = abs(x_u - x_front);
             // Distance from front face of the building in y direction for u component
@@ -333,13 +336,13 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
               // No solid cell and at least one velocity component is applicable for the parameterization
               if ((u_flag + v_flag + w_flag) > 0 && WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
                 // x location of u component in local coordinates
-                x_u = (i * dx - building_cent_x) * cos(upwind_dir) + ((j + 0.5) * dy - building_cent_y) * sin(upwind_dir);
+                x_u = (i * dx - building_cent_x) * cos_u + ((j + 0.5) * dy - building_cent_y) * sin_u;
                 // y location of u component in local coordinates
-                y_u = -(i * dx - building_cent_x) * sin(upwind_dir) + ((j + 0.5) * dy - building_cent_y) * cos(upwind_dir);
+                y_u = -(i * dx - building_cent_x) * sin_u + ((j + 0.5) * dy - building_cent_y) * cos_u;
                 // x location of v component in local coordinates
-                x_v = ((i + 0.5) * dx - building_cent_x) * cos(upwind_dir) + (j * dy - building_cent_y) * sin(upwind_dir);
+                x_v = ((i + 0.5) * dx - building_cent_x) * cos_u + (j * dy - building_cent_y) * sin_u;
                 // y location of v component in local coordinates
-                y_v = -((i + 0.5) * dx - building_cent_x) * sin(upwind_dir) + (j * dy - building_cent_y) * cos(upwind_dir);
+                y_v = -((i + 0.5) * dx - building_cent_x) * sin_u + (j * dy - building_cent_y) * cos_u;
                 // Distance from front face of the building in x direction for u component
                 h_x = abs(x_u - x_front);
                 // Distance from front face of the building in y direction for u component
@@ -368,8 +371,10 @@ void PolyBuilding::rooftop(WINDSGeneralData *WGD)
                     break;
                   }
                 }
-                shell_heightu_part = 1.0 - pow((0.5 * R_cx - hd_u) / (0.5 * R_cx), 2.0);
-                shell_heightv_part = 1.0 - pow((0.5 * R_cx - hd_v) / (0.5 * R_cx), 2.0);
+                const float tu = (0.5f * R_cx - hd_u) * inv_half_Rcx;
+                const float tv = (0.5f * R_cx - hd_v) * inv_half_Rcx;
+                shell_heightu_part = 1.0f - tu * tu;
+                shell_heightv_part = 1.0f - tv * tv;
                 if (shell_heightu_part > 0.0) {
                   shell_height_u = vd * sqrt(shell_heightu_part);
                 } else {

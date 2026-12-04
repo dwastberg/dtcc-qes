@@ -44,21 +44,37 @@ struct Footprint
 {
   std::vector<double> x, y;// closed ring: last vertex repeats the first
   double area = 0, roof = 0, height = 0, base = 0, cx = 0, cy = 0;
+  double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
 
-  double distance(double px, double py) const// 0 inside
+  double distanceSq(double px, double py) const// 0 inside
   {
     bool inside = false;
-    double best = 1e30;
+    double best2 = 1e60;
     for (std::size_t i = 0; i + 1 < x.size(); i++) {
       const double ax = x[i], ay = y[i], bx = x[i + 1], by = y[i + 1];
       if ((ay > py) != (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax) inside = !inside;
       const double ex = bx - ax, ey = by - ay, len2 = ex * ex + ey * ey;
       const double t = len2 > 0 ? std::clamp(((px - ax) * ex + (py - ay) * ey) / len2, 0.0, 1.0) : 0.0;
-      best = std::min(best, std::hypot(px - ax - t * ex, py - ay - t * ey));
+      const double dx = px - ax - t * ex, dy = py - ay - t * ey;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best2) best2 = d2;
     }
-    return inside ? 0.0 : best;
+    return inside ? 0.0 : best2;
+  }
+
+  double distance(double px, double py) const// 0 inside
+  {
+    const double d2 = distanceSq(px, py);
+    return d2 > 0.0 ? std::sqrt(d2) : 0.0;
   }
 };
+
+double aabbDistanceSq(const Footprint &a, const Footprint &b)
+{
+  const double dx = std::max({ 0.0, a.x0 - b.x1, b.x0 - a.x1 });
+  const double dy = std::max({ 0.0, a.y0 - b.y1, b.y0 - a.y1 });
+  return dx * dx + dy * dy;
+}
 }// namespace
 
 void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, const std::vector<float> &inflow_v)
@@ -66,14 +82,22 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
   const double ratio_low = TallBuildingModel::ratio_low, ratio_high = TallBuildingModel::ratio_high;
   const double reach_factor = TallBuildingModel::reach, full_height = TallBuildingModel::full_height, top_height = TallBuildingModel::top_height;
   const double gamma = TallBuildingModel::mean_share;
-  auto [nx, ny, nz] = domain.getDomainCellNum();
+  const int nx = domain.nx(), ny = domain.ny(), nz = domain.nz();
   const double dx = domain.dx(), dy = domain.dy();
   std::vector<Footprint> prints;
+  prints.reserve(allBuildingsV.size());
   for (auto *building : allBuildingsV) {
     Footprint p;
+    p.x.reserve(building->polygonVertices.size());
+    p.y.reserve(building->polygonVertices.size());
     for (const auto &v : building->polygonVertices) {
-      p.x.push_back(v.x_poly);
-      p.y.push_back(v.y_poly);
+      const double vx = v.x_poly, vy = v.y_poly;
+      p.x.push_back(vx);
+      p.y.push_back(vy);
+      if (vx < p.x0) p.x0 = vx;
+      if (vx > p.x1) p.x1 = vx;
+      if (vy < p.y0) p.y0 = vy;
+      if (vy > p.y1) p.y1 = vy;
     }
     if (p.x.size() < 4) continue;
     for (std::size_t i = 0; i + 1 < p.x.size(); i++) p.area += 0.5 * (p.x[i] * p.y[i + 1] - p.x[i + 1] * p.y[i]);
@@ -87,18 +111,41 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
   }
   const bool has_wake = !wakeDeficitU.empty();
   tallBuildingWeight.assign(u0.size(), 0.0f);
+
+  struct PatchSample
+  {
+    double w;
+    double target;
+  };
+  std::vector<PatchSample> u_patch, v_patch;
+
   for (std::size_t n = 0; n < prints.size(); n++) {
     const Footprint &tower = prints[n];
     const double H = tower.roof;
     if (tower.base > 0 || H <= 0) continue;
+    const double max_gap = TallBuildingModel::neighbourhood * H;
+    const double max_gap_sq = max_gap * max_gap;
     double weighted = 0, total = 0;
     for (std::size_t m = 0; m < prints.size(); m++) {
       if (m == n) continue;
       const Footprint &other = prints[m];
-      double gap = 1e30;
-      for (std::size_t i = 0; i + 1 < other.x.size(); i++) gap = std::min(gap, tower.distance(other.x[i], other.y[i]));
-      for (std::size_t i = 0; i + 1 < tower.x.size(); i++) gap = std::min(gap, other.distance(tower.x[i], tower.y[i]));
-      if (gap > TallBuildingModel::neighbourhood * H) continue;
+      if (aabbDistanceSq(tower, other) > max_gap_sq) continue;
+      bool near = false;
+      for (std::size_t i = 0; i + 1 < other.x.size(); i++) {
+        if (tower.distanceSq(other.x[i], other.y[i]) <= max_gap_sq) {
+          near = true;
+          break;
+        }
+      }
+      if (!near) {
+        for (std::size_t i = 0; i + 1 < tower.x.size(); i++) {
+          if (other.distanceSq(tower.x[i], tower.y[i]) <= max_gap_sq) {
+            near = true;
+            break;
+          }
+        }
+      }
+      if (!near) continue;
       weighted += other.area * other.roof;
       total += other.area;
     }
@@ -115,13 +162,14 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
     const double ref = std::hypot(inflow_u[k_ref], inflow_v[k_ref]);
     if (!(ref > 0)) continue;
     const double fx = inflow_u[k_ref] / ref, fy = inflow_v[k_ref] / ref;
-    double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
-    for (std::size_t i = 0; i < tower.x.size(); i++) {
-      x0 = std::min(x0, tower.x[i]); x1 = std::max(x1, tower.x[i]);
-      y0 = std::min(y0, tower.y[i]); y1 = std::max(y1, tower.y[i]);
-    }
-    const int i0 = std::max(1, int((x0 - reach) / dx)), i1 = std::min(nx - 2, int((x1 + reach) / dx) + 1);
-    const int j0 = std::max(1, int((y0 - reach) / dy)), j1 = std::min(ny - 2, int((y1 + reach) / dy) + 1);
+    const int i0 = std::max(1, int((tower.x0 - reach) / dx)), i1 = std::min(nx - 2, int((tower.x1 + reach) / dx) + 1);
+    const int j0 = std::max(1, int((tower.y0 - reach) / dy)), j1 = std::min(ny - 2, int((tower.y1 + reach) / dy) + 1);
+    if (i0 > i1 || j0 > j1) continue;
+
+    int k_limit = 1;
+    while (k_limit < nz - 1 && domain.z[k_limit] < top_height * H) ++k_limit;
+    if (k_limit <= 1) continue;
+
     // weight and target unit vector at a point; returns the horizontal weight (0 outside the zone)
     auto zone = [&](double px, double py, double &ratio, double &tx, double &ty) {
       const double d = tower.distance(px, py);
@@ -134,7 +182,8 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
       if (theta > 0.5 * kPi) {
         const double s = (theta - 0.5 * kPi) / (kPi / 3.0);
         if (s >= 1.0) return 0.0;
-        angular = std::pow(std::cos(0.5 * kPi * s), 2.0);
+        const double cs = std::cos(0.5 * kPi * s);
+        angular = cs * cs;
       }
       const double sine = std::sin(std::min(theta, 0.5 * kPi));
       ratio = vortex + (corner - vortex) * sine * sine;
@@ -150,36 +199,57 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
       ty /= norm;
       return 0.5 * (1.0 + std::cos(kPi * d / reach)) * angular;
     };
+
+    const int ni = i1 - i0 + 1;
+    const int nj = j1 - j0 + 1;
+    u_patch.resize(std::size_t(ni) * nj);
+    v_patch.resize(std::size_t(ni) * nj);
+#pragma omp parallel for schedule(static) if (nj > 8)
+    for (int j = j0; j <= j1; j++) {
+      const double y_u = (j + 0.5) * dy;
+      const double y_v = j * dy;
+      const std::size_t row = std::size_t(j - j0) * ni;
+      for (int i = i0; i <= i1; i++) {
+        double ratio = 0, tx = 0, ty = 0;
+        const double wu = eligibility * zone(i * dx, y_u, ratio, tx, ty);
+        u_patch[row + (i - i0)] = { wu, wu > 0.0 ? gamma * ratio * tx : 0.0 };
+        const double wv = eligibility * zone((i + 0.5) * dx, y_v, ratio, tx, ty);
+        v_patch[row + (i - i0)] = { wv, wv > 0.0 ? gamma * ratio * ty : 0.0 };
+      }
+    }
+
     auto solid = [&](int i, int j, int k) {
       const auto flag = icellflag[domain.cell(i, j, k)];
       return flag == 0 || flag == 2;
     };
-    for (int k = 1; k < nz - 1; k++) {
+#pragma omp parallel for schedule(static) if (k_limit > 2)
+    for (int k = 1; k < k_limit; k++) {
       const double z = domain.z[k];
-      if (z >= top_height * H) break;
       const double vertical = z <= full_height * H ? 1.0 : smoothstep((top_height * H - z) / ((top_height - full_height) * H));
       const double speed = std::hypot(inflow_u[k], inflow_v[k]);
-      for (int j = j0; j <= j1; j++)
+      for (int j = j0; j <= j1; j++) {
+        const std::size_t row = std::size_t(j - j0) * ni;
+        const long f_row = domain.face(0, j, k);
         for (int i = i0; i <= i1; i++) {
-          const long f = domain.face(i, j, k);
-          double ratio = 0, tx = 0, ty = 0;
-          if (!solid(i, j, k) && !solid(i - 1, j, k) && !(has_wake && (wakeCavity[f] & 1))) {
-            const double w = eligibility * vertical * zone(i * dx, (j + 0.5) * dy, ratio, tx, ty);
-            if (w > 0) {
-              u0[f] += float(w * (gamma * ratio * speed * tx - u0[f]));
-              tallBuildingWeight[f] = std::max(tallBuildingWeight[f], float(w));
-              if (has_wake) wakeDeficitU[f] *= float(1.0 - w);
-            }
+          const PatchSample &su = u_patch[row + (i - i0)];
+          const PatchSample &sv = v_patch[row + (i - i0)];
+          if (!(su.w > 0.0) && !(sv.w > 0.0)) continue;
+          const long f = f_row + i;
+          const bool cell_solid = solid(i, j, k);
+          if (cell_solid) continue;
+          if (su.w > 0.0 && !solid(i - 1, j, k) && !(has_wake && (wakeCavity[f] & 1))) {
+            const double w = vertical * su.w;
+            u0[f] += float(w * (su.target * speed - u0[f]));
+            tallBuildingWeight[f] = std::max(tallBuildingWeight[f], float(w));
+            if (has_wake) wakeDeficitU[f] *= float(1.0 - w);
           }
-          if (!solid(i, j, k) && !solid(i, j - 1, k) && !(has_wake && (wakeCavity[f] & 2))) {
-            const double w = eligibility * vertical * zone((i + 0.5) * dx, j * dy, ratio, tx, ty);
-            if (w > 0) {
-              v0[f] += float(w * (gamma * ratio * speed * ty - v0[f]));
-              if (has_wake) wakeDeficitV[f] *= float(1.0 - w);
-            }
+          if (sv.w > 0.0 && !solid(i, j - 1, k) && !(has_wake && (wakeCavity[f] & 2))) {
+            const double w = vertical * sv.w;
+            v0[f] += float(w * (sv.target * speed - v0[f]));
+            if (has_wake) wakeDeficitV[f] *= float(1.0 - w);
           }
         }
+      }
     }
   }
-  wall->setVelocityZero(this);
 }

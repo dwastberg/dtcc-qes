@@ -42,8 +42,58 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <utility>
 #include "util/QESException.h"
+
+namespace {
+
+struct GridBox
+{
+  int i0 = 0, i1 = -1, j0 = 0, j1 = -1;
+  bool active() const { return i0 <= i1 && j0 <= j1; }
+};
+
+inline bool boxesOverlap(const GridBox &a, const GridBox &b)
+{
+  return a.i0 <= b.i1 && b.i0 <= a.i1 && a.j0 <= b.j1 && b.j0 <= a.j1;
+}
+
+// Order-preserving DAG wave scheduler: any two overlapping indices (a < b) are
+// assigned wave[a] < wave[b], so executing waves sequentially and items within
+// each wave in parallel is race-free and bit-identical to sequential order.
+std::vector<std::vector<int>> buildOrderPreservingWaves(const std::vector<GridBox> &boxes)
+{
+  const int n = static_cast<int>(boxes.size());
+  if (n == 0) return {};
+  std::vector<int> wave(n, 0);
+  std::vector<int> active_indices;
+  active_indices.reserve(n);
+  int max_wave = 0;
+  for (int p = 0; p < n; ++p) {
+    const GridBox &bp = boxes[p];
+    if (!bp.active()) {
+      wave[p] = 0;
+      continue;
+    }
+    int w = 0;
+    for (int prev : active_indices) {
+      if (wave[prev] >= w && boxesOverlap(boxes[prev], bp)) {
+        w = wave[prev] + 1;
+      }
+    }
+    wave[p] = w;
+    if (w > max_wave) max_wave = w;
+    active_indices.push_back(p);
+  }
+  std::vector<std::vector<int>> waves(static_cast<std::size_t>(max_wave + 1));
+  for (int p = 0; p < n; ++p) {
+    waves[static_cast<std::size_t>(wave[p])].push_back(p);
+  }
+  return waves;
+}
+
+}// namespace
 
 WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in)
   : domain(std::move(domain_in))
@@ -74,20 +124,23 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
   // /////////////////////////
   // Uniform z0 for the whole domain, from the inflow roughness
   // /////////////////////////
-  z0_domain_u.resize(domain.nx() * domain.ny());
-  z0_domain_v.resize(domain.nx() * domain.ny());
-  for (auto i = 0; i < domain.nx(); i++) {
-    for (auto j = 0; j < domain.ny(); j++) {
-      const int id = i + j * domain.nx();
-      z0_domain_u[id] = site_z0;
-      z0_domain_v[id] = site_z0;
-    }
+  const std::size_t nxy = static_cast<std::size_t>(domain.nx()) * static_cast<std::size_t>(domain.ny());
+  z0_domain_u.resize(nxy);
+  z0_domain_v.resize(nxy);
+#pragma omp parallel for schedule(static)
+  for (std::size_t id = 0; id < nxy; ++id) {
+    z0_domain_u[id] = site_z0;
+    z0_domain_v[id] = site_z0;
   }
 
   // defining ground solid cells (ghost cells below the surface)
-  for (int j = 0; j < domain.ny() - 1; j++) {
-    for (int i = 0; i < domain.nx() - 1; i++) {
-      icellflag[domain.cell(i, j, 0)] = 2;
+  const int cx_max = domain.nx() - 1;
+  const int cy_max = domain.ny() - 1;
+#pragma omp parallel for schedule(static)
+  for (int j = 0; j < cy_max; j++) {
+    const long base = domain.cell(0, j, 0);
+    for (int i = 0; i < cx_max; i++) {
+      icellflag[base + i] = 2;
     }
   }
 
@@ -114,23 +167,59 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
 
   auto buildingsetup_start = std::chrono::high_resolution_clock::now();// Start recording execution time
 
-  if (!buildings.empty()) {
+  const std::size_t n_buildings = buildings.size();
+  if (n_buildings > 0) {
     qes::log::info() << "[QES-WINDS]\t Consolidating building data..." << std::endl;
   }
 
-  for (size_t i = 0; i < buildings.size(); i++) {
+  ownedBuildings_.reserve(n_buildings);
+  allBuildingsV.reserve(n_buildings);
+  building_id.reserve(n_buildings);
+  effective_height.resize(n_buildings);
+
+  for (size_t i = 0; i < n_buildings; i++) {
     const auto &footprint = buildings[i];
     ownedBuildings_.push_back(std::make_unique<PolyBuilding>(footprint.vertices, footprint.height,
                                                              footprint.base_height, static_cast<int>(i)));
     allBuildingsV.push_back(ownedBuildings_.back().get());
-    int j = allBuildingsV.size() - 1;
+    int j = static_cast<int>(i);
     building_id.push_back(j);
     allBuildingsV[j]->ID = j;
     allBuildingsV[j]->ringOffsets = footprint.ring_offsets;
-    allBuildingsV[j]->setPolyBuilding(this);
-    allBuildingsV[j]->setCellFlags(this, j);
-    static_cast<PolyBuilding*>(allBuildingsV[j])->prepareParameterFaces(this);
-    effective_height.push_back(allBuildingsV[j]->height_eff);
+  }
+
+  if (n_buildings > 0) {
+    std::vector<std::exception_ptr> setup_errors(n_buildings);
+#pragma omp parallel for schedule(dynamic, 16) if (n_buildings > 32)
+    for (int j = 0; j < static_cast<int>(n_buildings); ++j) {
+      try {
+        auto *pb = static_cast<PolyBuilding *>(allBuildingsV[j]);
+        pb->setPolyBuilding(this);
+        pb->computeCellBounds(this);
+        pb->prepareParameterFaces(this);
+        effective_height[j] = pb->height_eff;
+      } catch (...) {
+        setup_errors[j] = std::current_exception();
+      }
+    }
+    for (const auto &err : setup_errors) {
+      if (err) std::rethrow_exception(err);
+    }
+
+    std::vector<GridBox> boxes(n_buildings);
+    for (std::size_t j = 0; j < n_buildings; ++j) {
+      const auto *b = allBuildingsV[j];
+      boxes[j] = { b->i_start, b->i_end, b->j_start, b->j_end };
+    }
+    const auto waves = buildOrderPreservingWaves(boxes);
+    for (const auto &wave : waves) {
+      const int ws = static_cast<int>(wave.size());
+#pragma omp parallel for schedule(dynamic, 8) if (ws > 16)
+      for (int idx = 0; idx < ws; ++idx) {
+        const int j = wave[idx];
+        static_cast<PolyBuilding *>(allBuildingsV[j])->rasterizeCellFlags(this, j);
+      }
+    }
   }
 
   // Parameterizations run over buildings in order of height.
@@ -155,8 +244,46 @@ WINDSGeneralData::WINDSGeneralData(qes::Domain domain_in, const std::vector<Buil
   std::chrono::duration<float> elapsed_wall = wallsetup_finish - wallsetup_start;
   qes::log::info() << "\t\t elapsed time: " << elapsed_wall.count() << " s\n";
 
-  for (auto id = 0u; id < icellflag.size(); id++) {
+  const std::size_t n_cells = icellflag.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t id = 0; id < n_cells; ++id) {
     icellflag_initial[id] = icellflag[id];
+  }
+
+  if (n_buildings > 0) {
+    std::vector<GridBox> roof_boxes(n_buildings);
+    for (std::size_t p = 0; p < n_buildings; ++p) {
+      const auto *b = allBuildingsV[building_id[p]];
+      if (b->i_start < b->i_end - 1 && b->j_start < b->j_end - 1) {
+        roof_boxes[p] = {
+          std::max(0, b->i_start - 1), b->i_end - 2,
+          std::max(0, b->j_start - 1), b->j_end - 2
+        };
+      }
+    }
+    rooftopWaves_ = buildOrderPreservingWaves(roof_boxes);
+
+    if (parameterizations.exposedFaces) {
+      const int cz_max = domain.nz() - 1;
+      std::vector<int> max_solid_k(static_cast<std::size_t>(cx_max) * static_cast<std::size_t>(cy_max), 0);
+#pragma omp parallel for schedule(static)
+      for (int j = 0; j < cy_max; ++j) {
+        int *row = max_solid_k.data() + static_cast<std::size_t>(j) * static_cast<std::size_t>(cx_max);
+        for (int k = 1; k < cz_max; ++k) {
+          const long base = domain.cell(0, j, k);
+          for (int i = 0; i < cx_max; ++i) {
+            const int f = icellflag_initial[base + i];
+            if (f == 0 || f == 2) {
+              row[i] = k;
+            }
+          }
+        }
+      }
+#pragma omp parallel for schedule(dynamic, 16) if (n_buildings > 32)
+      for (int j = 0; j < static_cast<int>(n_buildings); ++j) {
+        static_cast<PolyBuilding *>(allBuildingsV[j])->precomputeEdgeExposure(this, max_solid_k);
+      }
+    }
   }
 }
 
@@ -178,7 +305,8 @@ WINDSGeneralData::WINDSGeneralData(const WINDSGeneralData &src, WorkerTag)
     icellflag_initial(src.icellflag_initial),
     terrain(src.terrain),
     terrain_face_id(src.terrain_face_id),
-    wall(std::make_unique<Wall>())
+    wall(std::make_unique<Wall>()),
+    rooftopWaves_(src.rooftopWaves_)
 {
   const long numcell_face = domain.numFaceCentered();
   u0.resize(numcell_face, 0.0f);
@@ -252,12 +380,44 @@ void WINDSGeneralData::applyWindProfile(const InflowCondition &inflow)
 
   qes::log::info() << "[QES-WINDS]\t Applying Wind Profile...\n";
 
-  u0.clear();
-  v0.clear();
-  w0.clear();
-  u0.resize(domain.numFaceCentered(), 0.0);
-  v0.resize(domain.numFaceCentered(), 0.0);
-  w0.resize(domain.numFaceCentered(), 0.0);
+  const int nx = domain.nx(), ny = domain.ny(), nz = domain.nz();
+  const std::size_t num_face = static_cast<std::size_t>(domain.numFaceCentered());
+  const std::size_t plane_faces = static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny);
+  if (u0.size() != num_face) u0.resize(num_face, 0.0f);
+  if (v0.size() != num_face) v0.resize(num_face, 0.0f);
+  if (w0.size() != num_face) w0.resize(num_face, 0.0f);
+
+  bool flat_terrain = true;
+  for (int t_id : terrain_face_id) {
+    if (t_id != 1) {
+      flat_terrain = false;
+      break;
+    }
+  }
+
+  if (inflow.profile_kind != dtcc_qes::ProfileKind::Log || flat_terrain) {
+    // applyLogProfile (flat) and applyLayerProfile overwrite k = 1..nz-2 of u0, v0, w0.
+    // Only the lower ghost plane (k = 0) and upper face plane (k = nz - 1) need zeroing.
+    if (nz > 0) {
+      std::fill_n(u0.data(), plane_faces, 0.0f);
+      std::fill_n(v0.data(), plane_faces, 0.0f);
+      std::fill_n(w0.data(), plane_faces, 0.0f);
+    }
+    if (nz > 1) {
+      const std::size_t top_off = static_cast<std::size_t>(nz - 1) * plane_faces;
+      std::fill_n(u0.data() + top_off, plane_faces, 0.0f);
+      std::fill_n(v0.data() + top_off, plane_faces, 0.0f);
+      std::fill_n(w0.data() + top_off, plane_faces, 0.0f);
+    }
+  } else {
+#pragma omp parallel for schedule(static)
+    for (int k = 0; k < nz; ++k) {
+      const std::size_t off = static_cast<std::size_t>(k) * plane_faces;
+      std::fill_n(u0.data() + off, plane_faces, 0.0f);
+      std::fill_n(v0.data() + off, plane_faces, 0.0f);
+      std::fill_n(w0.data() + off, plane_faces, 0.0f);
+    }
+  }
 
   auto start_InputWindProfile = std::chrono::high_resolution_clock::now();// Finish recording execution time
 
@@ -266,12 +426,25 @@ void WINDSGeneralData::applyWindProfile(const InflowCondition &inflow)
 
   max_velmag = 0.0;
   if (inflow.profile_kind == dtcc_qes::ProfileKind::Log) {
-    // Keep the legacy top-layer expressions, order and operand types.
-    for (auto i = 0; i < domain.nx(); i++) {
-      for (auto j = 0; j < domain.ny(); j++) {
-        long icell_face = domain.face(i, j, domain.nz() - 2);
-        max_velmag = MAX_S(max_velmag, sqrt(pow(u0[icell_face], 2.0) + pow(v0[icell_face], 2.0)));
+    if (flat_terrain && nx > 0 && ny > 0 && nz >= 2) {
+      const long icell_face = domain.face(0, 0, nz - 2);
+      const double u_val = u0[icell_face];
+      const double v_val = v0[icell_face];
+      max_velmag = static_cast<float>(std::sqrt(u_val * u_val + v_val * v_val));
+    } else if (nz >= 2) {
+      double max_sq = 0.0;
+      const int k_top = nz - 2;
+#pragma omp parallel for schedule(static) reduction(max:max_sq)
+      for (int j = 0; j < ny; ++j) {
+        const long base = domain.face(0, j, k_top);
+        for (int i = 0; i < nx; ++i) {
+          const double u_val = u0[base + i];
+          const double v_val = v0[base + i];
+          const double sq = u_val * u_val + v_val * v_val;
+          if (sq > max_sq) max_sq = sq;
+        }
       }
+      max_velmag = static_cast<float>(std::sqrt(max_sq));
     }
   } else {
     for (std::size_t k = 0; k < inflow.layer_u.size(); ++k)
@@ -320,9 +493,36 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
   ///////////////////////////////////////////
   if (parameterizations.upwindCavityFlag > 0) {
     qes::log::info() << "[QES-WINDS]\t Applying upwind cavity parameterization...\n";
-    for (size_t i = 0; i < allBuildingsV.size(); i++) {
-      allBuildingsV[building_id[i]]->upwindCavity(this);
-      if (building_observer) building_observer("cavity",building_id[i]);
+    const std::size_t n_bldg = allBuildingsV.size();
+    if (building_observer || n_bldg <= 16) {
+      for (size_t i = 0; i < n_bldg; i++) {
+        allBuildingsV[building_id[i]]->upwindCavity(this);
+        if (building_observer) building_observer("cavity",building_id[i]);
+      }
+    } else {
+      const int nx = domain.nx(), ny = domain.ny();
+      std::vector<GridBox> boxes(n_bldg);
+#pragma omp parallel for schedule(static) if (n_bldg > 64)
+      for (int p = 0; p < static_cast<int>(n_bldg); ++p) {
+        const auto *b = allBuildingsV[building_id[p]];
+        const auto *pb = dynamic_cast<const PolyBuilding *>(b);
+        if (pb) {
+          int i0, i1, j0, j1;
+          if (pb->upwindCavityBounds(this, i0, i1, j0, j1)) {
+            boxes[p] = { i0, i1, j0, j1 };
+          }
+        } else {
+          boxes[p] = { 0, nx - 1, 0, ny - 1 };
+        }
+      }
+      const auto waves = buildOrderPreservingWaves(boxes);
+      for (const auto &wave : waves) {
+        const int ws = static_cast<int>(wave.size());
+#pragma omp parallel for schedule(dynamic, 4) if (ws > 8)
+        for (int idx = 0; idx < ws; ++idx) {
+          allBuildingsV[building_id[wave[idx]]]->upwindCavity(this);
+        }
+      }
     }
   }
 
@@ -330,15 +530,17 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
   //   Far-Wake and Cavity Parameterizations     ///
   //////////////////////////////////////////////////
   if (stage) stage("cavity");
-  wakeDeficitU.clear(); wakeDeficitV.clear(); wakeRoofSpeed2U.clear(); wakeCavity.clear();
   if (parameterizations.wakeFlag == 3) {
     qes::log::info() << "[QES-WINDS]\t Applying spreading wake parameterization...\n";
     applySpreadingWake(building_observer);
-  } else if (parameterizations.wakeFlag > 0) {
-    qes::log::info() << "[QES-WINDS]\t Applying wake behind building parameterization...\n";
-    for (size_t i = 0; i < allBuildingsV.size(); i++) {
-      allBuildingsV[building_id[i]]->polygonWake(this, building_id[i]);
-      if (building_observer) building_observer("wake",building_id[i]);
+  } else {
+    wakeDeficitU.clear(); wakeDeficitV.clear(); wakeRoofSpeed2U.clear(); wakeCavity.clear();
+    if (parameterizations.wakeFlag > 0) {
+      qes::log::info() << "[QES-WINDS]\t Applying wake behind building parameterization...\n";
+      for (size_t i = 0; i < allBuildingsV.size(); i++) {
+        allBuildingsV[building_id[i]]->polygonWake(this, building_id[i]);
+        if (building_observer) building_observer("wake",building_id[i]);
+      }
     }
   }
 
@@ -386,9 +588,20 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
   if (stage) stage("sidewall");
   if (parameterizations.rooftopFlag > 0) {
     qes::log::info() << "[QES-WINDS]\t Applying rooftop parameterization...\n";
-    for (size_t i = 0; i < allBuildingsV.size(); i++) {
-      allBuildingsV[building_id[i]]->rooftop(this);
-      if (building_observer) building_observer("rooftop",building_id[i]);
+    const std::size_t n_bldg = allBuildingsV.size();
+    if (building_observer || n_bldg <= 16 || rooftopWaves_.empty()) {
+      for (size_t i = 0; i < n_bldg; i++) {
+        allBuildingsV[building_id[i]]->rooftop(this);
+        if (building_observer) building_observer("rooftop",building_id[i]);
+      }
+    } else {
+      for (const auto &wave : rooftopWaves_) {
+        const int ws = static_cast<int>(wave.size());
+#pragma omp parallel for schedule(dynamic, 4) if (ws > 8)
+        for (int idx = 0; idx < ws; ++idx) {
+          allBuildingsV[building_id[wave[idx]]]->rooftop(this);
+        }
+      }
     }
   }
 
@@ -419,25 +632,34 @@ void WINDSGeneralData::applySpreadingWake(const std::function<void(const char *,
   // With the tall-building option step 3 combines the deficits by the root sum of
   // squares, which is also independent of the order up to rounding.
   const auto faces = std::size_t(domain.numFaceCentered());
-  wakeDeficitU.assign(faces, 0.0f);
-  wakeDeficitV.assign(faces, 0.0f);
-  wakeRoofSpeed2U.assign(faces, 0.0f);
-  wakeCavity.assign(faces, 0);
+  if (wakeDeficitU.size() != faces) wakeDeficitU.resize(faces);
+  if (wakeDeficitV.size() != faces) wakeDeficitV.resize(faces);
+  if (wakeRoofSpeed2U.size() != faces) wakeRoofSpeed2U.resize(faces);
+  if (wakeCavity.size() != faces) wakeCavity.resize(faces);
+#pragma omp parallel for schedule(static)
+  for (std::size_t f = 0; f < faces; ++f) {
+    wakeDeficitU[f] = 0.0f;
+    wakeDeficitV[f] = 0.0f;
+    wakeRoofSpeed2U[f] = 0.0f;
+    wakeCavity[f] = 0;
+  }
+
   const auto count = allBuildingsV.size();
   std::vector<PolyBuilding *> buildings(count);
+  std::vector<PolyBuilding::WakePreamble> preambles(count);
   std::vector<SpreadingWake> wakes;
   wakes.reserve(count);
   std::vector<double> roof_u(count), roof_v(count);
   for (std::size_t n = 0; n < count; n++) {
     buildings[n] = dynamic_cast<PolyBuilding *>(allBuildingsV[building_id[n]]);
     if (!buildings[n]) throw qes::RuntimeError("The spreading wake requires polygon buildings");
-    PolyBuilding::WakePreamble preamble;
-    buildings[n]->prepareWake(this, preamble);
+    buildings[n]->prepareWake(this, preambles[n]);
     wakes.emplace_back(buildings[n]->spreadingWakeFootprint(), domain);
     roof_u[n] = buildings[n]->u0_h;
     roof_v[n] = buildings[n]->v0_h;
   }
   std::vector<float> shelter(count, 1.0f);
+#pragma omp parallel for schedule(dynamic, 16) if (count > 32)
   for (std::size_t n = 0; n < count; n++) {
     const int i = buildings[n]->i_building_cent, j = buildings[n]->j_building_cent, k = buildings[n]->k_end;
     float deficit = 0.0f;
@@ -450,26 +672,30 @@ void WINDSGeneralData::applySpreadingWake(const std::function<void(const char *,
     wakes[n].accumulate(u * u + v * v, wakeDeficitU, wakeDeficitV, wakeRoofSpeed2U, parameterizations.tallBuildingsFlag != 0);
   }
   for (std::size_t n = 0; n < count; n++) {
-    PolyBuilding::WakePreamble preamble;
-    buildings[n]->prepareWake(this, preamble);
-    buildings[n]->u0_h *= shelter[n];
-    buildings[n]->v0_h *= shelter[n];
-    buildings[n]->applyWake(this, building_id[n], preamble, true);
+    buildings[n]->u0_h = roof_u[n] * shelter[n];
+    buildings[n]->v0_h = roof_v[n] * shelter[n];
+    buildings[n]->applyWake(this, building_id[n], preambles[n], true);
     if (building_observer) building_observer("wake", building_id[n]);
   }
-  auto [nx, ny, nz] = domain.getDomainCellNum();
-  for (int k = 1; k < nz - 1; k++)
-    for (int j = 1; j < ny - 1; j++)
+  const int nx = domain.nx(), ny = domain.ny(), nz = domain.nz();
+#pragma omp parallel for schedule(static) collapse(2)
+  for (int k = 1; k < nz - 1; k++) {
+    for (int j = 1; j < ny - 1; j++) {
+      const long base = domain.face(0, j, k);
       for (int i = 1; i < nx - 1; i++) {
-        const long f = domain.face(i, j, k);
+        const long f = base + i;
         if (!(wakeCavity[f] & 1)) u0[f] *= 1.0f - wakeDeficitU[f];
         if (!(wakeCavity[f] & 2)) v0[f] *= 1.0f - wakeDeficitV[f];
       }
+    }
+  }
 }
 
 void WINDSGeneralData::resetICellFlag()
 {
-  for (size_t id = 0; id < icellflag.size(); id++) {
+  const std::size_t n_cells = icellflag.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t id = 0; id < n_cells; id++) {
     icellflag[id] = icellflag_initial[id];
   }
   return;

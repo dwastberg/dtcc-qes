@@ -48,6 +48,64 @@
  *
  * @param WGD :document this:
  */
+bool PolyBuilding::upwindCavityBounds(const WINDSGeneralData *WGD, int &i0, int &i1, int &j0, int &j1) const
+{
+  const float tol = 10.0 * M_PI / 180.0;
+  auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
+  (void)nz;
+  const float dx = WGD->domain.dx(), dy = WGD->domain.dy();
+  const float cos_u = std::cos(incident_dir);
+  const float sin_u = std::sin(incident_dir);
+
+  bool any = false;
+  int min_i = nx, max_i = -1, min_j = ny, max_j = -1;
+  for (size_t id = 0; id + 1 < polygonVertices.size(); id++) {
+    if (!isFace(id)) continue;
+    const float dx_p = polygonVertices[id + 1].x_poly - polygonVertices[id].x_poly;
+    const float dy_p = polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly;
+    const float xf1_id = -0.5f * dx_p * cos_u - 0.5f * dy_p * sin_u;
+    const float yf1_id = 0.5f * dx_p * sin_u - 0.5f * dy_p * cos_u;
+    const float xf2_id = 0.5f * dx_p * cos_u + 0.5f * dy_p * sin_u;
+    const float yf2_id = -0.5f * dx_p * sin_u + 0.5f * dy_p * cos_u;
+
+    float rel = std::atan2(yf2_id - yf1_id, xf2_id - xf1_id) + static_cast<float>(0.5 * M_PI);
+    if (rel > M_PI + 0.0001) {
+      rel -= static_cast<float>(2.0 * M_PI);
+    }
+    const float fade_weight = angleFadeWeight(WGD->parameterizations.angleFade, float(M_PI) - std::abs(rel), tol,
+                                              std::abs(rel) > M_PI - tol);
+    if (fade_weight <= 0.0f) continue;
+
+    const float flen = std::sqrt((xf2_id - xf1_id) * (xf2_id - xf1_id) + (yf2_id - yf1_id) * (yf2_id - yf1_id));
+    const float lf = std::abs(WGD->lengthf_coeff * flen * std::cos(rel) / (1.0f + 0.8f * flen / H));
+    const int ui_start = static_cast<int>(MAX_S(std::round(MIN_S(polygonVertices[id].x_poly, polygonVertices[id + 1].x_poly) / dx)
+                                                  - std::round(1.5 * lf / dx) - 1,
+                                                1));
+    const int ui_end = static_cast<int>(MIN_S(std::round(MAX_S(polygonVertices[id].x_poly, polygonVertices[id + 1].x_poly) / dx)
+                                                + std::round(1.5 * lf / dx),
+                                              nx - 2));
+    const int uj_start = static_cast<int>(MAX_S(std::round(MIN_S(polygonVertices[id].y_poly, polygonVertices[id + 1].y_poly) / dy)
+                                                  - std::round(1.5 * lf / dy) - 1,
+                                                1));
+    const int uj_end = static_cast<int>(MIN_S(std::round(MAX_S(polygonVertices[id].y_poly, polygonVertices[id + 1].y_poly) / dy)
+                                                + std::round(1.5 * lf / dy),
+                                              ny - 2));
+    if (ui_start < ui_end && uj_start < uj_end) {
+      any = true;
+      if (ui_start < min_i) min_i = ui_start;
+      if (ui_end - 1 > max_i) max_i = ui_end - 1;
+      if (uj_start < min_j) min_j = uj_start;
+      if (uj_end - 1 > max_j) max_j = uj_end - 1;
+    }
+  }
+  if (!any) return false;
+  i0 = min_i;
+  i1 = max_i;
+  j0 = min_j;
+  j1 = max_j;
+  return true;
+}
+
 void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
 {
   float tol = 10.0 * M_PI / 180.0;// Upwind cavity is applied if the angle
@@ -92,16 +150,19 @@ void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
   v0_h = incident_v;
   // Wind direction of initial velocity at the height of building at the centroid
   upwind_dir = incident_dir;
+  const float cos_u = std::cos(upwind_dir);
+  const float sin_u = std::sin(upwind_dir);
+  const float u0_h_mag = std::sqrt(u0_h * u0_h + v0_h * v0_h);
+  const float x_upper_lim = 0.1f * dxy;
+
   for (auto id = 0u; id < polygonVertices.size() - 1; id++) {
     if (!isFace(id)) continue;
-    xf1[id] = 0.5 * (polygonVertices[id].x_poly - polygonVertices[id + 1].x_poly) * cos(upwind_dir)
-              + 0.5 * (polygonVertices[id].y_poly - polygonVertices[id + 1].y_poly) * sin(upwind_dir);
-    yf1[id] = -0.5 * (polygonVertices[id].x_poly - polygonVertices[id + 1].x_poly) * sin(upwind_dir)
-              + 0.5 * (polygonVertices[id].y_poly - polygonVertices[id + 1].y_poly) * cos(upwind_dir);
-    xf2[id] = 0.5 * (polygonVertices[id + 1].x_poly - polygonVertices[id].x_poly) * cos(upwind_dir)
-              + 0.5 * (polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly) * sin(upwind_dir);
-    yf2[id] = -0.5 * (polygonVertices[id + 1].x_poly - polygonVertices[id].x_poly) * sin(upwind_dir)
-              + 0.5 * (polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly) * cos(upwind_dir);
+    const float dx_01 = polygonVertices[id].x_poly - polygonVertices[id + 1].x_poly;
+    const float dy_01 = polygonVertices[id].y_poly - polygonVertices[id + 1].y_poly;
+    xf1[id] = 0.5f * dx_01 * cos_u + 0.5f * dy_01 * sin_u;
+    yf1[id] = -0.5f * dx_01 * sin_u + 0.5f * dy_01 * cos_u;
+    xf2[id] = -xf1[id];
+    yf2[id] = -yf1[id];
 
     // Calculate upwind reletive direction for each face
     upwind_rel_dir[id] = atan2(yf2[id] - yf1[id], xf2[id] - xf1[id]) + 0.5 * M_PI;
@@ -109,16 +170,23 @@ void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
       upwind_rel_dir[id] -= 2 * M_PI;
     }
 
+    const bool released_face = abs(upwind_rel_dir[id]) > M_PI - tol;
     const float fade_weight = angleFadeWeight(WGD->parameterizations.angleFade, float(M_PI) - abs(upwind_rel_dir[id]), tol,
-                                                        abs(upwind_rel_dir[id]) > M_PI - tol);
+                                                        released_face);
     if (fade_weight > 0.0f) {
       perpendicular_dir[id] = atan2(polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly,
                                     polygonVertices[id + 1].x_poly - polygonVertices[id].x_poly)
                               + 0.5 * M_PI;
       effective_gamma[id] = cavityFrame(perpendicular_dir[id]);
-      uh_rotation = u0_h * cos(effective_gamma[id]) + v0_h * sin(effective_gamma[id]);
-      vh_rotation = -u0_h * sin(effective_gamma[id]) + v0_h * cos(effective_gamma[id]);
-      face_length.push_back(sqrt(pow(xf2[id] - xf1[id], 2.0) + pow(yf2[id] - yf1[id], 2.0)));
+      const float cos_g = std::cos(effective_gamma[id]);
+      const float sin_g = std::sin(effective_gamma[id]);
+      const float cos_ng = std::cos(-effective_gamma[id]);
+      const float sin_ng = std::sin(-effective_gamma[id]);
+      uh_rotation = u0_h * cos_g + v0_h * sin_g;
+      vh_rotation = -u0_h * sin_g + v0_h * cos_g;
+      const float dxf = xf2[id] - xf1[id];
+      const float dyf = yf2[id] - yf1[id];
+      face_length.push_back(std::sqrt(dxf * dxf + dyf * dyf));
       Lf_face.push_back(abs(WGD->lengthf_coeff * face_length[counter] * cos(upwind_rel_dir[id]) / (1 + 0.8 * face_length[counter] / H)));
 
       // High-rise Modified Vortex Parameterization (HMVP) (Bagal et al. (2004))
@@ -154,141 +222,177 @@ void PolyBuilding::upwindCavity(WINDSGeneralData *WGD)
       x_average = 0.5 * (polygonVertices[id].x_poly + polygonVertices[id + 1].x_poly);// x-location of middle of the face
       y_average = 0.5 * (polygonVertices[id].y_poly + polygonVertices[id + 1].y_poly);// y-location of middle of the face
 
+      const float abs_yf2 = abs(yf2[id]);
+      const float inv_abs_yf2 = (abs_yf2 > 0.0f) ? (1.0f / abs_yf2) : 0.0f;
+      const float slope_xy = dxf / dyf;
+      const float lf = Lf_face[counter];
+      const float inv_hv = 1.0f / (height_factor * vortex_height);
+      const float inv_hr = 1.0f / (height_factor * retarding_height);
+      const float inv_lf_pi = static_cast<float>(M_PI) / (length_factor * lf);
+      const bool perp_in_band = (abs(perpendicular_dir[id]) >= 0.25 * M_PI && abs(perpendicular_dir[id]) <= 0.75 * M_PI);
+      const int ucf = WGD->parameterizations.upwindCavityFlag;
+
       // Apply the upwind parameterization
       for (auto k = k_start; k < k_top; k++) {
         z_front = WGD->domain.z[k] - base_height;// Height from the base of the building
-        for (auto j = upwind_j_start; j < upwind_j_end; j++) {
-          for (auto i = upwind_i_start; i < upwind_i_end; i++) {
-            x_u = (i * dx - x_average) * cos(upwind_dir) + ((j + 0.5) * dy - y_average) * sin(upwind_dir);// x-location of u velocity
-            y_u = -(i * dx - x_average) * sin(upwind_dir) + ((j + 0.5) * dy - y_average) * cos(upwind_dir);// y-location of u velocity
-            x_v = ((i + 0.5) * dx - x_average) * cos(upwind_dir) + (j * dy - y_average) * sin(upwind_dir);// x-location of v velocity
-            y_v = -((i + 0.5) * dx - x_average) * sin(upwind_dir) + (j * dy - y_average) * cos(upwind_dir);// y-location of v velocity
-            x_w = ((i + 0.5) * dx - x_average) * cos(upwind_dir) + ((j + 0.5) * dy - y_average) * sin(upwind_dir);// x-location of w velocity
-            y_w = -((i + 0.5) * dx - x_average) * sin(upwind_dir) + ((j + 0.5) * dy - y_average) * cos(upwind_dir);// y-location of w velocity
+        if (!(height_factor * vortex_height > z_front)) {
+          continue;
+        }
+        const float zv_ratio = z_front * inv_hv;
+        const float zr_ratio = z_front * inv_hr;
+        const float z_v_term = 1.0f - zv_ratio * zv_ratio;
+        const float z_r_term = 1.0f - zr_ratio * zr_ratio;
+        const float z_cos_vortex = -height_factor * std::cos(static_cast<float>(M_PI) * z_front / (0.5f * vortex_height)) + 0.05f;
+        const bool id_exposed = edgeAlwaysExposed(id, k, nz);
 
-            if (faceExposed(WGD,id,i * dx,(j + 0.5) * dy,k) && (abs(y_u) <= abs(yf2[id])) && (height_factor * vortex_height > z_front)) {
-              // Intersection of a parallel line to the line goes through (xf1,yf1) and (xf2,yf2) and the y=y_u
-              x_intersect_u = ((xf2[id] - xf1[id]) / (yf2[id] - yf1[id])) * (y_u - yf1[id]) + xf1[id];
-              x_ellipse_u = -Lf_face[counter] * sqrt((1 - pow(y_u / abs(yf2[id]), 2.0)) * (1 - pow(z_front / (height_factor * vortex_height), 2.0)));
-              xrz_u = -Lf_face[counter] * sqrt((1 - pow(y_u / abs(yf2[id]), 2.0)) * (1 - pow(z_front / (height_factor * retarding_height), 2.0)));
-              rz_end = length_factor * x_ellipse_u;
-              icell_cent = WGD->domain.cell(i, j, k);
-              icell_face = WGD->domain.face(i, j, k);
-              const float before_u = WGD->u0[icell_face];
-              if (WGD->parameterizations.upwindCavityFlag == 1)// Rockle parameterization
-              {
-                if ((x_u - x_intersect_u >= x_ellipse_u) && (x_u - x_intersect_u <= 0.1 * dxy)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  WGD->u0[icell_face] = 0.0;
-                }
-              } else {
-                if ((x_u - x_intersect_u >= xrz_u) && (x_u - x_intersect_u < rz_end)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  if (WGD->parameterizations.upwindCavityFlag == 3)// High-rise Modified Vortex Parameterization (HMVP) (Bagal et al. (2004))
-                  {
-                    WGD->u0[icell_face] *= ((x_u - x_intersect_u - xrz_u) * (retarding_factor - 1.0) / (rz_end - xrz_u) + 1.0);
-                  } else// Modified Vortex Parameterization (MVP)
-                  {
-                    WGD->u0[icell_face] *= retarding_factor;
+        for (auto j = upwind_j_start; j < upwind_j_end; j++) {
+          const float gy_c = (j + 0.5f) * dy;
+          const float gy_v = j * dy;
+          const float dgy_c = gy_c - y_average;
+          const float dgy_v = gy_v - y_average;
+          const float dgy_c_sin = dgy_c * sin_u;
+          const float dgy_c_cos = dgy_c * cos_u;
+          const float dgy_v_sin = dgy_v * sin_u;
+          const float dgy_v_cos = dgy_v * cos_u;
+          for (auto i = upwind_i_start; i < upwind_i_end; i++) {
+            icell_cent = WGD->domain.cell(i, j, k);
+            const int flag_c = WGD->icellflag[icell_cent];
+            if (flag_c == 0 || flag_c == 2) continue;
+
+            const float gx_u = i * dx;
+            const float gx_c = (i + 0.5f) * dx;
+            const float dgx_u = gx_u - x_average;
+            const float dgx_c = gx_c - x_average;
+
+            x_u = dgx_u * cos_u + dgy_c_sin;
+            y_u = -dgx_u * sin_u + dgy_c_cos;
+            x_v = dgx_c * cos_u + dgy_v_sin;
+            y_v = -dgx_c * sin_u + dgy_v_cos;
+            x_w = dgx_c * cos_u + dgy_c_sin;
+            y_w = -dgx_c * sin_u + dgy_c_cos;
+
+            if (abs(y_u) <= abs_yf2) {
+              x_intersect_u = slope_xy * (y_u - yf1[id]) + xf1[id];
+              const float dx_u = x_u - x_intersect_u;
+              if (dx_u <= x_upper_lim && (id_exposed || faceExposed(WGD, id, gx_u, gy_c, k))) {
+                const float yr_u = y_u * inv_abs_yf2;
+                const float y_term_u = 1.0f - yr_u * yr_u;
+                x_ellipse_u = -lf * std::sqrt(y_term_u * z_v_term);
+                xrz_u = -lf * std::sqrt(y_term_u * z_r_term);
+                rz_end = length_factor * x_ellipse_u;
+                icell_face = WGD->domain.face(i, j, k);
+                const float before_u = WGD->u0[icell_face];
+                if (ucf == 1)// Rockle parameterization
+                {
+                  if (dx_u >= x_ellipse_u) {
+                    WGD->u0[icell_face] = 0.0f;
+                  }
+                } else {
+                  if (dx_u >= xrz_u && dx_u < rz_end) {
+                    if (ucf == 3)// High-rise Modified Vortex Parameterization (HMVP) (Bagal et al. (2004))
+                    {
+                      WGD->u0[icell_face] *= ((dx_u - xrz_u) * (retarding_factor - 1.0f) / (rz_end - xrz_u) + 1.0f);
+                    } else// Modified Vortex Parameterization (MVP)
+                    {
+                      WGD->u0[icell_face] *= retarding_factor;
+                    }
+                  }
+                  if (dx_u >= rz_end) {
+                    u_rotation = WGD->u0[icell_face] * cos_g;
+                    v_rotation = WGD->u0[icell_face] * sin_g;
+                    const float sin_x = -height_factor * std::sin(abs(dx_u) * inv_lf_pi);
+                    if (perp_in_band) {
+                      v_rotation = -vh_rotation * z_cos_vortex * sin_x;
+                    } else {
+                      u_rotation = -uh_rotation * z_cos_vortex * sin_x;
+                    }
+                    WGD->u0[icell_face] = u_rotation * cos_ng + v_rotation * sin_ng;
                   }
                 }
-                if ((x_u - x_intersect_u >= length_factor * x_ellipse_u) && (x_u - x_intersect_u <= 0.1 * dxy)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  u_rotation = WGD->u0[icell_face] * cos(effective_gamma[id]);
-                  v_rotation = WGD->u0[icell_face] * sin(effective_gamma[id]);
-                  if (abs(perpendicular_dir[id]) >= 0.25 * M_PI && abs(perpendicular_dir[id]) <= 0.75 * M_PI) {
-                    v_rotation = -vh_rotation * (-height_factor * cos(M_PI * z_front / (0.5 * vortex_height)) + 0.05)
-                                 * (-height_factor * sin(M_PI * abs(x_u - x_intersect_u) / (length_factor * Lf_face[counter])));
-                  } else {
-                    u_rotation = -uh_rotation * (-height_factor * cos(M_PI * z_front / (0.5 * vortex_height)) + 0.05)
-                                 * (-height_factor * sin(M_PI * abs(x_u - x_intersect_u) / (length_factor * Lf_face[counter])));
-                  }
-                  WGD->u0[icell_face] = u_rotation * cos(-effective_gamma[id]) + v_rotation * sin(-effective_gamma[id]);
-                }
+                if (fade_weight < 1.0f) WGD->u0[icell_face] = before_u + fade_weight * (WGD->u0[icell_face] - before_u);
               }
-              if (fade_weight < 1.0f) WGD->u0[icell_face] = before_u + fade_weight * (WGD->u0[icell_face] - before_u);
             }
             // v velocity
-            if (faceExposed(WGD,id,(i + 0.5) * dx,j * dy,k) && (abs(y_v) <= abs(yf2[id])) && (height_factor * vortex_height > z_front)) {
-              x_intersect_v = ((xf2[id] - xf1[id]) / (yf2[id] - yf1[id])) * (y_v - yf1[id]) + xf1[id];
-              x_ellipse_v = -Lf_face[counter] * sqrt((1 - pow(y_v / abs(yf2[id]), 2.0)) * (1 - pow(z_front / (height_factor * vortex_height), 2.0)));
-              xrz_v = -Lf_face[counter] * sqrt((1 - pow(y_v / abs(yf2[id]), 2.0)) * (1 - pow(z_front / (height_factor * retarding_height), 2.0)));
-              rz_end = length_factor * x_ellipse_v;
-              icell_cent = WGD->domain.cell(i, j, k);
-              icell_face = WGD->domain.face(i, j, k);
-              const float before_v = WGD->v0[icell_face];
-              if (WGD->parameterizations.upwindCavityFlag == 1)// Rockle parameterization
-              {
-                if ((x_v - x_intersect_v >= x_ellipse_v) && (x_v - x_intersect_v <= 0.1 * dxy)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  WGD->v0[icell_face] = 0.0;
-                }
-              } else {
-                if ((x_v - x_intersect_v >= xrz_v) && (x_v - x_intersect_v < rz_end)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  if (WGD->parameterizations.upwindCavityFlag == 3)// High-rise Modified Vortex Parameterization (HMVP) (Bagal et al. (2004))
-                  {
-                    WGD->v0[icell_face] *= ((x_v - x_intersect_v - xrz_v) * (retarding_factor - 1.0) / (rz_end - xrz_v) + 1.0);
-                  } else// Modified Vortex Parameterization (MVP)
-                  {
-                    WGD->v0[icell_face] *= retarding_factor;
+            if (abs(y_v) <= abs_yf2) {
+              x_intersect_v = slope_xy * (y_v - yf1[id]) + xf1[id];
+              const float dx_v = x_v - x_intersect_v;
+              if (dx_v <= x_upper_lim && (id_exposed || faceExposed(WGD, id, gx_c, gy_v, k))) {
+                const float yr_v = y_v * inv_abs_yf2;
+                const float y_term_v = 1.0f - yr_v * yr_v;
+                x_ellipse_v = -lf * std::sqrt(y_term_v * z_v_term);
+                xrz_v = -lf * std::sqrt(y_term_v * z_r_term);
+                rz_end = length_factor * x_ellipse_v;
+                icell_face = WGD->domain.face(i, j, k);
+                const float before_v = WGD->v0[icell_face];
+                if (ucf == 1)// Rockle parameterization
+                {
+                  if (dx_v >= x_ellipse_v) {
+                    WGD->v0[icell_face] = 0.0f;
+                  }
+                } else {
+                  if (dx_v >= xrz_v && dx_v < rz_end) {
+                    if (ucf == 3)// High-rise Modified Vortex Parameterization (HMVP) (Bagal et al. (2004))
+                    {
+                      WGD->v0[icell_face] *= ((dx_v - xrz_v) * (retarding_factor - 1.0f) / (rz_end - xrz_v) + 1.0f);
+                    } else// Modified Vortex Parameterization (MVP)
+                    {
+                      WGD->v0[icell_face] *= retarding_factor;
+                    }
+                  }
+                  if (dx_v >= rz_end) {
+                    u_rotation = WGD->v0[icell_face] * sin_g;
+                    v_rotation = WGD->v0[icell_face] * cos_g;
+                    const float sin_x = -height_factor * std::sin(abs(dx_v) * inv_lf_pi);
+                    if (perp_in_band) {
+                      v_rotation = -vh_rotation * z_cos_vortex * sin_x;
+                    } else {
+                      u_rotation = -uh_rotation * z_cos_vortex * sin_x;
+                    }
+                    WGD->v0[icell_face] = -u_rotation * sin_ng + v_rotation * cos_ng;
                   }
                 }
-                if ((x_v - x_intersect_v >= length_factor * x_ellipse_v) && (x_v - x_intersect_v <= 0.1 * dxy)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  u_rotation = WGD->v0[icell_face] * sin(effective_gamma[id]);
-                  v_rotation = WGD->v0[icell_face] * cos(effective_gamma[id]);
-                  if (abs(perpendicular_dir[id]) >= 0.25 * M_PI && abs(perpendicular_dir[id]) <= 0.75 * M_PI) {
-                    v_rotation = -vh_rotation * (-height_factor * cos(M_PI * z_front / (0.5 * vortex_height)) + 0.05)
-                                 * (-height_factor * sin(M_PI * abs(x_v - x_intersect_v) / (length_factor * Lf_face[counter])));
-                  } else {
-                    u_rotation = -uh_rotation * (-height_factor * cos(M_PI * z_front / (0.5 * vortex_height)) + 0.05)
-                                 * (-height_factor * sin(M_PI * abs(x_v - x_intersect_v) / (length_factor * Lf_face[counter])));
-                  }
-                  WGD->v0[icell_face] = -u_rotation * sin(-effective_gamma[id]) + v_rotation * cos(-effective_gamma[id]);
-                }
+                if (fade_weight < 1.0f) WGD->v0[icell_face] = before_v + fade_weight * (WGD->v0[icell_face] - before_v);
               }
-              if (fade_weight < 1.0f) WGD->v0[icell_face] = before_v + fade_weight * (WGD->v0[icell_face] - before_v);
             }
 
             // w velocity
-            if (faceExposed(WGD,id,(i + 0.5) * dx,(j + 0.5) * dy,k) && (abs(y_w) <= abs(yf2[id])) && (height_factor * vortex_height > z_front)) {
-              x_intersect_w = ((xf2[id] - xf1[id]) / (yf2[id] - yf1[id])) * (y_w - yf1[id]) + xf1[id];
-              x_ellipse_w = -Lf_face[counter] * sqrt((1 - pow(y_w / abs(yf2[id]), 2.0)) * (1 - pow(z_front / (height_factor * vortex_height), 2.0)));
-              icell_cent = WGD->domain.cell(i, j, k);
-              icell_face = WGD->domain.face(i, j, k);
-              const float before_w = WGD->w0[icell_face];
-              const auto before_flag = WGD->icellflag[icell_cent];
-              if (WGD->parameterizations.upwindCavityFlag == 1)// Rockle parameterization
-              {
-                if ((x_w - x_intersect_w >= x_ellipse_w) && (x_w - x_intersect_w <= 0.1 * dxy)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  WGD->w0[icell_face] = 0.0;
-                  if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
-                    WGD->icellflag[icell_cent] = 3;
+            if (abs(y_w) <= abs_yf2) {
+              x_intersect_w = slope_xy * (y_w - yf1[id]) + xf1[id];
+              const float dx_w = x_w - x_intersect_w;
+              if (dx_w <= x_upper_lim && (id_exposed || faceExposed(WGD, id, gx_c, gy_c, k))) {
+                const float yr_w = y_w * inv_abs_yf2;
+                x_ellipse_w = -lf * std::sqrt((1.0f - yr_w * yr_w) * z_v_term);
+                icell_face = WGD->domain.face(i, j, k);
+                const float before_w = WGD->w0[icell_face];
+                const auto before_flag = WGD->icellflag[icell_cent];
+                if (ucf == 1)// Rockle parameterization
+                {
+                  if (dx_w >= x_ellipse_w) {
+                    WGD->w0[icell_face] = 0.0f;
+                    if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
+                      WGD->icellflag[icell_cent] = 3;
+                    }
+                  }
+                } else {
+                  const float rz_end_w = length_factor * x_ellipse_w;
+                  if (dx_w >= x_ellipse_w && dx_w < rz_end_w) {
+                    WGD->w0[icell_face] *= retarding_factor;
+                    if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
+                      WGD->icellflag[icell_cent] = 3;
+                    }
+                  }
+                  if (dx_w >= rz_end_w) {
+                    WGD->w0[icell_face] = -u0_h_mag * (0.1f * std::cos(abs(dx_w) * inv_lf_pi) - 0.05f);
+                    if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
+                      WGD->icellflag[icell_cent] = 3;
+                    }
                   }
                 }
-              } else {
-                if ((x_w - x_intersect_w >= x_ellipse_w) && (x_w - x_intersect_w < length_factor * x_ellipse_w)
-                    && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  WGD->w0[icell_face] *= retarding_factor;
-                  if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
-                    WGD->icellflag[icell_cent] = 3;
-                  }
+                if (fade_weight < 1.0f) {
+                  WGD->w0[icell_face] = before_w + fade_weight * (WGD->w0[icell_face] - before_w);
+                  // the flag keeps the released threshold, so later zones see the same cells
+                  if (!released_face) WGD->icellflag[icell_cent] = before_flag;
                 }
-                if ((x_w - x_intersect_w >= length_factor * x_ellipse_w)
-                    && (x_w - x_intersect_w <= 0.1 * dxy) && (WGD->icellflag[icell_cent] != 0) && (WGD->icellflag[icell_cent] != 2)) {
-                  WGD->w0[icell_face] = -sqrt(pow(u0_h, 2.0) + pow(v0_h, 2.0))
-                                        * (0.1 * cos(M_PI * abs(x_w - x_intersect_w) / (length_factor * Lf_face[counter])) - 0.05);
-                  if (i < nx - 1 && j < ny - 1 && k < nz - 2) {
-                    WGD->icellflag[icell_cent] = 3;
-                  }
-                }
-              }
-              if (fade_weight < 1.0f) {
-                WGD->w0[icell_face] = before_w + fade_weight * (WGD->w0[icell_face] - before_w);
-                // the flag keeps the released threshold, so later zones see the same cells
-                if (!(abs(upwind_rel_dir[id]) > M_PI - tol)) WGD->icellflag[icell_cent] = before_flag;
               }
             }
           }

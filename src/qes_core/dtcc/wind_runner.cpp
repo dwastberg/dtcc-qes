@@ -32,6 +32,7 @@ WakeFields wake_fields(const WINDSGeneralData &data)
   out.deficit.resize(std::size_t(nx) * ny * nz);
   out.tke.resize(out.deficit.size());
   const float scale = float(0.5 * SpreadingWakeModel::turbulence);
+#pragma omp parallel for schedule(static) collapse(2)
   for (int k = 1; k <= nz; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
@@ -52,6 +53,7 @@ void add_tall_building_turbulence(const WINDSGeneralData &data, const std::vecto
   const double g = TallBuildingModel::mean_share, share = (1.0 - g * g) / (2.0 * g * g);
   const auto &d = data.domain;
   const int nx = d.nx() - 1, ny = d.ny() - 1, nz = d.nz() - 2;
+#pragma omp parallel for schedule(static) collapse(2)
   for (int k = 1; k <= nz; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {

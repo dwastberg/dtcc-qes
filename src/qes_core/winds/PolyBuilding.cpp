@@ -120,6 +120,29 @@ void PolyBuilding::setPolyBuilding(WINDSGeneralData *WGD)
       || polygonVertices.front().y_poly != polygonVertices[outerEnd-1].y_poly)
     throw qes::InputError("Building footprint must be closed");
 
+  updateMaskBounds();
+
+  edgeGeom.resize(polygonVertices.size() - 1);
+  for (std::size_t id = 0; id + 1 < polygonVertices.size(); ++id) {
+    if (!isFace(id)) continue;
+    const float dx_e = polygonVertices[id + 1].x_poly - polygonVertices[id].x_poly;
+    const float dy_e = polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly;
+    float nd = static_cast<float>(std::atan2(dy_e, dx_e) + 0.5 * M_PI);
+    if (nd > M_PI + 0.001) {
+      nd -= static_cast<float>(2.0 * M_PI);
+    }
+    if (nd <= -M_PI) {
+      nd += static_cast<float>(2.0 * M_PI);
+    }
+    edgeGeom[id] = {
+      0.5f * (polygonVertices[id + 1].x_poly + polygonVertices[id].x_poly),
+      0.5f * (polygonVertices[id + 1].y_poly + polygonVertices[id].y_poly),
+      std::sqrt(dx_e * dx_e + dy_e * dy_e),
+      nd,
+      std::cos(nd),
+      std::sin(nd)
+    };
+  }
 
   building_cent_x = 0.0;// x-coordinate of the centroid of the building
   building_cent_y = 0.0;// y-coordinate of the centroid of the building
@@ -158,7 +181,7 @@ void PolyBuilding::setPolyBuilding(WINDSGeneralData *WGD)
     for (size_t id = 0; id < polygonVertices.size() - 1; id++) {
       normal_x[id] = polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly;
       normal_y[id] = polygonVertices[id].x_poly - polygonVertices[id + 1].x_poly;
-      float norm = pow(normal_x[id] * normal_x[id] + normal_y[id] * normal_y[id], -0.5);
+      float norm = 1.0f / std::sqrt(normal_x[id] * normal_x[id] + normal_y[id] * normal_y[id]);
       normal_x[id] *= norm;
       normal_y[id] *= norm;
     }
@@ -179,16 +202,9 @@ void PolyBuilding::setPolyBuilding(WINDSGeneralData *WGD)
 }
 
 
-/**
- *
- * This function defines bounds of the polygon building and sets the icellflag values
- * for building cells. It applies the Stair-step method to define building bounds.
- *
- */
-void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
+void PolyBuilding::computeCellBounds(WINDSGeneralData *WGD)
 {
   const float dx = WGD->domain.dx(), dy = WGD->domain.dy();
-
 
   // Loop to calculate maximum and minimum of x and y values of the building
   x_min = x_max = polygonVertices[0].x_poly;
@@ -207,7 +223,6 @@ void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
       y_min = polygonVertices[id].y_poly;
     }
   }
-
 
   i_start = (x_min / dx);// Index of building start location in x-direction
   i_end = (x_max / dx) + 1;// Index of building end location in x-direction
@@ -229,6 +244,11 @@ void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
       break;
     }
   }
+}
+
+void PolyBuilding::rasterizeCellFlags(WINDSGeneralData *WGD, int building_number)
+{
+  const float dx = WGD->domain.dx(), dy = WGD->domain.dy();
 
   // Find out which cells are going to be inside the polygone
   // Based on Wm. Randolph Franklin, "PNPOLY - Point Inclusion in Polygon Test"
@@ -237,7 +257,7 @@ void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
     const float y_cent = (j + 0.5) * dy;// Center of cell y coordinate
     for (auto i = i_start; i <= i_end; i++) {
       const float x_cent = (i + 0.5) * dx;// Center of cell x coordinate
-      if (containsXY(x_cent,y_cent)) {
+      if (containsXY(x_cent, y_cent)) {
         for (auto k = k_start; k < k_end; k++) {
           long icell_cent = WGD->domain.cell(i, j, k);
           WGD->icellflag[icell_cent] = 0;
@@ -248,11 +268,100 @@ void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
       }
     }
   }
+}
 
+/**
+ *
+ * This function defines bounds of the polygon building and sets the icellflag values
+ * for building cells. It applies the Stair-step method to define building bounds.
+ *
+ */
+void PolyBuilding::setCellFlags(WINDSGeneralData *WGD, int building_number)
+{
+  computeCellBounds(WGD);
+  rasterizeCellFlags(WGD, building_number);
+}
+
+void PolyBuilding::precomputeEdgeExposure(const WINDSGeneralData *WGD, const std::vector<int> &max_solid_k)
+{
+  const std::size_t n_edges = polygonVertices.size() > 0 ? polygonVertices.size() - 1 : 0;
+  edge_exposed_from_k_.assign(n_edges, std::numeric_limits<int>::max());
+  if (!WGD || n_edges == 0) return;
+
+  const int cx_max = WGD->domain.nx() - 1;
+  const int cy_max = WGD->domain.ny() - 1;
+  const double dx = WGD->domain.dx(), dy = WGD->domain.dy();
+  const double h = std::hypot(dx, dy);
+
+  for (std::size_t edge = 0; edge < n_edges; ++edge) {
+    if (!isFace(edge)) continue;
+    const auto &a = polygonVertices[edge], &b = polygonVertices[edge + 1];
+    const double ax = a.x_poly, ay = a.y_poly;
+    const double ex = double(b.x_poly) - ax, ey = double(b.y_poly) - ay;
+    const double len2 = ex * ex + ey * ey;
+    if (!(len2 > 0.0)) continue;
+    const double len = std::sqrt(len2);
+    const double tx = ex / len, ty = ey / len;
+    const double enx = -ey / len, eny = ex / len;
+
+    const double u_lo = -0.6 * h, u_hi = len + 0.6 * h;
+    const double v_lo = -0.6 * h, v_hi = 2.1 * h;
+    double bx0 = std::numeric_limits<double>::infinity();
+    double bx1 = -std::numeric_limits<double>::infinity();
+    double by0 = std::numeric_limits<double>::infinity();
+    double by1 = -std::numeric_limits<double>::infinity();
+    for (double uc : { u_lo, u_hi }) {
+      for (double vc : { v_lo, v_hi }) {
+        const double px = ax + uc * tx + vc * enx;
+        const double py = ay + uc * ty + vc * eny;
+        bx0 = std::min(bx0, px); bx1 = std::max(bx1, px);
+        by0 = std::min(by0, py); by1 = std::max(by1, py);
+      }
+    }
+    const int i_lo = static_cast<int>(std::floor(bx0 / dx));
+    const int i_hi = static_cast<int>(std::floor(bx1 / dx));
+    const int j_lo = static_cast<int>(std::floor(by0 / dy));
+    const int j_hi = static_cast<int>(std::floor(by1 / dy));
+    if (i_lo < 0 || j_lo < 0 || i_hi >= cx_max || j_hi >= cy_max) continue;
+
+    int min_k = 1;
+    bool ok = true;
+    for (int j = j_lo; j <= j_hi && ok; ++j) {
+      const double cy = (j + 0.5) * dy;
+      const double ry = cy - ay;
+      const std::size_t row = static_cast<std::size_t>(j) * static_cast<std::size_t>(cx_max);
+      for (int i = i_lo; i <= i_hi; ++i) {
+        const double cx = (i + 0.5) * dx;
+        const double rx = cx - ax;
+        const double u = rx * tx + ry * ty;
+        const double v = rx * enx + ry * eny;
+        if (u < u_lo || u > u_hi || v < v_lo || v > v_hi) continue;
+        const int solid_k = max_solid_k[row + static_cast<std::size_t>(i)];
+        if (containsXY(cx, cy)) {
+          if (v >= 0.9 * h) {
+            ok = false;
+            break;
+          }
+          if (v > 0.0 && solid_k + 1 > min_k) {
+            min_k = solid_k + 1;
+          }
+        } else {
+          if (solid_k + 1 > min_k) {
+            min_k = solid_k + 1;
+          }
+        }
+      }
+    }
+    if (ok) {
+      edge_exposed_from_k_[edge] = min_k;
+    }
+  }
 }
 
 bool PolyBuilding::faceExposed(const WINDSGeneralData *WGD, std::size_t edge, double x, double y, int k) const {
   if (!WGD->parameterizations.exposedFaces)
+    return true;
+  if (edge < edge_exposed_from_k_.size() && k >= edge_exposed_from_k_[edge] && k < WGD->domain.nz() - 1)
     return true;
   if (!isFace(edge) || k < 0 || k >= WGD->domain.nz() - 1)
     return false;
@@ -262,7 +371,8 @@ bool PolyBuilding::faceExposed(const WINDSGeneralData *WGD, std::size_t edge, do
   if (!(length2 > 0))
     return false;
   const double along = std::clamp(((x - a.x_poly) * ex + (y - a.y_poly) * ey) / length2, 0., 1.);
-  const double nx = -ey / std::sqrt(length2), ny = ex / std::sqrt(length2);
+  const double inv_len = 1.0 / std::sqrt(length2);
+  const double nx = -ey * inv_len, ny = ex * inv_len;
   const double px = std::nextafter(a.x_poly + along * ex, a.x_poly + along * ex + nx);
   const double py = std::nextafter(a.y_poly + along * ey, a.y_poly + along * ey + ny);
   const double dx = WGD->domain.dx(), dy = WGD->domain.dy();
@@ -272,7 +382,9 @@ bool PolyBuilding::faceExposed(const WINDSGeneralData *WGD, std::size_t edge, do
   double tx = nx == 0 ? inf : (((sx > 0 ? i + 1 : i) * dx) - px) / nx;
   double ty = ny == 0 ? inf : (((sy > 0 ? j + 1 : j) * dy) - py) / ny;
   const double dtx = nx == 0 ? inf : dx / std::abs(nx), dty = ny == 0 ? inf : dy / std::abs(ny);
-  for (int steps = 0; steps < WGD->domain.nx() + WGD->domain.ny(); ++steps) {
+  const int max_steps = WGD->domain.nx() + WGD->domain.ny();
+  const double ahead_tol = 8 * std::numeric_limits<float>::epsilon() * std::max(dx, dy);
+  for (int steps = 0; steps < max_steps; ++steps) {
     if (i < 0 || j < 0 || i >= WGD->domain.nx() - 1 || j >= WGD->domain.ny() - 1)
       return false;
     const auto flag = WGD->icellflag_initial[WGD->domain.cell(i, j, k)];
@@ -282,7 +394,7 @@ bool PolyBuilding::faceExposed(const WINDSGeneralData *WGD, std::size_t edge, do
     // Own solid ahead of the face is an opposite courtyard wall or concave
     // branch, not the source-side raster cell that the ray may skip.
     const double ahead = ((i + .5) * dx - px) * nx + ((j + .5) * dy - py) * ny;
-    if (solid && ahead > 8 * std::numeric_limits<float>::epsilon() * std::max(dx, dy))
+    if (solid && ahead > ahead_tol)
       return false;
     if (tx < ty) {
       i += sx;
@@ -328,8 +440,12 @@ void PolyBuilding::prepareParameterFaces(WINDSGeneralData *WGD) {
 
 void PolyBuilding::projectVertices()
 {
+  const float c = std::cos(upwind_dir);
+  const float s = std::sin(upwind_dir);
   for (size_t id = 0; id < polygonVertices.size(); id++) {
-    xi[id] = (polygonVertices[id].x_poly - building_cent_x) * cos(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * sin(upwind_dir);
-    yi[id] = -(polygonVertices[id].x_poly - building_cent_x) * sin(upwind_dir) + (polygonVertices[id].y_poly - building_cent_y) * cos(upwind_dir);
+    const float dx = polygonVertices[id].x_poly - building_cent_x;
+    const float dy = polygonVertices[id].y_poly - building_cent_y;
+    xi[id] = dx * c + dy * s;
+    yi[id] = -dx * s + dy * c;
   }
 }
