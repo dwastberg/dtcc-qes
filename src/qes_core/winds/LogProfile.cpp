@@ -41,6 +41,7 @@
 #include <math.h>
 #include <iostream>
 #include <fstream>
+#include <algorithm>
 #include <cstdlib>
 #include <vector>
 #include <chrono>
@@ -59,8 +60,8 @@ void applyLogProfile(const InflowCondition &inflow, WINDSGeneralData *WGD)
   float u_star = 0.0;
   const float asl_percent = 0.05;
 
-  auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
-  auto [dx, dy, dz] = WGD->domain.getDomainSize();
+  const int nx = WGD->domain.nx(), ny = WGD->domain.ny(), nz = WGD->domain.nz();
+  const float dx = WGD->domain.dx(), dy = WGD->domain.dy();
 
   float z_terrain;
 
@@ -124,46 +125,59 @@ void applyLogProfile(const InflowCondition &inflow, WINDSGeneralData *WGD)
 
   // A single sensor's profile applies over the whole domain.
 
-  float surf_layer_height;// Surface layer height of the atmospheric boundary layer (ABL)
+  const int site_t_id = WGD->terrain_face_id[site_id[0]];
+  bool flat_terrain = (site_t_id == 1);
+  if (flat_terrain) {
+    const int nxy = nx * ny;
+    for (int id = 0; id < nxy; ++id) {
+      if (WGD->terrain_face_id[id] != 1) {
+        flat_terrain = false;
+        break;
+      }
+    }
+  }
 
-  for (auto k = 1; k < nz - 1; ++k) {
-    // Set the modified k-index (sensor)
-    int k_mod_sens = k + WGD->terrain_face_id[site_id[0]] - 1;
-    for (auto j = 0; j < ny; ++j) {
-      for (auto i = 0; i < nx; ++i) {
-
-        int id = WGD->domain.face2d(i, j);// Index in horizontal surface
-        int k_mod(0);
-        // If height added to top of terrain is still inside QES domain
-        if (k + WGD->terrain_face_id[id] - 1 < nz) {
-          // Set the modified k-index (current location)
-          k_mod = k + WGD->terrain_face_id[id] - 1;
-        } else {
-          continue;
+  const std::size_t plane_size = static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny);
+  if (flat_terrain) {
+#pragma omp parallel for schedule(static)
+    for (int k = 1; k < nz - 1; ++k) {
+      const std::size_t base = static_cast<std::size_t>(k) * plane_size;
+      std::fill_n(WGD->u0.data() + base, plane_size, u_prof[k]);
+      std::fill_n(WGD->v0.data() + base, plane_size, v_prof[k]);
+      std::fill_n(WGD->w0.data() + base, plane_size, 0.0f);
+    }
+  } else {
+    const float z_site_terr = WGD->domain.z[site_t_id];
+    const float abl0 = abl_height[0];
+#pragma omp parallel for schedule(static)
+    for (int k = 1; k < nz - 1; ++k) {
+      const int k_mod_sens = k + site_t_id - 1;
+      const float zk = WGD->domain.z[k];
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const int id = WGD->domain.face2d(i, j);
+          const int t_id = WGD->terrain_face_id[id];
+          const int k_mod = k + t_id - 1;
+          if (k_mod >= nz) {
+            continue;
+          }
+          const long icell_face = WGD->domain.face(i, j, k_mod);
+          const float dz_terr = WGD->domain.z[t_id] - z_site_terr;
+          const float surf_layer_height = (abs(dz_terr) > abl0)
+              ? (asl_percent * abl0)
+              : (asl_percent * (2 * abl0 - dz_terr));
+          if (zk <= surf_layer_height) {
+            WGD->u0[icell_face] = u_prof[k_mod_sens];
+            WGD->v0[icell_face] = v_prof[k_mod_sens];
+          } else if (k_mod_sens > nz - 2) {
+            WGD->u0[icell_face] = u_prof[nz - 2];
+            WGD->v0[icell_face] = v_prof[nz - 2];
+          } else if (zk > surf_layer_height && k_mod_sens < nz) {
+            WGD->u0[icell_face] = u_prof[k_mod_sens];
+            WGD->v0[icell_face] = v_prof[k_mod_sens];
+          }
+          WGD->w0[icell_face] = 0.0f;
         }
-        // Lineralized index for cell faced values
-        int icell_face = WGD->domain.face(i, j, k_mod);
-        // If the height difference between the terrain at the curent cell and sensor location is less than ABL height
-        if (abs(WGD->domain.z[WGD->terrain_face_id[id]] - WGD->domain.z[WGD->terrain_face_id[site_id[0]]]) > abl_height[0]) {
-          surf_layer_height = asl_percent * abl_height[0];
-        } else {
-          surf_layer_height = asl_percent * (2 * abl_height[0] - (WGD->domain.z[WGD->terrain_face_id[id]] - WGD->domain.z[WGD->terrain_face_id[site_id[0]]]));
-        }
-        // If height (above ground) is less than or equal to ASL height
-        if (WGD->domain.z[k] <= surf_layer_height) {
-          WGD->u0[icell_face] = u_prof[k_mod_sens];
-          WGD->v0[icell_face] = v_prof[k_mod_sens];
-        }// If sum of z index and the terrain index at the sensor location is outside the domain
-        else if (k + WGD->terrain_face_id[site_id[0]] - 1 > nz - 2) {
-          WGD->u0[icell_face] = u_prof[nz - 2];
-          WGD->v0[icell_face] = v_prof[nz - 2];
-        }// If height (above ground) is greater than ASL height and modified index is inside the domain
-        else if (WGD->domain.z[k] > surf_layer_height && k_mod_sens < nz) {
-          WGD->u0[icell_face] = u_prof[k_mod_sens];
-          WGD->v0[icell_face] = v_prof[k_mod_sens];
-        }
-
-        WGD->w0[icell_face] = 0.0;// Perpendicular wind direction
       }
     }
   }

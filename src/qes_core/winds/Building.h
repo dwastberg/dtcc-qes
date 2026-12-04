@@ -99,8 +99,48 @@ public:
   std::vector<polyVert> maskVertices;
   std::vector<std::size_t> maskRingOffsets;
 
+  struct EdgeGeom {
+    float mid_x{};
+    float mid_y{};
+    float length{};
+    float normal_dir{};
+    float cos_normal{};
+    float sin_normal{};
+  };
+  std::vector<EdgeGeom> edgeGeom;
+
+  bool hasMaskBounds = false;
+  float mask_x_min{}, mask_x_max{}, mask_y_min{}, mask_y_max{};
+
+  void updateMaskBounds() {
+    const auto &vertices = maskVertices.empty() ? polygonVertices : maskVertices;
+    if (vertices.empty()) {
+      hasMaskBounds = false;
+      return;
+    }
+    float xmin = vertices[0].x_poly, xmax = xmin;
+    float ymin = vertices[0].y_poly, ymax = ymin;
+    for (std::size_t i = 1; i < vertices.size(); ++i) {
+      const float vx = vertices[i].x_poly;
+      const float vy = vertices[i].y_poly;
+      if (vx < xmin) xmin = vx;
+      if (vx > xmax) xmax = vx;
+      if (vy < ymin) ymin = vy;
+      if (vy > ymax) ymax = vy;
+    }
+    mask_x_min = xmin;
+    mask_x_max = xmax;
+    mask_y_min = ymin;
+    mask_y_max = ymax;
+    hasMaskBounds = true;
+  }
+
   bool isFace(std::size_t edge) const {
-    return edge + 1 < polygonVertices.size() && !std::binary_search(ringOffsets.begin(), ringOffsets.end(), edge + 1);
+    if (edge + 1 >= polygonVertices.size())
+      return false;
+    if (ringOffsets.size() <= 2)
+      return true;
+    return !std::binary_search(ringOffsets.begin(), ringOffsets.end(), edge + 1);
   }
   std::size_t previousFace(std::size_t edge) const {
     if (ringOffsets.empty())
@@ -115,18 +155,32 @@ public:
     return edge + 2 == *end ? *(end - 1) : edge + 1;
   }
   bool containsXY(double x, double y) const {
+    const float px = static_cast<float>(x), py = static_cast<float>(y);
+    if (hasMaskBounds && (px < mask_x_min || px > mask_x_max || py < mask_y_min || py > mask_y_max))
+      return false;
     const auto &vertices = maskVertices.empty() ? polygonVertices : maskVertices;
     const auto &offsets = maskVertices.empty() ? ringOffsets : maskRingOffsets;
-    const float px = x, py = y;
     bool inside = false;
-    for (std::size_t edge = 0; edge + 1 < vertices.size(); ++edge) {
-      if (std::binary_search(offsets.begin(), offsets.end(), edge + 1))
-        continue;
-      const auto &a = vertices[edge], &b = vertices[edge + 1];
-      if ((a.y_poly <= py && b.y_poly > py) || (a.y_poly > py && b.y_poly <= py)) {
-        const float fraction = (py - a.y_poly) / (b.y_poly - a.y_poly);
-        if (px < a.x_poly + fraction * (b.x_poly - a.x_poly))
-          inside = !inside;
+    if (offsets.size() <= 2) {
+      for (std::size_t edge = 0; edge + 1 < vertices.size(); ++edge) {
+        const auto &a = vertices[edge], &b = vertices[edge + 1];
+        if ((a.y_poly <= py && b.y_poly > py) || (a.y_poly > py && b.y_poly <= py)) {
+          const float fraction = (py - a.y_poly) / (b.y_poly - a.y_poly);
+          if (px < a.x_poly + fraction * (b.x_poly - a.x_poly))
+            inside = !inside;
+        }
+      }
+    } else {
+      for (std::size_t r = 0; r + 1 < offsets.size(); ++r) {
+        const std::size_t end = offsets[r + 1];
+        for (std::size_t edge = offsets[r]; edge + 1 < end; ++edge) {
+          const auto &a = vertices[edge], &b = vertices[edge + 1];
+          if ((a.y_poly <= py && b.y_poly > py) || (a.y_poly > py && b.y_poly <= py)) {
+            const float fraction = (py - a.y_poly) / (b.y_poly - a.y_poly);
+            if (px < a.x_poly + fraction * (b.x_poly - a.x_poly))
+              inside = !inside;
+          }
+        }
       }
     }
     return inside;

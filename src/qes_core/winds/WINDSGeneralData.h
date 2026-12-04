@@ -194,5 +194,8 @@ public:
 protected:
 
   void allocateMemory();
+
+private:
+  std::vector<std::vector<int>> rooftopWaves_;
 };
 

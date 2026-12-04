@@ -17,10 +17,27 @@ struct WakeValues : std::array<float, 5>
   { return (1. - (*this)[0] - (*this)[2]) * incoming + (*this)[4]; }
 };
 
+struct WakeBlurKernels
+{
+  std::vector<int> radius;
+  std::vector<std::size_t> offset;
+  std::vector<double> weights;
+
+  static WakeBlurKernels build(int max_rows, double x0, double h, double spread, double x_origin);
+};
+
+struct WakeBlurScratch
+{
+  std::vector<WakeValues> filtered;
+  std::vector<double> accumulation;
+};
+
 class WakeLattice
 {
 public:
+  WakeLattice() = default;
   WakeLattice(double x0, double y0, double h, int rows, int strips);
+  void reset(double x0, double y0, double h, int rows, int strips);
   double rowX(int n) const { return x0_ + (n + .5)*h_; }
   double stripY(int t) const { return y0_ + (t + .5)*h_; }
   int rows() const { return rows_; }
@@ -30,6 +47,7 @@ public:
   WakeValues &values(int n, int t) { return data_[index(n,t)]; }
   void setEligible(int n, int t, bool value) { eligible_[index(n,t)] = value; }
   void blurAcross(double spread, double x_origin);
+  void blurAcross(const WakeBlurKernels &kernels, WakeBlurScratch &scratch);
   // The caller checks the physical target. A forbidden bin centre can lie
   // on the other side of a wall from that target. Retain the original weight
   // of each eligible, visible donor even when that nearest centre is blocked.
@@ -41,8 +59,8 @@ public:
 
 private:
   std::size_t index(int n, int t) const { return std::size_t(n)*strips_ + t; }
-  double x0_, y0_, h_;
-  int rows_, strips_;
+  double x0_ = 0., y0_ = 0., h_ = 1.;
+  int rows_ = 0, strips_ = 0;
   std::vector<WakeValues> data_;
   std::vector<unsigned char> eligible_;
 };

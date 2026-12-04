@@ -79,7 +79,9 @@ public:
 
 private:
   double across(double y, double sigma) const; /**< Fy */
+  double acrossInv(double y, double inv_r2_sigma) const;
   double vertical(double z, double sigma) const; /**< Fz, with the ground image */
+  double verticalInv(double z, double inv_r2_sigma) const;
   /** T Fy at a horizontal point (domain coordinates); sets sigma. Zero outside x1 < x <= x_r and upstream of the lee wall. */
   double column(double gx, double gy, double &sigma) const;
   bool inRegion(int i, int j, int k) const;
