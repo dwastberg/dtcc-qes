@@ -1,6 +1,5 @@
 """Run canonical LOD0 DTCC buildings through the in-memory QES CPU solver."""
 
-from copy import deepcopy
 from contextlib import contextmanager
 import time
 import json
@@ -215,6 +214,24 @@ def _prepared_model(geometry, prepared, profile_spec, solver, vertical_grid,
                              vertical_grid, turbulence_spec, height_policy, timings)
 
 
+def _serialize_static_metadata(geometry, prepared):
+    """Pre-serialize static prepared metadata once for fast per-run materialization."""
+    domain = dict(prepared.domain)
+    domain.pop("profile", None)
+    domain.pop("footprints", None)
+    if "vertical_grid" in domain:
+        vertical = dict(domain["vertical_grid"])
+        vertical.pop("pedestrian_sampling", None)
+        domain["vertical_grid"] = vertical
+    payload = {
+        "domain": domain,
+        "terrain": prepared.terrain,
+        "ignored_city_objects": geometry.ignored_objects,
+        "footprints": None if prepared.footprints is None else prepared.footprints.metadata,
+    }
+    return json.dumps(payload, allow_nan=False)
+
+
 class PreparedWindModel:
     """Reusable city snapshot created by :func:`prepare`.
 
@@ -235,7 +252,24 @@ class PreparedWindModel:
         self._solver, self._vertical_grid = solver, vertical_grid
         self._turbulence, self._height_policy = turbulence, height_policy
         self._preparation_timings = timings
+        self._static_metadata_json = _serialize_static_metadata(geometry, prepared)
         self._lock = Lock()
+
+    def _materialize_static_metadata(self):
+        static = json.loads(self._static_metadata_json)
+        domain = static["domain"]
+        if domain["requested_bounds"] is not None:
+            domain["requested_bounds"] = tuple(domain["requested_bounds"])
+        domain["local_bounds"] = tuple(domain["local_bounds"])
+        domain["effective_bounds"] = tuple(domain["effective_bounds"])
+        domain["shape"] = tuple(domain["shape"])
+        fp = static["footprints"]
+        if fp is not None:
+            for row in fp["buildings"]:
+                row["original_base_range"] = tuple(row["original_base_range"])
+            for row in fp["fallbacks"]:
+                row["source_ids"] = tuple(row["source_ids"])
+        return static
 
     @property
     def preparation_timings(self):
@@ -269,6 +303,7 @@ class PreparedWindModel:
         with self._operation():
             self._runner = None
             self._geometry = self._prepared = None
+            self._static_metadata_json = None
 
     def __enter__(self):
         with self._operation():
@@ -344,7 +379,9 @@ class PreparedWindModel:
                     raise ValueError(f"{name} must match the prepared model; call wind.prepare for new settings")
             exclusions = _check_and_warn(solver, profile_spec, self._turbulence)
             condition_started = time.perf_counter()
-            prepared = replace(self._prepared, domain=deepcopy(self._prepared.domain))
+            domain = dict(self._prepared.domain)
+            domain["vertical_grid"] = dict(self._prepared.domain["vertical_grid"])
+            prepared = replace(self._prepared, domain=domain)
             _prepare_profile(prepared, profile_spec)
             condition_seconds = time.perf_counter() - condition_started
             result = _solve_prepared(self._geometry, prepared, profile_spec, solver,
@@ -352,8 +389,24 @@ class PreparedWindModel:
                 height_policy=self._height_policy, _known_exclusions=exclusions, _runner=self._runner)
             # Domain/profile metadata is per-condition; terrain, footprint and
             # source records also need ownership independent of the snapshot.
-            result = replace(result, metadata=deepcopy(result.metadata))
-            timings = result.metadata["timings"]
+            static = self._materialize_static_metadata()
+            fresh_domain = static["domain"]
+            fresh_domain["profile"] = prepared.domain["profile"]
+            if "pedestrian_sampling" in prepared.domain["vertical_grid"]:
+                fresh_domain["vertical_grid"]["pedestrian_sampling"] = prepared.domain["vertical_grid"]["pedestrian_sampling"]
+            metadata = result.metadata
+            metadata["domain"] = fresh_domain
+            metadata["terrain"] = static["terrain"]
+            metadata["ignored_city_objects"] = static["ignored_city_objects"]
+            if static["footprints"] is not None:
+                fp = static["footprints"]
+                fresh_domain["footprints"] = fp
+                metadata["footprints"] = fp
+                metadata["solids"] = fp["solids"]
+                metadata["buildings"] = [dict(row) for row in fp["buildings"]]
+            if "near_contacts" in fresh_domain:
+                metadata["near_contacts"] = list(fresh_domain["near_contacts"])
+            timings = metadata["timings"]
             timings["city_preparation_seconds"] = 0.0
             timings["condition_preparation_seconds"] = condition_seconds
             if timings["native"] is not None:
