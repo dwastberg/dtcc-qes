@@ -505,6 +505,7 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                 icell_face = WGD->domain.face(i_u, j, k);
                 const float observed_before=observe?WGD->u0[icell_face]:0.f;
                 WGD->u0[icell_face] = along_vel_mag * cos(along_dir) + cross_vel_mag * (2 * x_pos / s) * 2 * (1 - x_pos / s) * cos(cross_dir);
+                if (!WGD->canyonWidthU.empty()) WGD->canyonWidthU[icell_face] = s;
                 if(observe)event("write_u",{double(id),double(y_id),double(k),double(i_u),double(j),double(icell_face),observed_before,WGD->u0[icell_face],x_pos,s,double(x_id),double(k_ref),double(reverse_flag)});
               }
               // end of u-velocity parameterization
@@ -530,6 +531,7 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                 icell_face = WGD->domain.face(i, j_v, k);
                 const float observed_before=observe?WGD->v0[icell_face]:0.f;
                 WGD->v0[icell_face] = along_vel_mag * sin(along_dir) + cross_vel_mag * (2 * x_pos / s) * 2 * (1 - x_pos / s) * sin(cross_dir);
+                if (!WGD->canyonWidthV.empty()) WGD->canyonWidthV[icell_face] = s;
                 if(observe)event("write_v",{double(id),double(y_id),double(k),double(i),double(j_v),double(icell_face),observed_before,WGD->v0[icell_face],x_pos,s,double(x_id),double(k_ref),double(reverse_flag)});
               }
               // end of v-velocity parameterization

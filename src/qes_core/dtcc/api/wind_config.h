@@ -34,7 +34,8 @@ struct ModelSettings {
   double wake_blend = 0.0; // Code-2 lateral Gaussian spread (sigma per metre of fetch).
   double edge_diffusion = 0.0; // Shear-layer spread of the composed perturbation (sigma per metre of fetch).
   double edge_diffusion_floor = 0.0; // Lower bound on that sigma, in cells.
-  bool edge_diffusion_keep_far_wake = false; // No across-wind spread inside the code-2 far wake (flag 5).
+  bool edge_diffusion_keep_far_wake = false;
+  bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width. // No across-wind spread inside the code-2 far wake (flag 5).
 };
 
 struct WindCondition {

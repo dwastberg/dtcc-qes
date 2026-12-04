@@ -26,6 +26,13 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 - **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
   release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
   qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
+- **Experimental `Parameterizations(canyon_end_fade=True)`.** The street-canyon zone is faded towards the field it
+  replaced where it ends in open air, with the canyon vortex's own profile over half the canyon width, instead of
+  stepping from roof-level vortex speed straight back to the neighbouring wake. Opt-in; the default is bitwise
+  unchanged and `True` is outside `pedestrian-v1`. On the demo city it removes 84–93 % of the canyon-made open-ground
+  steps, and with edge diffusion (0.072, `keep_far_wake`) 85 % / 57 % of all open-ground steps at 247.5° / 270°.
+  On the AIJ cases it misses the Case D development criteria by one or two observations; E is unchanged within
+  0.01 (`docs/edge-diffusion.md`). The native identity changes.
 - **Experimental `Parameterizations(edge_diffusion=...)`.** Spreads the edges of every empirical zone like a
   shear layer: the change the zones made to each layer is convolved with a Gaussian of width rate × the age of the
   youngest shear layer (distance from the nearest building along the wind, or across it at twice the rate, at most

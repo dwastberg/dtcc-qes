@@ -43,6 +43,31 @@ Costs: the age and the free runs depend only on the solid mask of a layer and th
 direction, so they are computed once per band of layers between roof heights. The spread is
 O(σ / dx) per face.
 
+## Canyon end fade
+
+`wind.Parameterizations(canyon_end_fade=True)`, experimental and opt-in, needs `street_canyon=1`.
+
+The street-canyon zone works ray by ray from each lee face. Where a ray meets another building
+within the cavity length it overwrites every face with along-canyon flow plus a cross vortex
+U_c·4(x/s)(1 − x/s) of width s, at the roof-level speed at every height; where the neighbouring ray
+does not qualify, the field steps straight back to the wake it replaced. On the demo city these
+canyon ends make 62 % (247.5°) and 48 % (270°) of the open-ground steps left by the zones, with a
+median step of 1.9 and 2.8 m/s; their shear-layer age is too young for edge diffusion to reach them.
+
+After the canyon stage the canyon's change to the field is weighted by w = t(2 − t), t = 2d/s < 1
+(else 1), where d is the in-layer distance from the face to the nearest fluid cell outside the
+canyon and s the canyon width of that write. This is the vortex's own cross-canyon profile: the
+vortex is taken not to end in less than its own radius. Walls are not ends; there is no new
+constant.
+
+Demo city (1 m, 16 directions): with `fade` alone the open-ground steps fall 54 % / 40 % at
+247.5° / 270° (canyon-made steps 84 % / 93 %); with edge diffusion 0.072 and `keep_far_wake` they
+fall 85 % / 57 %, walking-or-worse 0.94 → 0.77 %, mean-only class change 9.7 %. A building without a
+canyon is bitwise unchanged. AIJ (2 m fast screen and windy tail): held-out A and B pass (bitwise
+for `fade`); Case E is within 0.01; Case D fails the development criteria by one or two
+observations (split-fibre FAC2 for `fade`; √(U²+2k) FB +0.014 and the windy-tail share for the
+combination); held-out Case C (street canyons) improves in q in every state, with R lower in 1H.
+
 ## What it does
 
 Gates were declared before these runs in `WAKE_EDGE_FIX_INVESTIGATION.md` (G1–G6). All arms are

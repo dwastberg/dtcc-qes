@@ -162,6 +162,7 @@ public:
   ///@{
   /** Declaration of initial wind components (u0,v0,w0) */
   std::vector<float> u0, v0, w0;
+  std::vector<float> canyonWidthU, canyonWidthV; /**< canyon width s of the last canyon write per face; only with canyon_end_fade */
   // maintain a separate QESWindData for u0,v0,w0
   ///@}
 

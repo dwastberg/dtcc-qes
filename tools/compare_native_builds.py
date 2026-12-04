@@ -185,7 +185,7 @@ def _native_consolidation_metadata(left,right,identity_pair):
 
 # Opt-in parameterization settings added after a baseline; absent equals the default 0.0.
 _ADDED_DEFAULT_SETTINGS = {"wake_blend": 0.0, "edge_diffusion": 0.0, "edge_diffusion_floor": 0.0,
-                           "edge_diffusion_keep_far_wake": False}
+                           "edge_diffusion_keep_far_wake": False, "canyon_end_fade": False}
 
 
 def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,

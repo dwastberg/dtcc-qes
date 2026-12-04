@@ -53,6 +53,12 @@ class Parameterizations:
     centreline stays the empirical one. It cannot be combined with ``wake=3`` or
     ``wake_blend``. See ``docs/edge-diffusion.md``.
 
+    ``canyon_end_fade=True`` (experimental, needs ``street_canyon=1``) fades the
+    street-canyon zone towards the field it replaced where the canyon region ends
+    in open air, over half the canyon width with the canyon vortex's own profile.
+    Without it the field steps from the canyon vortex straight back to the
+    neighbouring wake. Cell flags are unchanged. See ``docs/edge-diffusion.md``.
+
     ``angle_fade`` (degrees, experimental) replaces the on/off test of the sidewall
     zone and the upwind cavity. QES applies both to a wall only within 10 degrees
     of its aligned direction, so a whole zone appears between two wind
@@ -85,6 +91,7 @@ class Parameterizations:
     edge_diffusion: float = 0.0
     edge_diffusion_floor: float = 0.0
     edge_diffusion_keep_far_wake: bool = False
+    canyon_end_fade: bool = False
 
     def __post_init__(self):
         for name, maximum in _FLAG_MAXIMA.items():
@@ -118,6 +125,10 @@ class Parameterizations:
             raise ValueError("edge_diffusion_keep_far_wake must be a bool")
         if keep and diffusion == 0:
             raise ValueError("edge_diffusion_keep_far_wake requires edge_diffusion")
+        if type(self.canyon_end_fade) is not bool:
+            raise ValueError("canyon_end_fade must be a bool")
+        if self.canyon_end_fade and self.street_canyon != 1:
+            raise ValueError("canyon_end_fade requires street_canyon=1")
         if self.tall_buildings and self.wake != 3:
             raise ValueError("tall_buildings requires wake=3")
         if self.wake == 0 and (self.rooftop or self.street_canyon or self.sidewall):
@@ -140,6 +151,7 @@ class Parameterizations:
         model.edge_diffusion = self.edge_diffusion
         model.edge_diffusion_floor = self.edge_diffusion_floor
         model.edge_diffusion_keep_far_wake = self.edge_diffusion_keep_far_wake
+        model.canyon_end_fade = self.canyon_end_fade
 
     @classmethod
     def _from_model(cls, model):
@@ -147,4 +159,5 @@ class Parameterizations:
         return cls(**{name: getattr(model, f"{name}_flag") for name in _FLAG_MAXIMA},
                    wall_roughness=model.wall_roughness, angle_fade=model.angle_fade, wake_blend=model.wake_blend,
                    edge_diffusion=model.edge_diffusion, edge_diffusion_floor=model.edge_diffusion_floor,
-                   edge_diffusion_keep_far_wake=bool(model.edge_diffusion_keep_far_wake))
+                   edge_diffusion_keep_far_wake=bool(model.edge_diffusion_keep_far_wake),
+                   canyon_end_fade=bool(model.canyon_end_fade))

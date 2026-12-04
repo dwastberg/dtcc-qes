@@ -222,6 +222,12 @@ it smooths open-ground steps and makes far-wake edges grid-independent;
 the AIJ cases it is neutral to slightly better. It misses some of its predeclared
 gates, so use the default 0 for comfort maps. See [edge diffusion](docs/edge-diffusion.md).
 
+`canyon_end_fade=True` (experimental, needs `street_canyon=1`) fades the
+street-canyon zone into the field it replaced where the canyon ends in open air,
+over half the canyon width. Together with edge diffusion it removes most of the
+open-ground steps between zones on the demo city. It misses its AIJ Case D
+criteria by one or two observations, so it stays opt-in.
+
 `angle_fade` (degrees; experimental, opt-in; default 0) replaces the on/off
 test of the sidewall zone and the upwind cavity at 10° from alignment by a
 weight that fades over 10 ± `angle_fade` degrees. `2.5` halves the largest

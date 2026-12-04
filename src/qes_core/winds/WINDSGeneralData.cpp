@@ -39,6 +39,7 @@
 #include "LogProfile.h"
 #include "LayerProfile.h"
 #include "EdgeDiffusion.h"
+#include "CanyonEndFade.h"
 #include "PolyBuilding.h"
 
 #include <algorithm>
@@ -349,6 +350,12 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
   //   Street Canyon Parameterization     ///
   ///////////////////////////////////////////
   if (stage) stage("wake");
+  std::vector<float> before_canyon_u, before_canyon_v;
+  const bool canyon_fade = parameterizations.canyonEndFade && parameterizations.streetCanyonFlag == 1;
+  if (canyon_fade) {
+    before_canyon_u = u0, before_canyon_v = v0;
+    canyonWidthU.assign(u0.size(), 0.f), canyonWidthV.assign(v0.size(), 0.f);
+  }
   if (parameterizations.streetCanyonFlag == 1) {
     qes::log::info() << "[QES-WINDS]\t Applying street canyon parameterization...\n";
     for (size_t i = 0; i < allBuildingsV.size(); i++) {
@@ -368,6 +375,11 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
       allBuildingsV[building_id[i]]->streetCanyonModified(this);
       if (building_observer) building_observer("canyon",building_id[i]);
     }
+  }
+
+  if (canyon_fade) {
+    canyon_end_fade::apply(*this, before_canyon_u, before_canyon_v);
+    std::vector<float>().swap(canyonWidthU), std::vector<float>().swap(canyonWidthV);
   }
 
   ///////////////////////////////////////////

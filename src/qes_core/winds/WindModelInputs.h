@@ -42,6 +42,7 @@ struct BuildingParameterizations
   double wakeBlend = 0; /**< shear-layer growth for the code-2 wake */
   double edgeDiffusion = 0; /**< shear-layer growth (sigma per metre of fetch) of the composed perturbation; 0 off */
   double edgeDiffusionFloor = 0; /**< lower bound on the edge-diffusion sigma, in cells */
+  bool canyonEndFade = false; /**< fade the street canyon at its open ends over its own half-width (needs street canyon 1) */
   bool edgeDiffusionKeepFarWake = false; /**< no across-wind edge diffusion between two far-wake (flag 5) cells */
 
   void validateWakeDependencies() const
@@ -60,6 +61,8 @@ struct BuildingParameterizations
       throw std::invalid_argument("edge_diffusion_floor must be finite and in [0, 1]");
     if (edgeDiffusionFloor > 0 && edgeDiffusion == 0)
       throw std::invalid_argument("edge_diffusion_floor requires edge_diffusion");
+    if (canyonEndFade && streetCanyonFlag != 1)
+      throw std::invalid_argument("canyon_end_fade requires street_canyon=1");
     if (edgeDiffusionKeepFarWake && edgeDiffusion == 0)
       throw std::invalid_argument("edge_diffusion_keep_far_wake requires edge_diffusion");
     if (edgeDiffusion > 0 && (wakeFlag == 3 || wakeBlend > 0))
