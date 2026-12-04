@@ -24,7 +24,7 @@ CITIES = ("exact", "qes_ready", "slabs_filled")
 INFLOWS = ("measured", "power_law", "log", "canopy")
 LATER_FIELDS = dict(parameterizations=(), canopy_roughness=None, blending_height=None, ground_roughness=None,
                     downstream=None, relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3,
-                    turbulence_inflow=False)
+                    turbulence_inflow=False, horizontal_gradient="local")
 STOPS = ("multiplier_change", "velocity", "fixed")
 
 
@@ -64,6 +64,8 @@ class RunSpec:
     # P1b (TRANSPORT_FIELD_PLAN.md): QES-Turb with the inflow table's k as an ambient floor and the
     # Blackadar bound 0.09 delta (``inflow.turbulence_options``). Cases with an inflow k table only.
     turbulence_inflow: bool = False
+    # wind.Turbulence horizontal_gradient: "local" (default) or "fixed_8m", the comfort gust setting.
+    horizontal_gradient: str = "local"
 
     def __post_init__(self):
         object.__setattr__(self, "parameterizations", parameterization_changes(dict(self.parameterizations)))
@@ -83,6 +85,10 @@ class RunSpec:
             raise ValueError("downstream is required for Cases A and B, and only for them")
         if self.stop not in STOPS:
             raise ValueError(f"stop must be one of {STOPS}")
+        if self.horizontal_gradient not in ("local", "fixed_8m"):
+            raise ValueError("horizontal_gradient must be 'local' or 'fixed_8m'")
+        if self.horizontal_gradient != "local" and not self.turbulence:
+            raise ValueError("horizontal_gradient needs turbulence")
         if self.turbulence_inflow and (not self.turbulence or self.case == "C" or self.inflow != "measured"):
             raise ValueError("turbulence_inflow needs turbulence, a measured inflow and a case with an inflow k "
                              "table (A, B, D or E)")
@@ -128,7 +134,8 @@ class RunSpec:
         parts += [None if self.relaxation is None else
                   f"w{self.relaxation}" if isinstance(self.relaxation, str) else f"w{self.relaxation:g}",
                   {"multiplier_change": None, "fixed": "fixed"}.get(self.stop, f"velocity{self.velocity_tolerance:.0e}"),
-                  "turbinflow" if self.turbulence_inflow else None]
+                  "turbinflow" if self.turbulence_inflow else None,
+                  None if self.horizontal_gradient == "local" else self.horizontal_gradient.replace("_", "")]
         return "-".join(p for p in parts if p)
 
     @classmethod

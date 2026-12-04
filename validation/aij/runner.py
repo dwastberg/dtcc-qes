@@ -146,8 +146,10 @@ def inputs(spec: RunSpec) -> dict:
         run=dict(resolution=spec.resolution, bounds=grids.horizontal_bounds(spec.case, polygons, spec.padding,
                                                                             spec.downstream),
                  vertical_grid=wind.VerticalGrid.from_faces(faces), solver=wind.Solver(**solver),
-                 turbulence=(wind.Turbulence(**inflow.turbulence_options(data)) if spec.turbulence_inflow
-                             else wind.Turbulence() if spec.turbulence else None),
+                 turbulence=(wind.Turbulence(**inflow.turbulence_options(data),
+                                             horizontal_gradient=spec.horizontal_gradient) if spec.turbulence_inflow
+                             else wind.Turbulence(horizontal_gradient=spec.horizontal_gradient) if spec.turbulence
+                             else None),
                  parameterizations=spec.parameterization_spec(),
                  footprints=None if spec.min_detail is None else wind.Footprints(
                      min_detail=spec.min_detail, exposed_faces=True, fallback="error"),
@@ -279,6 +281,7 @@ def run(spec: RunSpec) -> tuple[dict, dict]:
         native=native_identity(),
         provenance=dict(git=git_state(), versions=metadata["versions"], environment=result.solver["environment"],
                         solver_policy_revision=_qes.solver_policy_revision, model=metadata["model"],
+                        turbulence_numerics=metadata.get("turbulence", {}).get("numerics_version"),
                         city_digest=city_digest(args["city"]),
                         xls_sha256=cityutil.sha256(XLS[spec.case]),
                         omp_num_threads=os.environ.get("OMP_NUM_THREADS"), host=platform.node()),

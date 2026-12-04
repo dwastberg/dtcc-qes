@@ -82,8 +82,15 @@ FETCH_POOLS = (("D thermistor |U|", "D", ("D-thermistor-K",)),
 MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
-def specs(resolution: float, fast: bool = False) -> list:
-    options = dict(parameterizations={"wake": 2, "wake_blend": 0.0})
+BASE_PARAMETERIZATIONS = {"wake": 2, "wake_blend": 0.0}
+# Settings checked in every record: always for these, and for any other setting the spec changes.
+VERIFIED = ("wake", "wake_blend")
+
+
+def specs(resolution: float, fast: bool = False, parameterizations: dict | None = None,
+          horizontal_gradient: str = "local") -> list:
+    options = dict(parameterizations={**BASE_PARAMETERIZATIONS, **(parameterizations or {})},
+                   horizontal_gradient=horizontal_gradient)
     every = (campaigns.ab_baseline(resolution, **options) + campaigns.c_baseline(resolution, **options)
              + campaigns.baseline(resolution, **options))
     return [spec for spec in every if not fast or spec.case != "E" or spec.label in FAST_E_LABELS]
@@ -120,15 +127,51 @@ def verify_record(record, spec, fingerprint):
         raise ValueError(f"{spec.name}: missing record or incorrect key, spec or fingerprint")
     model = record.get("provenance", {}).get("model", {})
     effective = model.get("parameterizations", {})
-    c = spec.parameterization_spec().wake_blend
-    for settings in (model, effective):
-        value = settings.get("wake_blend")
-        if type(value) not in (float, int) or not np.isclose(value, c, rtol=0, atol=1e-7):
-            raise ValueError(f"{spec.name}: effective wake_blend {value!r}, expected {c:g}")
     if model.get("wake_flag") != 2 or effective.get("wake") != 2:
         raise ValueError(f"{spec.name}: expected effective wake=2")
+    wanted = spec.parameterization_spec().to_dict()
+    changed = {name for name, _ in spec.parameterizations}
+    for name in sorted(set(VERIFIED) | changed | (set(wanted) - {"schema_version"})):
+        value = wanted[name]
+        scalar = f"{name}_flag" if name in FLAGS else name
+        for settings, key in ((model, scalar), (effective, name)):
+            if key not in settings and name not in VERIFIED and name not in changed:
+                continue  # a default setting that the build predates
+            if not _same(settings.get(key), value):
+                raise ValueError(f"{spec.name}: effective {name} {settings.get(key)!r}, expected {value!r}")
+    numerics = record.get("provenance", {}).get("turbulence_numerics")
+    if spec.horizontal_gradient == "fixed_8m" and "span-8m" not in str(numerics):
+        raise ValueError(f"{spec.name}: turbulence numerics {numerics!r}, expected the fixed 8 m span")
+    if spec.horizontal_gradient == "local" and "span-8m" in str(numerics):
+        raise ValueError(f"{spec.name}: turbulence numerics {numerics!r}, expected the local gradient")
     if not spec.turbulence or "k" not in record.get("probes", {}):
         raise ValueError(f"{spec.name}: missing requested turbulence")
+
+
+FLAGS = ("rooftop", "upwind_cavity", "street_canyon", "wake", "high_rise", "sidewall", "tall_buildings")
+
+
+def _same(got, wanted) -> bool:
+    """Equal value and kind: a bool never stands for a number, nor a number for a bool."""
+    if type(wanted) is bool:
+        return type(got) is bool and got == wanted
+    if type(got) not in (float, int):
+        return False
+    return got == wanted if type(wanted) is int else bool(np.isclose(got, wanted, rtol=0, atol=1e-7))
+
+
+def parameterization(text: str) -> tuple:
+    """NAME=VALUE for --parameterization: true/false, an integer flag or a number."""
+    name, sep, value = text.partition("=")
+    if not sep or not name:
+        raise argparse.ArgumentTypeError("use NAME=VALUE")
+    if value.lower() in ("true", "false"):
+        parsed = value.lower() == "true"
+    elif name in FLAGS:
+        parsed = int(value)
+    else:
+        parsed = float(value)
+    return name, parsed
 
 
 def comparisons(records: dict) -> dict:
@@ -796,13 +839,28 @@ def main(argv=None):
                         help=f"only the 22 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
                              "write figures and summary under fast/")
     parser.add_argument("--list", action="store_true", help="list the selected configurations without solving")
+    parser.add_argument("--parameterization", type=parameterization, action="append", default=[], metavar="NAME=VALUE",
+                        help="a wind.Parameterizations setting on top of wake=2 wake_blend=0 (repeatable), "
+                             "e.g. edge_diffusion=0.072; use a separate --output-root per setting")
+    parser.add_argument("--horizontal-gradient", choices=("local", "fixed_8m"), default="local",
+                        help="QES-Turb horizontal velocity gradient (fixed_8m: the comfort gust setting); "
+                             "use a separate --output-root")
     args = parser.parse_args(argv)
+    chosen = dict(args.parameterization)
+    try:
+        full_settings = {**BASE_PARAMETERIZATIONS, **chosen}
+        from dtcc_qes import wind
+        wind.Parameterizations(**full_settings)
+    except (TypeError, ValueError) as error:
+        parser.error(f"--parameterization: {error}")
     RUNS = args.output_root / "runs"
     output = args.output_root / ("fast" if args.fast else "full")
     resolutions = FAST_RESOLUTIONS if args.fast else RESOLUTIONS
-    plan = {resolution: specs(resolution, args.fast)
+    plan = {resolution: specs(resolution, args.fast, chosen, args.horizontal_gradient)
             for resolution in resolutions}
-    settings = "wake=2 wake_blend=0 turbulence=on"
+    settings = " ".join(f"{name}={value:g}" if not isinstance(value, bool) else f"{name}={str(value).lower()}"
+                        for name, value in full_settings.items()) + " turbulence=on" + (
+        "" if args.horizontal_gradient == "local" else f" horizontal_gradient={args.horizontal_gradient}")
     if args.list:
         for resolution_specs in plan.values():
             for spec in resolution_specs:

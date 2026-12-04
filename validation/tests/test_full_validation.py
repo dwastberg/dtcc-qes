@@ -126,3 +126,32 @@ def test_case_c_rejects_misaligned_measurements(case_c_data, problem):
         probes["xyz"][0][0] += 1
     with pytest.raises(ValueError, match="IDs|coordinates"):
         compare.case_c(records)
+
+
+@pytest.mark.parametrize("bad", [None, "missing", "number_for_bool", "nested_false", "rate"])
+def test_edge_diffusion_records_must_carry_the_requested_settings(bad):
+    settings = dict(edge_diffusion=.072, edge_diffusion_keep_far_wake=True)
+    spec = full.specs(2., fast=True, parameterizations=settings)[0]
+    model = dict(wake_flag=2, wake_blend=0., **settings,
+                 parameterizations=dict(wake=2, wake_blend=0., **settings))
+    record = dict(key=spec.key, spec=spec.to_dict(), fingerprint="current", provenance=dict(model=model),
+                  probes=dict(k=[1.]))
+    if bad == "missing":
+        del model["edge_diffusion_keep_far_wake"]
+    elif bad == "number_for_bool":
+        model["edge_diffusion_keep_far_wake"] = 1
+    elif bad == "nested_false":
+        model["parameterizations"]["edge_diffusion_keep_far_wake"] = False
+    elif bad == "rate":
+        model["edge_diffusion"] = .036
+    if bad is None:
+        full.verify_record(record, spec, "current")
+    else:
+        with pytest.raises(ValueError, match="edge_diffusion"):
+            full.verify_record(record, spec, "current")
+
+
+def test_parameterization_argument():
+    assert full.parameterization("edge_diffusion=0.072") == ("edge_diffusion", .072)
+    assert full.parameterization("edge_diffusion_keep_far_wake=True") == ("edge_diffusion_keep_far_wake", True)
+    assert full.parameterization("wake=2") == ("wake", 2) and type(full.parameterization("wake=2")[1]) is int
