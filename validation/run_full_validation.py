@@ -18,6 +18,10 @@ The score table puts the development cases (D, E) and the held-out cases (A, B, 
 in separate blocks, with R, slope and bias beside every hit rate and reference
 models beside the thermistor comparisons (TRANSPORT_FIELD_PLAN.md, P0).
 
+By default it runs the shipped model: the default parameterization package (``PRODUCT``) and the
+fixed_8m turbulence gradient. ``--reference-model`` runs the model of earlier releases, the control of
+the comparison scripts (``aij.runspec.REFERENCE_PARAMETERIZATIONS``, local gradient).
+
 ``--fast`` runs 22 of the 2 m runs (all A/B/C/D, ``FAST_E_LABELS`` for E) and writes to
 validation/output/fast/. Its scores track changes of the full set, but differ
 from the full set's own scores, so compare a fast run with an earlier fast run.
@@ -36,7 +40,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
 from aij import campaigns, case_ab, case_c, case_d, case_e, cityutil, compare, metrics, report, runner, tables
-from aij import turbulence_check
+from aij import runspec, turbulence_check
 from aij.execution import execute
 from aij.conventions import AB_LABEL, C_ANGLES, C_STATES, D_LABELS
 from aij.report import BUILDING, DIVERGING, GRID, INK, INK_SECONDARY, MISSING, SERIES, SURFACE
@@ -83,6 +87,11 @@ MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
 BASE_PARAMETERIZATIONS = {"wake": 2, "wake_blend": 0.0}
+# The shipped default model (CASE_D_PLAN.md section 13): this package with the fixed_8m turbulence gradient,
+# what run_full_validation.py runs without --reference-model. Settings are relative to
+# runspec.REFERENCE_PARAMETERIZATIONS, the model of earlier releases and the control of every comparison script.
+PRODUCT = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
+PRODUCT_GRADIENT = "fixed_8m"
 # Settings checked in every record: always for these, and for any other setting the spec changes.
 VERIFIED = ("wake", "wake_blend")
 
@@ -839,18 +848,23 @@ def main(argv=None):
                         help=f"only the 22 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
                              "write figures and summary under fast/")
     parser.add_argument("--list", action="store_true", help="list the selected configurations without solving")
+    parser.add_argument("--reference-model", action="store_true",
+                        help="the model of earlier releases (no default package, local gradient), the control of "
+                             "the comparison scripts; without it, the shipped defaults")
     parser.add_argument("--parameterization", type=parameterization, action="append", default=[], metavar="NAME=VALUE",
-                        help="a wind.Parameterizations setting on top of wake=2 wake_blend=0 (repeatable), "
+                        help="a wind.Parameterizations setting on top of the chosen model (repeatable), "
                              "e.g. edge_diffusion=0.072; use a separate --output-root per setting")
-    parser.add_argument("--horizontal-gradient", choices=("local", "fixed_8m"), default="local",
-                        help="QES-Turb horizontal velocity gradient (fixed_8m: the comfort gust setting); "
-                             "use a separate --output-root")
+    parser.add_argument("--horizontal-gradient", choices=("local", "fixed_8m"),
+                        help=f"QES-Turb horizontal velocity gradient (default {PRODUCT_GRADIENT}, local with "
+                             "--reference-model); use a separate --output-root")
     args = parser.parse_args(argv)
-    chosen = dict(args.parameterization)
+    chosen = {**({} if args.reference_model else PRODUCT), **dict(args.parameterization)}
+    if args.horizontal_gradient is None:
+        args.horizontal_gradient = "local" if args.reference_model else PRODUCT_GRADIENT
     try:
         full_settings = {**BASE_PARAMETERIZATIONS, **chosen}
         from dtcc_qes import wind
-        wind.Parameterizations(**full_settings)
+        wind.Parameterizations(**{**runspec.REFERENCE_PARAMETERIZATIONS, **full_settings})
     except (TypeError, ValueError) as error:
         parser.error(f"--parameterization: {error}")
     RUNS = args.output_root / "runs"

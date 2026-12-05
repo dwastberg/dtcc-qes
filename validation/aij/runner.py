@@ -112,10 +112,15 @@ def inputs(spec: RunSpec) -> dict:
     polygons, heights = [p for _, p, _ in rows], np.array([h for _, _, h in rows])
     data, probes = _tables(spec.case)
     options = {}
-    if spec.inflow in ("measured", "canopy"):
+    if spec.inflow in ("measured", "canopy", "canopy_exp", "district"):
         options.update(interpolation=spec.interpolation, roughness_length=spec.ground_roughness)
     if spec.inflow == "canopy":
         options.update(canopy_roughness=spec.canopy_roughness, blending_height=spec.blending_height)
+    if spec.inflow == "district":
+        options.update(canopy_roughness=spec.canopy_roughness, blending_height=spec.blending_height,
+                       district_weight=spec.district_weight)
+    if spec.inflow == "canopy_exp":
+        options.update(canopy_attenuation=spec.canopy_attenuation, blending_height=spec.blending_height)
     profile = inflow.profile(data, spec.inflow, spec.direction, **options)
     # K is normalised by the approach flow; it differs from the run's inflow only for "canopy".
     normaliser = inflow.approach_profile(data, spec.inflow, spec.direction, **options)

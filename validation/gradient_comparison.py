@@ -2,10 +2,21 @@
 
 Declared in WAKE_EDGE_FIX_INVESTIGATION.md ("Step 3") before any run. Run both arms first:
 
-    python validation/run_full_validation.py --fast --output-root OUTPUT/local
-    python validation/run_full_validation.py --fast --output-root OUTPUT/fixed_8m --horizontal-gradient fixed_8m
+    python validation/run_full_validation.py --fast --reference-model --output-root OUTPUT/local
+    python validation/run_full_validation.py --fast --reference-model --output-root OUTPUT/fixed_8m --horizontal-gradient fixed_8m
     python validation/gradient_comparison.py --stage fast
     python validation/gradient_comparison.py --stage tail --solve
+
+Section 13 of CASE_D_PLAN.md (the combined check) compares other arms the same way:
+
+    python validation/gradient_comparison.py --stage full --base local --candidate PB-T8 --mean-reference PB
+
+``--mean-reference`` names the arm whose mean-speed comparisons the candidate must match bitwise (by
+default the base: fixed_8m changes only the turbulence).
+
+Gates: by default the revised gates (aij/gates.py, CASE_D_PLAN.md section 11) on the turbulence-inclusive
+rows (k, K_scalar), which are already what a scalar instrument reads; ``--declared-gates`` gives the T1-T3
+rules below, declared for the first campaign.
 
 fixed_8m changes only the turbulence, so every mean-speed comparison (A/B U, W, |U|; C; D and E K) must
 be bitwise identical between the arms (M). Gates on fixed_8m:
@@ -23,25 +34,35 @@ import numpy as np
 
 import edge_diffusion_comparison as edc
 import run_full_validation as full
-from aij import campaigns, compare, runner
+from aij import campaigns, compare, gates, runner
 from aij.execution import execute
 
-ARMS = ("local", "fixed_8m")
+# arm: (parameterizations on top of the base ones, horizontal gradient); each arm's runs are in OUTPUT/<arm>/runs
+ARMS = {
+    "local": ({}, "local"),
+    "fixed_8m": ({}, "fixed_8m"),
+    "PB": (edc.ARMS["PB"], "local"),
+    "PB-T8": (edc.ARMS["PB"], "fixed_8m"),
+}
 TURBULENT = ("k", "K_scalar")
 
 
 def select(stage, arm):
-    options = dict(parameterizations=dict(full.BASE_PARAMETERIZATIONS), horizontal_gradient=arm)
+    settings, gradient = ARMS[arm]
+    options = dict(parameterizations={**full.BASE_PARAMETERIZATIONS, **settings}, horizontal_gradient=gradient)
     if stage == "tail":
         return {2.: campaigns.baseline(2., **options)}
-    return {2.: full.specs(2., fast=True, horizontal_gradient=arm)}
+    if stage in ("full", "full-tail"):
+        return {r: full.specs(r, fast=False, parameterizations=settings, horizontal_gradient=gradient)
+                for r in full.RESOLUTIONS}
+    return {2.: full.specs(2., fast=True, parameterizations=settings, horizontal_gradient=gradient)}
 
 
 def rows(stage, plan, fingerprint):
     out = {}
     for resolution, group in plan.items():
         records = full.load(group, fingerprint)
-        if stage == "tail":
+        if stage in ("tail", "full-tail"):
             comparisons = compare.case_d(records) + compare.case_e_comparisons(records)
             comparisons = [r for r in comparisons if r.instrument == "thermistor" and r.quantity == "K_scalar"]
         else:
@@ -54,11 +75,19 @@ def rows(stage, plan, fingerprint):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output-root", type=Path, default=full.VALIDATION / "output" / "gradient")
-    parser.add_argument("--stage", choices=("fast", "tail"), required=True)
+    parser.add_argument("--stage", choices=("fast", "tail", "full", "full-tail"), required=True)
     parser.add_argument("--solve", action="store_true", help="execute missing tail runs")
+    parser.add_argument("--declared-gates", action="store_true", help="the T1-T3 rules of the first campaign")
+    parser.add_argument("--base", choices=tuple(ARMS), default="local")
+    parser.add_argument("--candidate", choices=tuple(ARMS), default="fixed_8m")
+    parser.add_argument("--mean-reference", choices=tuple(ARMS),
+                        help="arm whose mean-speed comparisons the candidate must match bitwise (default: the base)")
     args = parser.parse_args()
+    if args.declared_gates and (args.base, args.candidate) != ("local", "fixed_8m"):
+        parser.error("--declared-gates applies to local against fixed_8m only")
+    reference = args.mean_reference or args.base
     fingerprint = runner.fingerprint()
-    plans = {arm: select(args.stage, arm) for arm in ARMS}
+    plans = {arm: select(args.stage, arm) for arm in dict.fromkeys((args.base, args.candidate, reference))}
     if args.solve:
         for arm, plan in plans.items():
             failed = execute(plan[2.], args.output_root / arm / "runs", jobs=1)
@@ -68,10 +97,37 @@ def main():
     for arm, plan in plans.items():
         full.RUNS = args.output_root / arm / "runs"
         variants[arm] = rows(args.stage, plan, fingerprint)
-    base, new = variants["local"], variants["fixed_8m"]
-    if set(base) != set(new):
+    base, new, mean_base = variants[args.base], variants[args.candidate], variants[reference]
+    if set(base) != set(new) or set(mean_base) != set(new):
         raise ValueError("Unmatched comparisons")
-    print(f"## AIJ {args.stage}: local vs fixed_8m\n\nCode fingerprint `{fingerprint}`.\n")
+    print(f"## AIJ {args.stage}: {args.base} vs {args.candidate} (mean speeds against {reference})\n\n"
+          f"Code fingerprint `{fingerprint}`.\n")
+    if not args.declared_gates:
+        tail_stage = args.stage in ("tail", "full-tail")
+        scores = ("tail_bias", "slow_share") if tail_stage else ("q", "r", "abs_bias")
+        harm, changed, development = [], [], {}
+        print("| Spacing (m) | Comparison | Pairs | " + " | ".join(f"Δ{s}" for s in scores) + " |\n|" + "---|" * (len(scores) + 3))
+        for key in sorted(base):
+            b, n = base[key], new[key]
+            edc.matched(b, n)
+            if n.quantity not in TURBULENT:
+                if not np.array_equal(mean_base[key].simulated, n.simulated, equal_nan=True):
+                    changed.append(f"{key[0]:g} m {key[1]}")
+                continue
+            c = gates.paired_changes(b, n, scores)
+            print(f"| {key[0]:g} | {key[1]} | {int((np.isfinite(b.measured) & np.isfinite(b.simulated)).sum())} | "
+                  + " | ".join(gates.describe(c[s]) for s in scores) + " |")
+            harm += [f"{key[0]:g} m {key[1]}: {s}" for s in scores if c[s].harm]
+            if not tail_stage and n.case in full.DEVELOPMENT and n.instrument == "thermistor" and n.quantity == "K_scalar":
+                development.setdefault(key[0], []).append((b, n))
+        print(f"\nM: mean-speed comparisons differing from {reference}: {len(changed)}" + "".join(f"\n  {c}" for c in changed[:20]))
+        print(f"Harm: {len(harm)}" + "".join(f"\n  {h}" for h in harm))
+        for resolution, pairs in sorted(development.items()):
+            b = gates.benefit(pairs)
+            print(f"Benefit at {resolution:g} m over {len(pairs)} development K_scalar rows: mean Δq {b['q'].point:+.3f} "
+                  f"[{b['q'].low:+.3f},{b['q'].high:+.3f}], mean Δ|bias| {gates.describe(b['abs_bias'])} -> "
+                  f"{'PASS' if b['passes'] else 'FAIL'}")
+        return
     failed, mean_changed = [], []
     headings = ["Comparison", "Pairs", "Arm", "q", "R", "FAC2", "bias", "FB", "slope", "Gate"]
     lines = ["| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]

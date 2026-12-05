@@ -1,4 +1,12 @@
-"""Compare the edge-diffusion AIJ campaigns against the control on identical probes.
+"""Compare AIJ campaign arms (edge diffusion, canyon fade, tall zone, the default package) with the control.
+
+Gates: by default the revised gates adopted 2026-12-04 (``aij/gates.py``, CASE_D_PLAN.md section 11): a
+paired bootstrap over probes; harm only where the 95 % interval excludes zero in the harmful direction
+and the change exceeds the practical margin; thermistor rows judged as a thermistor reads (H(|U|)); A, B
+and C gated for harm only, D and E for harm and, for a default, a joint benefit. ``--declared-gates``
+reproduces the per-row rules below, which the campaigns before 2026-12-04 declared and used.
+
+Earlier campaigns' arms and gates were declared in WAKE_EDGE_FIX_INVESTIGATION.md (G5) before any run.
 
 Arms and gates were declared in WAKE_EDGE_FIX_INVESTIGATION.md (G5) before any run. Run
 run_full_validation.py --fast for each arm first, with --output-root OUTPUT/<arm> and the arm's
@@ -8,7 +16,7 @@ run_full_validation.py --fast for each arm first, with --output-root OUTPUT/<arm
     python validation/edge_diffusion_comparison.py --stage grid --solve   # A and B at 2 m and 1 m (V1)
     python validation/edge_diffusion_comparison.py --stage tail --solve   # D, all 16 E directions (V3)
 
-Gates, on the primary arms only (sensitivities are reported, never gated):
+Declared gates (--declared-gates), on the primary arms only (sensitivities are reported, never gated):
   V1 held-out A and B, K: q and R may each fall by at most 0.01, at 2 m and at 1 m.
   V2 development D and E (fast screen): at most 0.01 loss in q, R or FAC2, and at most 0.01 growth in
      |bias|, |FB| or |slope - 1|, on every headline row.
@@ -23,7 +31,7 @@ from pathlib import Path
 import numpy as np
 
 import run_full_validation as full
-from aij import campaigns, compare, runner
+from aij import campaigns, compare, gates, runner
 from aij.execution import execute
 
 CONTROL = "control"
@@ -37,6 +45,12 @@ ARMS = {
     "0.072-floor": dict(edge_diffusion=.072, edge_diffusion_floor=.5),
     "fade": dict(canyon_end_fade=True),
     "fade-keep": dict(canyon_end_fade=True, edge_diffusion=.072, edge_diffusion_keep_far_wake=True),
+    "tall": dict(tall_buildings=1),
+    "package": dict(tall_buildings=1, district_background=True, edge_diffusion=.072,
+                    edge_diffusion_keep_far_wake=True, canyon_end_fade=True),
+    # CASE_D_PLAN.md section 12: the reduced packages (tall zone referenced to the approach flow)
+    "PA": dict(tall_buildings=1, edge_diffusion=.072, edge_diffusion_keep_far_wake=True),
+    "PB": dict(tall_buildings=1, district_background=True, edge_diffusion=.072, edge_diffusion_keep_far_wake=True),
 }
 PRIMARY = ("0.072", "0.072-keep")
 SCORE_KEYS = ("hit_rate", "r", "fac2", "bias", "fb", "slope")
@@ -167,13 +181,65 @@ def table(stage, arms, variants, primary=PRIMARY):
     return lines, failed
 
 
+def table_revised(stage, arms, variants, primary=PRIMARY):
+    """The revised gates (aij/gates.py) on the primary arms; every other arm is reported the same way."""
+    baseline = variants[CONTROL]
+    tail_stage = stage in ("tail", "full-tail")
+    scores = ("tail_bias", "slow_share") if tail_stage else ("q", "r", "abs_bias")
+    lines, verdicts = [], {arm: dict(harm=[], unresolvable=[]) for arm in arms if arm != CONTROL}
+    headings = ["Spacing (m)", "Comparison", "Arm", "Pairs", *[f"Δ{name}" for name in scores], "Mean K (reported)"]
+    lines += ["| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]
+    development = {arm: {} for arm in arms if arm != CONTROL}
+    for (resolution, name), base in sorted(baseline.items()):
+        if base.quantity != "K":
+            continue  # K_scalar and K_operator rows: the instrument view of K is the gated row
+        for arm in arms:
+            if arm == CONTROL:
+                continue
+            row = variants[arm][resolution, name]
+            matched(base, row)
+            view_base, view_row = gates.instrument_view(base), gates.instrument_view(row)
+            changes = gates.paired_changes(view_base, view_row, scores)
+            raw = "" if view_base is base else " ".join(
+                f"{k} {v.point:+.3f}" for k, v in gates.paired_changes(base, row, scores, resamples=200).items())
+            valid = np.isfinite(base.measured) & np.isfinite(base.simulated)
+            lines.append(f"| {resolution:g} | {view_base.name} | {arm} | {int(valid.sum())} | "
+                         + " | ".join(gates.describe(changes[k]) for k in scores) + f" | {raw} |")
+            if arm in primary:
+                verdicts[arm]["harm"] += [(resolution, name, k) for k, c in changes.items() if c.harm]
+                verdicts[arm]["unresolvable"] += [(resolution, name, k) for k, c in changes.items() if not c.resolvable]
+                verdicts[arm].setdefault("flagged", [])
+                verdicts[arm]["flagged"] += [(resolution, name, k) for k, c in changes.items()
+                                             if not c.resolvable and gates.significant(c)]
+            if not tail_stage and base.case in full.DEVELOPMENT and base.instrument == "thermistor":
+                development[arm].setdefault(resolution, []).append((view_base, view_row))
+    lines.append("")
+    for arm, verdict in verdicts.items():
+        if arm not in primary:
+            continue
+        lines.append(f"Primary {arm}: harm on {len(verdict['harm'])} scores"
+                     + "".join(f"\n  {r:g} m {name}: {score}" for r, name, score in verdict["harm"]))
+        lines.append(f"  not resolvable (reported only): {len(verdict['unresolvable'])}; of these significant beyond "
+                     f"the margin: {len(verdict.get('flagged', []))}"
+                     + "".join(f"\n    {r:g} m {name}: {score}" for r, name, score in verdict.get("flagged", [])))
+        for resolution, pairs in sorted(development[arm].items()):
+            b = gates.benefit(pairs)
+            q = b["q"]
+            lines.append(f"  benefit at {resolution:g} m over {len(pairs)} development rows: mean Δq {q.point:+.3f} "
+                         f"[{q.low:+.3f},{q.high:+.3f}] ({'above zero' if q.low > 0 else 'not above zero'}), mean Δ|bias| "
+                         f"{gates.describe(b['abs_bias'])} -> {'PASS' if b['passes'] else 'FAIL'}")
+    return lines, verdicts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output-root", type=Path, default=full.VALIDATION / "output" / "edge-diffusion")
     parser.add_argument("--stage", choices=("fast", "full", "tail", "grid", "full-tail"))
     parser.add_argument("--arms", nargs="+", choices=tuple(ARMS), help="arms to compare (control is always included)")
     parser.add_argument("--primary", nargs="+", choices=tuple(ARMS), help="gated arms (default: 0.072 and 0.072-keep)")
-    parser.add_argument("--tail-tolerance", action="store_true", help="V3 allows max(1/n, 0.01)")
+    parser.add_argument("--tail-tolerance", action="store_true", help="V3 allows max(1/n, 0.01) (declared gates only)")
+    parser.add_argument("--declared-gates", action="store_true",
+                        help="the per-row rules of the campaigns before 2026-12-04 instead of the revised gates")
     parser.add_argument("--solve", action="store_true", help="execute missing grid or tail runs")
     parser.add_argument("--commands", action="store_true", help="print the run_full_validation.py command per arm")
     args = parser.parse_args()
@@ -181,7 +247,8 @@ def main():
         for arm, settings in ARMS.items():
             extra = " ".join(f"--parameterization {name}={str(value).lower() if isinstance(value, bool) else value}"
                              for name, value in settings.items())
-            print(f"python validation/run_full_validation.py --fast --output-root {args.output_root / arm} {extra}".rstrip())
+            print(f"python validation/run_full_validation.py --fast --reference-model --output-root {args.output_root / arm} "
+                  f"{extra}".rstrip())
         return
     if args.stage is None:
         parser.error("--stage is required")
@@ -203,6 +270,11 @@ def main():
     for arm, plan in plans.items():
         full.RUNS = args.output_root / arm / "runs"
         variants[arm] = rows(args.stage, plan, fingerprint)
+    if not args.declared_gates:
+        lines, _ = table_revised(args.stage, arms, variants, primary)
+        print(f"## AIJ {args.stage} comparison (revised gates, aij/gates.py)\n\nCode fingerprint `{fingerprint}`.\n")
+        print("\n".join(lines))
+        return
     lines, failed = table(args.stage, arms, variants, primary)
     print(f"## AIJ {args.stage} comparison\n\nCode fingerprint `{fingerprint}`.\n")
     print("\n".join(lines))
