@@ -20,13 +20,14 @@ model, and its turbulence output is algebraic screening.
 
 ## AIJ wind-tunnel benchmarks
 
-From the repository root, run `uv run --group validate python validation/run_full_validation.py --fast`
-to compare cases A–E with the tunnel measurements at 2 m grid spacing.
-The [validation guide](../validation/README.md) describes the full matrix and report files.
+The campaign code is in `validation/` on the `develop` branch. From the root of a `develop` checkout, run
+`uv run --group validate python validation/run_full_validation.py --fast` to compare cases A–E with the
+tunnel measurements at 2 m grid spacing; `validation/README.md` there describes the full matrix and report
+files.
 
 ### Acceptance gates for model changes
 
-A change to the model is compared with a control on the same probes (`validation/aij/gates.py`):
+A change to the model is compared with a control on the same probes (`validation/aij/gates.py` on `develop`):
 
 - each change in hit rate q, correlation R and |bias|, and in the windiest 10 % of the measurements the
   underprediction and the share more than 20 % too slow, gets a 95 % interval from a paired bootstrap over

@@ -488,7 +488,6 @@ The check does not change geometry or certify pedestrian accessibility.
 `pytest` runs the package tests. The tools that build, test and release the
 package are listed in [tools/README.md](tools/README.md).
 
-Run the [AIJ wind-tunnel validation](validation/README.md) from a checkout of
-`main`. The `develop` branch also holds the experiments, study tools and their
-tests (marked `archive`), OpenFOAM comparisons and qualification evidence in
-`docs/data`.
+The `develop` branch holds the AIJ wind-tunnel validation (`validation/`, see
+[docs/validation.md](docs/validation.md)), the experiments and study tools,
+OpenFOAM comparisons and the qualification evidence in `docs/data`.
