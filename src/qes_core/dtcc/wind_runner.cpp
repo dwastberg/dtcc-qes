@@ -24,19 +24,23 @@
 namespace dtcc_qes {
 namespace {
 // Wake code 3 face fields at physical cell centres, in velocity's (z,y,x) order.
-WakeFields wake_fields(const WINDSGeneralData &data)
+WakeFields wake_fields(const WINDSGeneralData &data, solver::LayerRange layers)
 {
   const auto &d = data.domain;
   const int nx = d.nx() - 1, ny = d.ny() - 1, nz = d.nz() - 2;
+  const int first = layers.last < 0 ? 0 : layers.first;
+  const int last = layers.last < 0 ? nz : layers.last;
+  if (first < 0 || last < first || last > nz)
+    throw qes::InputError("Wake layers are outside the physical grid");
   WakeFields out;
-  out.deficit.resize(std::size_t(nx) * ny * nz);
+  out.deficit.resize(std::size_t(nx) * ny * std::size_t(last - first));
   out.tke.resize(out.deficit.size());
   const float scale = float(0.5 * SpreadingWakeModel::turbulence);
 #pragma omp parallel for schedule(static) collapse(2)
-  for (int k = 1; k <= nz; ++k)
+  for (int k = first + 1; k <= last; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
-        const auto c = (std::size_t(k - 1) * ny + j) * nx + i;
+        const auto c = (std::size_t(k - 1 - first) * ny + j) * nx + i;
         const long f = d.face(i, j, k);
         out.deficit[c] = 0.25f * (data.wakeDeficitU[f] + data.wakeDeficitU[d.face(i + 1, j, k)]
                                   + data.wakeDeficitV[f] + data.wakeDeficitV[d.face(i, j + 1, k)]);
@@ -47,11 +51,16 @@ WakeFields wake_fields(const WINDSGeneralData &data)
 
 // Wake code 2 with the tall-building zone: no deficit field (the far wake is in the mean flow); the zone's
 // turbulence is added after the solve, as for wake code 3.
-WakeFields zone_only_wake_fields(const WINDSGeneralData &data)
+WakeFields zone_only_wake_fields(const WINDSGeneralData &data, solver::LayerRange layers)
 {
   const auto &d = data.domain;
+  const int nz = d.nz() - 2;
+  const int first = layers.last < 0 ? 0 : layers.first;
+  const int last = layers.last < 0 ? nz : layers.last;
+  if (first < 0 || last < first || last > nz)
+    throw qes::InputError("Wake layers are outside the physical grid");
   WakeFields out;
-  out.deficit.assign(std::size_t(d.nx() - 1) * (d.ny() - 1) * (d.nz() - 2), 0.f);
+  out.deficit.assign(std::size_t(d.nx() - 1) * (d.ny() - 1) * std::size_t(last - first), 0.f);
   out.tke.assign(out.deficit.size(), 0.f);
   return out;
 }
@@ -59,18 +68,26 @@ WakeFields zone_only_wake_fields(const WINDSGeneralData &data)
 // Tall-building option: the turbulent share of the zone, k = W (1 - g^2) / (2 g^2) |U|^2 with the solved mean
 // flow U, the zone weight W and the mean-flow share g. Added to the wake turbulence, so that the scalar
 // speed sqrt(|U|^2 + 2k) carries the full target while the mean flow carries the share g.
-void add_tall_building_turbulence(const WINDSGeneralData &data, const std::vector<float> &velocity, WakeFields &wake)
+void add_tall_building_turbulence(const WINDSGeneralData &data, const std::vector<float> &velocity,
+                                  WakeFields &wake, solver::LayerRange layers)
 {
   const double g = TallBuildingModel::mean_share, share = (1.0 - g * g) / (2.0 * g * g);
   const auto &d = data.domain;
   const int nx = d.nx() - 1, ny = d.ny() - 1, nz = d.nz() - 2;
+  const int first = layers.last < 0 ? 0 : layers.first;
+  const int last = layers.last < 0 ? nz : layers.last;
+  if (first < 0 || last < first || last > nz)
+    throw qes::InputError("Wake layers are outside the physical grid");
+  const std::size_t expected = std::size_t(nx) * ny * std::size_t(last - first);
+  if (velocity.size() < 3 * expected || wake.tke.size() < expected)
+    throw std::logic_error("Tall-building wake postprocessing buffer size mismatch");
 #pragma omp parallel for schedule(static) collapse(2)
-  for (int k = 1; k <= nz; ++k)
+  for (int k = first + 1; k <= last; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
         const double w = 0.5 * (data.tallBuildingWeight[d.face(i, j, k)] + data.tallBuildingWeight[d.face(i + 1, j, k)]);
         if (w <= 0) continue;
-        const auto c = (std::size_t(k - 1) * ny + j) * nx + i;
+        const auto c = (std::size_t(k - 1 - first) * ny + j) * nx + i;
         const float *v = &velocity[3 * c];
         wake.tke[c] += float(w * share * (double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]));
       }
@@ -525,8 +542,11 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   },trace_recorder?std::function<void(const char *,int)>{[&](const char *name,int building) {
     trace_recorder->frame(name,building);
   }}:std::function<void(const char *,int)>{});
-  if (!data.wakeDeficitU.empty()) result.wake = wake_fields(data);
-  else if (!data.tallBuildingWeight.empty()) result.wake = zone_only_wake_fields(data);
+  const solver::LayerRange centered_layers = extract_layer >= 0
+    ? solver::LayerRange{extract_layer, extract_layer + 1}
+    : solver::LayerRange{0, data.domain.nz() - 2};
+  if (!data.wakeDeficitU.empty()) result.wake = wake_fields(data, centered_layers);
+  else if (!data.tallBuildingWeight.empty()) result.wake = zone_only_wake_fields(data, centered_layers);
   std::vector<float>().swap(data.wakeDeficitU);
   std::vector<float>().swap(data.wakeDeficitV);
   std::vector<float>().swap(data.wakeRoofSpeed2U);
@@ -598,12 +618,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       solver::MassDiagnostics mass;
       phase_started = now();
       progress_phase("finalization");
-      const solver::LayerRange centered_layers = extract_layer >= 0
-        ? solver::LayerRange{extract_layer, extract_layer + 1}
-        : solver::LayerRange{0, -1};
       workspace.finalize(face_dest,
                          solver::CenteredDestination{result.velocity,result.cell_flags},&mass,centered_layers);
-      if (result.wake && !data.tallBuildingWeight.empty()) add_tall_building_turbulence(data, result.velocity, *result.wake);
+      if (result.wake && !data.tallBuildingWeight.empty())
+        add_tall_building_turbulence(data, result.velocity, *result.wake, centered_layers);
       std::vector<float>().swap(data.tallBuildingWeight);
       if (const auto report = workspace.estimate_report())
         result.stop_estimate = stop_estimate_data(*report,options.stop_rule,workspace.termination());
@@ -657,9 +675,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
         cfg.reference_speed = condition.speed;
         cfg.velocity_tolerance = options.velocity_tolerance;
         solver::MassDiagnostics mass;
-        const solver::LayerRange centered_layers = extract_layer >= 0
-          ? solver::LayerRange{extract_layer, extract_layer + 1}
-          : solver::LayerRange{0, -1};
         const auto rep = active->solve(
             solver::ConditionInputs(data), cfg,
             face_dest,
@@ -669,7 +684,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
         timings.sweeps_seconds = rep.sweeps_seconds;
         timings.finalization_seconds = rep.finalization_seconds;
         if (result.wake && !data.tallBuildingWeight.empty())
-          add_tall_building_turbulence(data, result.velocity, *result.wake);
+          add_tall_building_turbulence(data, result.velocity, *result.wake, centered_layers);
         std::vector<float>().swap(data.tallBuildingWeight);
         if (rep.estimate)
           result.stop_estimate = stop_estimate_data(*rep.estimate, options.stop_rule, rep.termination);

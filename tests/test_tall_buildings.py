@@ -141,3 +141,28 @@ def test_code2_cavity_cells_are_left_alone():
     finally:
         model.close()
         reference.close()
+
+
+@pytest.mark.parametrize("method", ["sor", "mgcg"])
+@pytest.mark.parametrize("parameterizations", [ON, ON2], ids=["wake3", "wake2"])
+def test_single_layer_extraction_matches_full_solve_with_tall_buildings(method, parameterizations):
+    # A 60 m tower among 10 m blocks populates tallBuildingWeight up to 30 m (many layers above layer 0).
+    # Single-layer extraction must stay in-bounds and match the full-volume slice identically.
+    solver = wind.Solver(method=method, max_iterations=40)
+    profile = wind.LogProfile(5.0, 225.0)
+    with wind.prepare(array(60.0), profile=profile, resolution=2.0, bounds=(-1, -1, 0, 201, 201, None),
+                      solver=solver, parameterizations=parameterizations) as model:
+        full = model.run(profile)
+        assert full.wake is not None
+        for layer in (0, 2):
+            plane, _, _ = model._run_plane_on_runner(model._runner, profile, extract_layer=layer)
+            assert plane.velocity.shape == (1, *full.velocity.shape[1:])
+            assert plane.cell_flags.shape == (1, *full.cell_flags.shape[1:])
+            assert plane.wake is not None
+            assert plane.wake.deficit.shape == (1, *full.wake.deficit.shape[1:])
+            assert plane.wake.tke.shape == (1, *full.wake.tke.shape[1:])
+            np.testing.assert_array_equal(plane.velocity[0], full.velocity[layer])
+            np.testing.assert_array_equal(plane.cell_flags[0], full.cell_flags[layer])
+            np.testing.assert_array_equal(plane.wake.deficit[0], full.wake.deficit[layer])
+            np.testing.assert_array_equal(plane.wake.tke[0], full.wake.tke[layer])
+            assert float(plane.wake.tke[0].max()) > 0.05

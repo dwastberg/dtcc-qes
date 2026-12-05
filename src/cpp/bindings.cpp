@@ -263,8 +263,8 @@ nb::dict python_result(WindData &&data)
     trace["frames"]=frames;result["trace"]=trace;
   }
   if (data.wake) {
-    // Wake code 3 only; the keys are absent for the other codes.
-    const auto shape = nb::make_tuple(data.nz, data.ny, data.nx);
+    // Wake code 3, or wake code 2 with tall_buildings=1; absent otherwise.
+    const auto shape = nb::make_tuple(out_nz, data.ny, data.nx);
     result["wake_deficit"] = owned_array(std::move(data.wake->deficit), shape, "float32");
     result["wake_tke"] = owned_array(std::move(data.wake->tke), shape, "float32");
   }

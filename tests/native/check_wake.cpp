@@ -1,6 +1,7 @@
 // Spreading far wake, wake code 3 (WAKE_UPDATE_V2.md, sections 3.1 and 5).
 #include "building_fixtures.h"
 #include "model_inputs.h"
+#include "wind_runner.h"
 #include "winds/WINDSGeneralData.h"
 #include "winds/PolyBuilding.h"
 #include "winds/SpreadingWake.h"
@@ -342,6 +343,65 @@ static void pipeline_checks()
 #endif
 }
 
+static void single_layer_tall_building_check()
+{
+  // A 60 m tower surrounded by 10 m blocks populates tallBuildingWeight up to 30 m (many layers above layer 0).
+  // Single-layer extraction must stay within the single-layer velocity buffer and match the full-volume slice.
+  GridConfig grid;
+  grid.nx = 64; grid.ny = 64; grid.nz = 24; grid.cell_size = 3.0;
+  BuildingArrays buildings{ {}, { 0 }, {}, {}, {} };
+  for (int i = -1; i <= 1; ++i)
+    for (int j = -1; j <= 1; ++j) {
+      const double x0 = 96.0 + 24.0 * i - 6.0, y0 = 96.0 + 24.0 * j - 6.0;
+      const double x1 = x0 + 12.0, y1 = y0 + 12.0;
+      const double h = (i == 0 && j == 0) ? 54.0 : 9.0;
+      append(buildings, { x0, y0, x0, y1, x1, y1, x1, y0, x0, y0 }, h);
+    }
+  WindCondition condition;
+  condition.speed = 5.0; condition.direction = 225.0; condition.reference_height = 10.0;
+  const std::size_t plane_cells = std::size_t(grid.nx) * grid.ny;
+
+  for (int wake_flag : { 2, 3 }) {
+    ModelSettings settings;
+    settings.sensor_x = 5.0; settings.sensor_y = 5.0;
+    settings.wake_flag = wake_flag;
+    settings.tall_buildings_flag = 1;
+    WindRunner runner;
+    Messages messages;
+    runner.prepare(grid, settings, buildings, messages);
+
+    for (const char *method : { "sor", "mgcg" }) {
+      SolverOptions options;
+      options.method = method;
+      options.max_iterations = 25;
+      const auto full = runner.solve(condition, options, messages);
+      require(full.wake.has_value(), "Full solve missing wake fields");
+      for (int layer : { 0, 2 }) {
+        PlaneOptions plane_opts;
+        plane_opts.extract_layer = layer;
+        const auto slice = runner.solve(condition, options, messages, nullptr, {}, nullptr, nullptr, &plane_opts);
+        require(slice.wake.has_value(), "Single-layer solve missing wake fields");
+        require(slice.velocity.size() == 3 * plane_cells, "Single-layer velocity size mismatch");
+        require(slice.cell_flags.size() == plane_cells, "Single-layer cell_flags size mismatch");
+        require(slice.wake->deficit.size() == plane_cells, "Single-layer wake deficit size mismatch");
+        require(slice.wake->tke.size() == plane_cells, "Single-layer wake tke size mismatch");
+        const std::size_t offset = std::size_t(layer) * plane_cells;
+        float max_tke = 0.0f;
+        for (std::size_t c = 0; c < plane_cells; ++c) {
+          require(slice.cell_flags[c] == full.cell_flags[offset + c], "Single-layer cell_flags mismatch");
+          for (int comp = 0; comp < 3; ++comp)
+            require(slice.velocity[3 * c + comp] == full.velocity[3 * (offset + c) + comp],
+                    "Single-layer velocity mismatch");
+          require(slice.wake->deficit[c] == full.wake->deficit[offset + c], "Single-layer wake deficit mismatch");
+          require(slice.wake->tke[c] == full.wake->tke[offset + c], "Single-layer wake tke mismatch");
+          max_tke = std::max(max_tke, slice.wake->tke[c]);
+        }
+        require(max_tke > 0.05f, "Tall-building wake TKE inactive on extracted layer");
+      }
+    }
+  }
+}
+
 int main()
 {
   box_checks();
@@ -351,4 +411,5 @@ int main()
   footprint_checks();
   point_field_check();
   pipeline_checks();
+  single_layer_tall_building_check();
 }
