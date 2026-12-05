@@ -1,4 +1,4 @@
-"""Float64 independent oracle for the actual research spectral implementation."""
+"""The production spectral covariance limit (spectral_limit, used by QES-Turb) against an independent float64 oracle."""
 import shutil
 import subprocess
 import numpy as np

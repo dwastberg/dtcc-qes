@@ -1,38 +1,33 @@
-"""Public turbulence fields, analytic statistics and conservative stress sampling."""
+"""Turbulence results for tests: a solved one-building case and synthetic fields with chosen stresses."""
 
 from fixtures.results import turbulence_fields
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 
 
-import json
 
 
 import numpy as np
 
 
-import pytest
 
 
-from dtcc_qes import _qes, wind
+from dtcc_qes import wind
 
 
-from dtcc_qes import result as result_module
 
 
 from fixtures.cities import city_case
 
 
-from fixtures.cases import FLAT, ONE_BUILDING
+from fixtures.cases import ONE_BUILDING
 
 
-from fixtures.turbulence_cases import CASES as TURBULENCE_CASES
 
 
 from fixtures.sampling import manufactured
 
 
-pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 
 def solve(case=ONE_BUILDING, **options):

@@ -1,8 +1,7 @@
-"""Opt-in SOR relaxation and stop rules (SOLVER_STOP_RULE.md, stage 1).
+"""SOR relaxation and stop rules: the specification, the native options and the public path.
 
-Stage 1 must leave every default bit-identical: the options are absent from
-serialized specs while they hold their defaults, and the native default path
-selects exactly the frozen relaxation of each mode.
+The default Solver() uses the velocity rule with grid relaxation; Solver(stop="multiplier_change") is the
+former default and must keep its payload and its bitwise result.
 """
 from dataclasses import replace
 import json
@@ -27,49 +26,18 @@ def _legacy_options(iterations, precision="float32", relaxation=None):
 
 # --- Python specification -------------------------------------------------
 
-def test_legacy_solver_spec_omits_relaxation():
-    assert "relaxation" not in wind.Solver(stop="multiplier_change").to_dict()
-
-
-def test_relaxation_round_trips_and_old_payloads_load():
-    solver = wind.Solver(relaxation=1.9)
-    payload = json.loads(json.dumps(solver.to_dict()))
-    assert payload["relaxation"] == 1.9
-    assert wind.Solver.from_dict(payload) == solver
-    old = wind.Solver(stop="multiplier_change").to_dict()
-    assert wind.Solver.from_dict(old).relaxation is None
-
-
 @pytest.mark.parametrize("value", [0, 2, -1.0, 2.5, float("nan"), float("inf"), True, "1.9"])
 def test_invalid_relaxation_rejected(value):
     with pytest.raises(ValueError, match="relaxation"):
         wind.Solver(relaxation=value)
 
 
-def test_relaxation_rejected_for_adaptive_policy():
-    with pytest.raises(ValueError, match="relaxation"):
-        replace(pedestrian_solver(), relaxation=1.9)
-
-
-def test_dataset_payload_accepts_relaxation():
-    from dtcc_qes.datasets import QESWindArgs
-    from fixtures.datasets import request
-    args = QESWindArgs(**request(solver=wind.Solver(relaxation=1.85).to_dict()))
-    assert args.solver["relaxation"] == 1.85
-    assert QESWindArgs(**request()).solver["relaxation"] == "grid"
-    legacy = QESWindArgs(**request(solver=wind.Solver(stop="multiplier_change").to_dict())).solver
-    assert "relaxation" not in legacy and "stop" not in legacy
-
-
-def test_relaxation_allowed_for_bounded_solver():
-    bounded = wind.Solver(max_solve_seconds=5, monitor=wind.MonitorSpec((0, 10, 0, 10)), relaxation=1.85)
-    assert bounded.mode == "bounded" and bounded.relaxation == 1.85
-
-
 # --- Native option --------------------------------------------------------
 
-def test_native_relaxation_defaults_to_zero():
-    assert _qes.SolverOptions().relaxation == 0
+def test_native_solver_options_defaults():
+    options = _qes.SolverOptions()
+    assert options.relaxation == 0  # the frozen relaxation of each mode
+    assert options.stop_rule == "multiplier_change" and options.velocity_tolerance == 1e-3
 
 
 @pytest.mark.parametrize("precision", ["float32", "float64"])
@@ -80,14 +48,6 @@ def test_explicit_legacy_relaxation_is_bitwise_default(precision):
     explicit = runner.solve(condition, _legacy_options(8, precision, 1.78))
     np.testing.assert_array_equal(explicit["velocity"], default["velocity"])
     assert explicit["diagnostics"] == default["diagnostics"]
-
-
-def test_custom_relaxation_changes_the_iterate():
-    runner = prepare(configuration())
-    condition = _qes.WindCondition()
-    default = runner.solve(condition, _legacy_options(8))
-    custom = runner.solve(condition, _legacy_options(8, relaxation=1.9))
-    assert not np.array_equal(custom["velocity"], default["velocity"])
 
 
 def test_custom_relaxation_converges_to_the_same_field():
@@ -109,11 +69,15 @@ def test_native_invalid_relaxation_rejected(value):
     assert runner.solve(_qes.WindCondition(), _legacy_options(2))["diagnostics"]["iterations"] == 2
 
 
-def test_native_adaptive_control_rejects_relaxation():
+@pytest.mark.parametrize("change", [dict(relaxation=1.85), dict(stop_rule="velocity"), dict(stop_rule="fixed")])
+def test_native_adaptive_control_rejects_relaxation_and_stop_rules(change):
     runner = prepare(configuration())
     control = replace(pedestrian_solver(), max_iterations=2)._native((0, 0, 0), None)
-    with pytest.raises(ValueError, match="relaxation"):
-        runner.solve(_qes.WindCondition(), _legacy_options(2, relaxation=1.85), control=control)
+    options = _legacy_options(2)
+    for name, value in change.items():
+        setattr(options, name, value)
+    with pytest.raises(ValueError, match="relaxation|stop"):
+        runner.solve(_qes.WindCondition(), options, control=control)
 
 
 def test_method_label_follows_relaxation():
@@ -160,11 +124,6 @@ def _stop_options(iterations, stop, tolerance=1e-3, precision="float32"):
 
 def _bounded_control():
     return wind.Solver(max_solve_seconds=10, monitor=wind.MonitorSpec((0, 100, 0, 80), history_limit=4))._native((0, 0, 0), None)
-
-
-def test_native_stop_rule_defaults():
-    options = _qes.SolverOptions()
-    assert options.stop_rule == "multiplier_change" and options.velocity_tolerance == 1e-3
 
 
 def test_default_rule_reports_no_estimate():
@@ -229,20 +188,7 @@ def test_native_invalid_stop_settings_rejected(stop, tolerance):
     assert runner.solve(_qes.WindCondition(), _legacy_options(2))["diagnostics"]["iterations"] == 2
 
 
-@pytest.mark.parametrize("stop", ["velocity", "fixed"])
-def test_native_adaptive_control_rejects_stop_rules(stop):
-    runner = prepare(configuration())
-    control = replace(pedestrian_solver(), max_iterations=2)._native((0, 0, 0), None)
-    with pytest.raises(ValueError, match="stop"):
-        runner.solve(_qes.WindCondition(), _stop_options(2, stop), control=control)
-
-
 # --- Public stop rules (stage 1, P1c) ---------------------------------------
-
-def test_legacy_solver_spec_omits_stop_fields():
-    payload = wind.Solver(stop="multiplier_change").to_dict()
-    assert "stop" not in payload and "velocity_tolerance" not in payload
-
 
 def test_stop_fields_round_trip():
     solver = wind.Solver(stop="velocity", velocity_tolerance=3e-4, relaxation=1.9)
@@ -259,17 +205,11 @@ def test_invalid_stop_fields_rejected(change):
         wind.Solver(**change)
 
 
-@pytest.mark.parametrize("change", [dict(stop="velocity"), dict(stop="fixed"), dict(velocity_tolerance=1e-4)])
-def test_stop_fields_rejected_for_adaptive_policy(change):
-    with pytest.raises(ValueError, match="stop|velocity_tolerance"):
+@pytest.mark.parametrize("change", [dict(stop="velocity"), dict(stop="fixed"), dict(velocity_tolerance=1e-4),
+                                    dict(relaxation=1.9)])
+def test_stop_fields_and_relaxation_rejected_for_adaptive_policy(change):
+    with pytest.raises(ValueError, match="stop|velocity_tolerance|relaxation"):
         replace(pedestrian_solver(), **change)
-
-
-def test_dataset_payload_accepts_stop_fields():
-    from dtcc_qes.datasets import QESWindArgs
-    from fixtures.datasets import request
-    args = QESWindArgs(**request(solver=wind.Solver(stop="velocity", velocity_tolerance=1e-4).to_dict()))
-    assert args.solver["stop"] == "velocity" and args.solver["velocity_tolerance"] == 1e-4
 
 
 def test_public_velocity_rule_reports_its_estimate(caplog):

@@ -80,3 +80,17 @@ def test_native_method_timing_copy_and_export_snapshot(result):
     assert snapshot==bounded.qualification
     bounded.metadata["profile"]["caveats"].append("new caveat")
     assert snapshot!=bounded.qualification
+
+
+def test_legacy_native_timing_scopes_are_measured_without_a_control_record():
+    result=wind.run(City(),speed=5,direction=270,bounds=(0,0,0,24,24,32))
+    timings=result.metadata["timings"]
+    native=timings["native"]
+    assert result.solver["record"] is None
+    assert all(type(v) is float and v>=0 for v in native.values())
+    assert timings["public_call_seconds"]>=timings["city_preparation_seconds"]>=0
+    assert timings["public_call_seconds"]>=native["native_total_seconds"]>=native["solve_seconds"]
+    assert native["solve_seconds"]>=sum(native[k] for k in (
+        "mutex_wait_seconds","initialization_seconds","workspace_seconds","rhs_seconds",
+        "sweeps_seconds","monitoring_seconds","finalization_seconds"))
+    assert native["monitoring_seconds"]==native["deadline_overshoot_seconds"]==0

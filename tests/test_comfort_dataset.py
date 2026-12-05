@@ -12,8 +12,6 @@ from dtcc_core.model import Bounds, FieldSlice
 from dtcc_qes import comfort, wind
 from dtcc_qes._comfort_weather import adapt_climate, resolve_period
 from dtcc_qes.comfort_dataset import QESWindComfortArgs, _buffered_city, _vertical_grid
-from fixtures.datasets import source_city, fetched
-from fixtures.weather import weather
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
@@ -247,7 +245,9 @@ def test_buffer_stabilises_with_small_height_changes(source_city, monkeypatch):
 
 
 def test_resource_guard_aborts_before_native_storage(weather, fetched, monkeypatch):
+    from dtcc_qes import _qes
     monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
+    monkeypatch.setattr(_qes, "WindRunner", lambda: pytest.fail("allocated native fields"))
     with pytest.raises(ValueError, match="cells|cell"):
         datasets.qes_wind_comfort(**args(max_cells=10).model_dump())
 
@@ -261,6 +261,7 @@ def test_unknown_quality_cannot_turn_missing_hours_into_calm(weather):
     assert np.isnan(climate.speeds[0])
 
 
+# nen8100 runs mean speeds only; city_of_london also solves turbulence for its gust criterion.
 @pytest.mark.parametrize("criterion", ["nen8100", "city_of_london"])
 def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatch, caplog, criterion):
     from dataclasses import replace
@@ -298,7 +299,7 @@ def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatc
     json.dumps(context.model_dump(mode="json"), allow_nan=False)
 
 
-def test_single_solve_dual_turbulence_and_worker_equivalence(weather, fetched, monkeypatch):
+def test_fixed_8m_local_fields_equal_a_local_run_and_worker_count_is_bit_identical(weather, fetched, monkeypatch):
     monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
     monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "1")
     local_only = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="local"))

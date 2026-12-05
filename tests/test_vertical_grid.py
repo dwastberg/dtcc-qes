@@ -1,3 +1,4 @@
+"""Explicit and stretched vertical grids: faces, effective centres, translation and native ownership."""
 from dataclasses import FrozenInstanceError
 import gc
 
@@ -132,7 +133,7 @@ def test_automatic_bounds_accept_explicit_top_only_with_clearance():
     assert result.metadata["domain"]["effective_bounds"][-1] == 40
 
 
-def test_translated_explicit_coordinates_and_allocation_limit():
+def test_explicit_faces_are_relative_to_a_translated_origin():
     first_city, condition, grid, _ = city_case(ONE_BUILDING)
     city, moved_condition, moved_grid, _ = city_case(ONE_BUILDING, (1e9, -2e9, 100))
     spec = wind.VerticalGrid.from_faces(stretched_faces())
@@ -141,8 +142,12 @@ def test_translated_explicit_coordinates_and_allocation_limit():
     np.testing.assert_array_equal(first.velocity, second.velocity)
     np.testing.assert_array_equal(first.z_faces, second.z_faces)
     assert second.origin[2] == 100
+
+
+def test_explicit_faces_count_towards_the_cell_limit():
+    city, condition, grid, _ = city_case(ONE_BUILDING)
     with pytest.raises(ValueError, match="max_cells"):
-        wind.run(first_city, **condition, **grid, vertical_grid=spec, max_cells=30000)
+        wind.run(city, **condition, **grid, vertical_grid=wind.VerticalGrid.from_faces(stretched_faces()), max_cells=30000)
 
 
 def test_native_layers_are_snapshotted_and_owned():

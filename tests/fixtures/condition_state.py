@@ -1,9 +1,8 @@
-"""A prepared geometry must reproduce a fresh condition, including after failure."""
+"""A prepared native runner for the condition-state tests, and an exact comparison of two solves."""
 
 import numpy as np
 
 
-import pytest
 
 
 from dtcc_qes import _qes

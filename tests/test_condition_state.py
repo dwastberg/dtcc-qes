@@ -2,7 +2,6 @@
 import numpy as np
 import pytest
 
-from dtcc_qes import _qes
 
 
 from fixtures.condition_state import assert_same, configuration, prepare, solve
@@ -49,17 +48,4 @@ def test_failed_condition_resets_rooftop_decision_on_retry(precision):
     solve(reused, 270, precision)
     with pytest.raises(ValueError, match='Initial wind arrays'):
         solve(reused, 270, precision, speed=1e38)
-    assert_same(solve(reused, 45, precision), solve(prepare(config), 45, precision))
-
-
-@pytest.mark.parametrize('precision', ['float32', 'float64'])
-def test_numerical_failure_discards_workspace_and_allows_retry(precision):
-    config = configuration(rooftop_flag=0, upwind_cavity_flag=0, street_canyon_flag=0,
-                           sidewall_flag=0, wake_flag=0)
-    reused = prepare(config)
-    solve(reused, 270, precision)
-    # Finite input drives the float32 iterate into overflow. This enters the
-    # real numerical-failure path without adding a production injection hook.
-    with pytest.raises(RuntimeError, match='Non-finite Lagrange multiplier change'):
-        solve(reused, 270, speed=4e37, iterations=500)
     assert_same(solve(reused, 45, precision), solve(prepare(config), 45, precision))

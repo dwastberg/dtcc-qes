@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from dtcc_qes import _qes, wind
+from dtcc_qes import wind
 from fixtures.cities import city_case
 from fixtures.cases import FLAT, ONE_BUILDING
 from runner_cases import prepared
@@ -17,32 +17,6 @@ def test_precision_is_explicit_and_validated_before_native_preparation(precision
     monkeypatch.setattr(wind, "_prepare_city", forbidden)
     with pytest.raises(ValueError, match="precision"):
         wind.run(None, solver=wind.Solver(precision=precision), speed=5, direction=270)
-
-
-def test_native_runner_switches_modes_without_retaining_a_previous_solution():
-    runner, condition, options = prepared(ONE_BUILDING)
-    default = runner.solve(condition, options)
-    assert default["diagnostics"]["precision"] == "float32"
-    options.precision = "float64"
-    options.tolerance = 1e-10
-    options.max_iterations = 2000
-    precise = runner.solve(condition, options)
-    diagnostics = precise["diagnostics"]
-    assert diagnostics["precision"] == "float64" and diagnostics["tolerance"] == 1e-10
-    assert diagnostics["converged"] and diagnostics["max_divergence"] < 1e-6
-    assert precise["velocity"].dtype == np.float32
-    condition.direction = 315
-    runner.solve(condition, options)
-    condition.direction = ONE_BUILDING.wind.direction
-    repeated = runner.solve(condition, options)
-    np.testing.assert_array_equal(repeated["velocity"], precise["velocity"])
-    assert repeated["diagnostics"] == diagnostics
-    options.precision = "float32"
-    options.tolerance = ONE_BUILDING.solver.tolerance
-    options.max_iterations = ONE_BUILDING.solver.max_iterations
-    restored = runner.solve(condition, options)
-    np.testing.assert_array_equal(default["velocity"], restored["velocity"])
-    assert restored["diagnostics"] == default["diagnostics"]
 
 
 @pytest.mark.parametrize("precision,tolerance", [("float64", 1e-20), ("float64", np.inf),

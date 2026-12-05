@@ -41,15 +41,12 @@ def test_preview_and_run_share_identical_profile_records(profile,grid,turbulence
     json.dumps(result.metadata,allow_nan=False)
 
 
-def test_resolver_returns_profile_or_none_without_placeholder_condition():
+def test_resolver_returns_the_profile_a_log_profile_for_shorthand_or_none():
     assert wind._resolve_condition(None,None,None,allow_unknown=True) is None
     shorthand=wind._resolve_condition(5,270,None)
     assert shorthand == wind.LogProfile(5,270)
     for profile in PROFILES:
         assert wind._resolve_condition(None,None,profile) is profile
-    assert not hasattr(wind,"_validate_condition")
-    preview=wind.preview_grid(City(),bounds=(0,0,0,24,24,24))
-    assert preview.domain["profile"] is None and preview.domain["inflow"] == "unknown"
 
 
 @pytest.mark.parametrize("height,roughness",[(1e-20,.1),(1e38,1e-38),

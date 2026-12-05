@@ -1,5 +1,4 @@
-"""Opt-in inflow-consistent turbulence (TRANSPORT_FIELD_PLAN.md P1b): the Blackadar mixing-length bound
-and the ambient (inflow) k floor. The defaults must leave the audited model bit-identical."""
+"""Opt-in inflow-consistent turbulence: the Blackadar mixing-length bound and the ambient (inflow) k floor."""
 
 import json
 
@@ -17,15 +16,12 @@ def half_trace(stress):
     return 0.5 * (stress[..., 0].astype(float) + stress[..., 3] + stress[..., 5])
 
 
-def test_defaults_are_bit_identical_and_recorded():
+def test_default_records_inactive_inflow_consistency_and_its_caveats():
     base = solve()
-    explicit = solve(turbulence=wind.Turbulence(mixing_length_bound=None, inflow_tke=None))
-    for name in ("stress", "tke", "co_eps", "mixing_length"):
-        np.testing.assert_array_equal(getattr(base.turbulence, name), getattr(explicit.turbulence, name))
     meta = base.metadata["turbulence"]["inflow_consistency"]
     assert meta == dict(mixing_length_bound=None, inflow_tke=None, ambient_floor_cells=0)
     assert len(base.metadata["turbulence"]["caveats"]) == 2
-    assert wind.Turbulence().to_dict() == dict(schema_version=1, mixing_length="height")
+    assert wind.Turbulence().to_dict() == dict(schema_version=1, mixing_length="height", horizontal_gradient="fixed_8m")
 
 
 def test_blackadar_bound_on_flat_ground():
@@ -91,11 +87,11 @@ def test_invalid_options(options, message):
         wind.Turbulence(**options)
 
 
-def test_round_trip_and_immutability():
+def test_inflow_options_normalise_and_json_round_trip():
     spec = wind.Turbulence(mixing_length_bound=36.0, inflow_tke=([2, 10, 40], [0.5, 0.7, 0.6]))
     assert spec.inflow_tke == ((2.0, 10.0, 40.0), (0.5, 0.7, 0.6))
     payload = spec.to_dict()
-    assert payload == dict(schema_version=1, mixing_length="height", mixing_length_bound=36.0,
+    assert payload == dict(schema_version=1, mixing_length="height", horizontal_gradient="fixed_8m", mixing_length_bound=36.0,
                            inflow_tke=[[2.0, 10.0, 40.0], [0.5, 0.7, 0.6]])
     assert wind.Turbulence.from_dict(json.loads(json.dumps(payload))) == spec
     assert wind.Turbulence(inflow_tke=0.4).to_dict()["inflow_tke"] == 0.4

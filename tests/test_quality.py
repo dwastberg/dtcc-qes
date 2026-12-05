@@ -1,3 +1,4 @@
+"""WindResult.quality_report: the divergence, turbulence and sampling summary of a solved result."""
 from dataclasses import FrozenInstanceError, replace
 import json
 import tracemalloc
@@ -62,7 +63,7 @@ def test_report_does_not_read_fields_or_allocate_by_grid_size():
     assert data['schema_version'] == 1
 
 
-def test_solve_time_calm_and_counts():
+def test_calm_solve_report_counts_turbulence_and_assesses_top_band():
     source = solve(speed=0)
     data = source.quality_report().to_dict()
     assert data['turbulence']['computed'] > 0

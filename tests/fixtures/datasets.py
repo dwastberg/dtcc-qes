@@ -1,14 +1,11 @@
+"""Dataset requests, a fetched-city stub and source cities for the qes_wind dataset tests."""
 from fixtures.results import wind_result
-from copy import deepcopy
 
 
-import json
 
 
-import subprocess
 
 
-import sys
 
 
 import numpy as np
@@ -17,32 +14,25 @@ import numpy as np
 import pytest
 
 
-from dtcc_core import builder, datasets
+from dtcc_core import datasets
 
 
 from dtcc_core.model import (
-    Bounds,
     Building,
     City,
-    FieldSlice,
     GeometryType,
-    Raster,
     Surface,
     Transform,
-    VolumeGrid,
 )
 
 
 from dtcc_qes import wind
 
 
-from dtcc_qes.datasets import QESWindArgs, _field_slice
 
 
-from dtcc_qes._dataset_city import prepare_city, _source_city
 
 
-pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 
 def building(name, x=10.0, y=10.0, width=6.0, height=6.0, holes=False):

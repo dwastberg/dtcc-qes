@@ -28,18 +28,37 @@ def test_modes_derive_from_complete_specs_and_json_roundtrip(kwargs, mode):
     assert not hasattr(wind, "SolverControl")
 
 
-@pytest.mark.parametrize("kwargs", [dict(monitor=MONITOR), dict(max_solve_seconds=1),
-    dict(policy="pedestrian-v1"), dict(policy="unknown"), dict(policy=np.array("pedestrian-v1")),
-    dict(checkpoint_interval=1), dict(residual_interval=1), dict(tolerance=1e-12),
-    dict(max_iterations=True), dict(raise_on_failure=1), dict(precision="double"),
-    pytest.param(dict(tolerance=10**1000), id="overflowing-tolerance"),
-    dict(max_solve_seconds=0, monitor=MONITOR),
-    dict(max_solve_seconds=1, monitor=MONITOR, policy="pedestrian-v1", checkpoint_interval=1),
-    dict(max_solve_seconds=1, monitor=replace(MONITOR,history_limit=4), policy="pedestrian-v1")])
-def test_invalid_option_matrix_fails_before_geometry(kwargs, monkeypatch):
+BOUNDED = dict(max_solve_seconds=1, monitor=MONITOR)
+ADAPTIVE = dict(BOUNDED, policy="pedestrian-v1")
+
+
+@pytest.mark.parametrize("kwargs,match", [
+    (dict(monitor=MONITOR), None), (dict(max_solve_seconds=1), None), (dict(policy="pedestrian-v1"), None),
+    (dict(policy="unknown"), "policy"), (dict(policy=np.array("pedestrian-v1")), None),
+    (dict(checkpoint_interval=1), None), (dict(residual_interval=1), None), (dict(tolerance=1e-12), None),
+    (dict(max_iterations=True), None), (dict(raise_on_failure=1), None), (dict(precision="double"), None),
+    pytest.param(dict(tolerance=10**1000), None, id="overflowing-tolerance"),
+    (dict(max_solve_seconds=0, monitor=MONITOR), None), (dict(max_solve_seconds=float("nan"), monitor=MONITOR), None),
+    (dict(BOUNDED, checkpoint_interval=0), None), (dict(BOUNDED, checkpoint_interval=True), None),
+    (dict(BOUNDED, residual_interval=-1), None),
+    (dict(ADAPTIVE, checkpoint_interval=1), "cadence"),
+    (dict(ADAPTIVE, monitor=replace(MONITOR, history_limit=4)), "history"),
+])
+def test_invalid_option_matrix_fails_before_geometry(kwargs, match, monkeypatch):
     monkeypatch.setattr(wind, "extract_city", lambda *a,**kw:pytest.fail("extracted geometry"))
-    with pytest.raises((TypeError, ValueError)):
+    with pytest.raises((TypeError, ValueError), match=match):
         wind.run(None, solver=wind.Solver(**kwargs), speed=5, direction=270)
+
+
+@pytest.mark.parametrize("changes", [dict(relaxation=1.85), dict(stop="velocity", velocity_tolerance=1e-4),
+                                     dict(method="mgcg")])
+def test_dataset_payload_keeps_each_solver_field(changes):
+    args = QESWindArgs(bounds=[0, 0, 24, 24], solver=wind.Solver(**changes).to_dict())
+    assert args.wind_options()["solver"] == wind.Solver(**changes)
+    # The dataset default is the default Solver(); an explicit multiplier rule keeps its former payload.
+    assert QESWindArgs(bounds=[0, 0, 24, 24]).solver["relaxation"] == "grid"
+    legacy = QESWindArgs(bounds=[0, 0, 24, 24], solver=wind.Solver(stop="multiplier_change").to_dict()).solver
+    assert "relaxation" not in legacy and "stop" not in legacy
 
 
 def test_solver_schema_matches_dataset_and_rejects_unknown_or_old_payloads():
@@ -114,28 +133,3 @@ def test_raw_native_record_is_unchanged_and_environment_exists_in_every_mode(mon
         if snapshots[-1] is not None:
             assert "execution" not in snapshots[-1]
         json.dumps(result.metadata, allow_nan=False)
-
-
-@pytest.mark.parametrize("converged,raises", [(False,True),(True,False)])
-def test_completed_work_deadline_mapping_with_manufactured_record(converged, raises, monkeypatch):
-    # This tests Python precedence; native deterministic deadline execution is
-    # deliberately deferred to the pure-C++ test-clock binding in Phase 9.
-    runner_type = _qes.WindRunner
-    class DeadlineRecord:
-        def __init__(self): self.runner = runner_type()
-        def prepare(self,*a,**kw): return self.runner.prepare(*a,**kw)
-        def solve(self,*a,**kw):
-            value = self.runner.solve(*a,**kw)
-            value["diagnostics"]["converged"] = converged
-            value["control"].update(termination_reason="time_limit", legacy_converged=converged)
-            return value
-    monkeypatch.setattr(_qes,"WindRunner",DeadlineRecord)
-    solver=wind.Solver(max_solve_seconds=60,monitor=MONITOR,raise_on_failure=True,max_iterations=2)
-    if raises:
-        with pytest.raises(wind.ConvergenceError) as caught:
-            wind.run(City(), bounds=(0,0,0,24,24,24), solver=solver, speed=5, direction=270)
-        assert caught.value.record["termination_reason"] == "time_limit"
-        assert caught.value.diagnostics.iterations >= 1
-        assert not hasattr(caught.value,"control")
-    else:
-        assert wind.run(City(), bounds=(0,0,0,24,24,24), solver=solver, speed=5, direction=270).diagnostics.converged

@@ -1,3 +1,4 @@
+"""The public city adapter: heights, footprints, CRS, transforms, terrain and contacts are validated through wind.run."""
 import copy
 
 import numpy as np

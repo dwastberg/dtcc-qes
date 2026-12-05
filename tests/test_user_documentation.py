@@ -7,14 +7,12 @@ import runpy
 import numpy as np
 import pytest
 from dtcc_qes import wind,comfort
-from fixtures.datasets import source_city,fetched
-from fixtures.weather import weather
 
 ROOT=Path(__file__).resolve().parents[1]
 pytestmark=pytest.mark.usefixtures("dtcc_logger")
-CURRENT_DOCS=["README.md","docs/wind-profiles.md","docs/wind-comfort.md","docs/solver-control.md"]
-# Study reports are not distributed; check their snippets where the checkout has them.
-CURRENT_DOCS+=[name for name in ("docs/precision-and-horizontal-verification.md",) if (ROOT/name).exists()]
+# Pages whose Python snippets are complete programs. building-contacts.md, spreading-wake.md and
+# SAMPLING_DIAGNOSTICS.md show fragments that continue an earlier example, so they are not executed.
+CURRENT_DOCS=["README.md","docs/wind-profiles.md","docs/wind-comfort.md","docs/wind-comfort-dataset.md"]
 
 
 @pytest.mark.parametrize("document",CURRENT_DOCS)
@@ -48,7 +46,7 @@ def test_current_python_snippets(document,fetched,caplog,weather,monkeypatch):
         return city
     monkeypatch.setattr(datasets, 'city', positioned_city)
     scope=dict(wind=wind,comfort=comfort,city=City(),np=np)
-    content=(ROOT/document).read_text().split("## Historical S5–S9 milestone notes")[0]
+    content=(ROOT/document).read_text()
     for i,code in enumerate(re.findall(r"```python\n(.*?)```",content,re.S)):
         exec(compile(code,f"{document}:snippet-{i+1}","exec"),scope)
     warnings=[r.message for r in caplog.records if r.name=="dtcc-qes" and r.levelname=="WARNING"]
@@ -61,14 +59,13 @@ def test_network_demo_uses_current_dataset_request(fetched):
     assert fetched and result.field("speedup").values.size
 
 
-def test_live_callers_use_current_python_arguments():
+def test_no_tool_or_demo_calls_wind_with_removed_arguments():
+    # Tools are not executed by the tests; this keeps them on the current API.
     removed={"wind_speed","wind_direction","reference_height","roughness_length","tolerance",
              "max_iterations","solver_precision","solver_control","raise_on_nonconvergence","raise_on_unaccepted"}
     violations=[]
     for folder in ("src/dtcc_qes","tools","demo"):
         for path in (ROOT/folder).glob('*.py'):
-            if path.name=="feature_merge_baseline.py":
-                continue  # Explicit old/new archive adapter, exercised separately.
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr in ("run","preview_grid") and isinstance(node.func.value,ast.Name) and node.func.value.id=="wind":
                     bad={k.arg for k in node.keywords}&removed

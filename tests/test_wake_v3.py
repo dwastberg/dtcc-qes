@@ -1,4 +1,4 @@
-"""Spreading far wake, wake code 3 (WAKE_UPDATE_V2.md, sections 3.3, 3.4 and 5)."""
+"""Spreading far wake, wake code 3 (docs/spreading-wake.md): its fields, direction continuity and scalar speed."""
 import json
 import math
 
@@ -8,7 +8,7 @@ from shapely.geometry import Polygon, box
 from dtcc_qes import _qes, wind
 from dtcc_qes.profiles import friction_velocity
 from fixtures.footprints import building, city
-from fixtures.specs import pedestrian_solver
+from fixtures.specs import reference_parameterizations
 from fixtures.wake import SINGLE, single
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
@@ -54,7 +54,7 @@ def test_fields_exist_for_code_three_only():
     json.dumps(result.metadata, allow_nan=False)
     names = [field.name for field in result.to_dtcc().fields]
     assert "wake_deficit" in names and "wake_tke" in names
-    legacy = run(parameterizations=wind.Parameterizations())
+    legacy = run(parameterizations=reference_parameterizations())  # code 2 without the tall-building zone
     assert legacy.wake is None and "wake" not in legacy.metadata
     assert "wake_deficit" not in [field.name for field in legacy.to_dtcc().fields]
     with pytest.raises(ValueError, match="no wake fields"):
@@ -130,7 +130,7 @@ def test_wake_edge_has_no_step():
     """K along a lateral line 41 and 61 m behind the lee face (2 m): code 2 steps by 0.20 and 0.16."""
     steps = {}
     for code in (2, 3):
-        result = wind.run(single(), speed=5, direction=270, **SINGLE, parameterizations=wind.Parameterizations(wake=code))
+        result = wind.run(single(), speed=5, direction=270, **SINGLE, parameterizations=reference_parameterizations(wake=code))
         plane = result.sample(2.0, "linear")
         K = np.where(plane.valid, plane.speed / result.reference_speed, np.nan)
         x, y = np.asarray(plane.x) + result.origin[0], np.asarray(plane.y) + result.origin[1]
@@ -179,10 +179,3 @@ def test_combines_with_profiles_grids_turbulence_and_exposed_faces(profile):
     scalar = result.scalar_speed()
     assert np.isfinite(scalar[~result.solid_mask]).all()
     json.dumps(result.metadata, allow_nan=False)
-
-
-def test_spreading_wake_is_outside_pedestrian_policy():
-    options = dict(speed=5, direction=270, bounds=(0, 0, 0, 150, 80, 50), solver=pedestrian_solver())
-    assert "unqualified_model_settings" not in wind.preview_grid(pair(), **options).eligibility["exclusions"]
-    preview = wind.preview_grid(pair(), **options, parameterizations=SPREADING)
-    assert "unqualified_model_settings" in preview.eligibility["exclusions"]

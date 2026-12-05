@@ -1,4 +1,4 @@
-"""Final inflow API and fixed/computed-top domain contracts."""
+"""The public inflow API (profile or speed/direction shorthand) and fixed or computed domain tops."""
 import inspect
 import json
 

@@ -1,24 +1,15 @@
-"""``Parameterizations.tall_buildings``: root-sum-of-squares shelter and the tall-building zone (docs/tall-buildings.md)."""
+"""``Parameterizations.tall_buildings``: the tall-building zone, with root-sum-of-squares shelter on wake code 3
+(docs/tall-buildings.md)."""
 import numpy as np
 import pytest
-from dtcc_core.model import Building, City, GeometryType, Surface
 from dtcc_qes import _qes, wind
-from fixtures.geometry import tower_city
-from fixtures.specs import pedestrian_solver
+from fixtures.footprints import boxes as city
+from fixtures.specs import reference_parameterizations
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 OFF, ON = wind.Parameterizations(wake=3), wind.Parameterizations(wake=3, tall_buildings=1)
-
-
-def city(blocks):
-    """Buildings from (x0, y0, x1, y1, height) boxes."""
-    out = City()
-    for n, (x0, y0, x1, y1, height) in enumerate(blocks):
-        b = Building(id=f"b{n}")
-        b.measured_height = float(height)
-        b.add_geometry(Surface(vertices=np.array([[x0, y0, 0.], [x0, y1, 0], [x1, y1, 0], [x1, y0, 0]])), GeometryType.LOD0)
-        out.add_building(b)
-    return out
+# wake code 2, without the rest of the default package, so the zone is tested alone
+OFF2, ON2 = reference_parameterizations(), reference_parameterizations(tall_buildings=1)
 
 
 def array(centre_height=10.0, rows=range(-2, 3)):
@@ -39,18 +30,12 @@ def scalar(result, height=2.0):
     return np.where(sample.valid, sample.scalar_speed, np.nan)
 
 
-def test_default_is_off_and_needs_the_spreading_wake():
-    assert wind.Parameterizations().tall_buildings == 0 and _qes.ModelSettings().tall_buildings_flag == 0
+def test_spreading_wake_round_trip_and_invalid_codes():
+    # Resolution with the default package and old records: test_parameterizations.py.
     assert wind.Parameterizations.from_dict(ON.to_dict()) == ON
-    for changes in (dict(tall_buildings=1), dict(tall_buildings=1, wake=2), dict(tall_buildings=2, wake=3),
-                    dict(tall_buildings=True, wake=3)):
+    for changes in (dict(tall_buildings=1, wake=1), dict(tall_buildings=2, wake=3), dict(tall_buildings=True, wake=3)):
         with pytest.raises(ValueError, match="tall_buildings"):
             wind.Parameterizations(**changes)
-
-
-def test_off_is_the_released_spreading_wake():
-    model = array(60.0)
-    np.testing.assert_array_equal(solve(model, OFF).velocity, solve(model, wind.Parameterizations(wake=3, tall_buildings=0)).velocity)
 
 
 def test_an_isolated_building_is_unchanged():
@@ -95,15 +80,64 @@ def test_the_zone_keeps_the_mirror_symmetry_and_the_mass_balance():
     assert on.diagnostics.max_divergence < 2 * off.diagnostics.max_divergence
 
 
-def test_both_precisions_carry_the_turbulent_share():
+def test_zone_scalar_speed_agrees_between_float32_and_float64():
     single = solve(array(60.0), ON)
     double = solve(array(60.0), ON, solver=wind.Solver(max_iterations=400, precision="float64"))
     assert np.nanmax(np.abs(scalar(single) - scalar(double))) < 0.05
 
 
-def test_it_is_recorded_and_outside_pedestrian_policy():
+def test_it_is_recorded():
     model = solve(array(60.0), ON).metadata["model"]
     assert model["tall_buildings_flag"] == 1 and model["parameterizations"]["tall_buildings"] == 1
-    options = dict(speed=5, direction=270, bounds=(0, 0, 0, 160, 160, 64), solver=pedestrian_solver())
-    preview = wind.preview_grid(tower_city(), **options, parameterizations=ON)
-    assert "unqualified_model_settings" in preview.eligibility["exclusions"]
+
+
+# Wake code 2: the zone alone; the code-2 far wake is in the mean flow, so there is no shelter rule.
+
+def test_code2_isolated_building_and_equal_height_array_are_unchanged():
+    for model in (city([(90, 90, 110, 110, 60)]), array()):
+        off, on = solve(model, OFF2), solve(model, ON2)
+        np.testing.assert_array_equal(off.velocity, on.velocity)
+        assert off.wake is None
+        assert on.wake is not None and not on.wake.deficit.any() and not on.wake.tke.any()
+
+
+def test_code2_tower_among_low_blocks_speeds_up_the_ground_around_it():
+    off, on = solve(array(60.0), OFF2, 225.0), solve(array(60.0), ON2, 225.0)
+    sample = on.sample(2.0, "nearest")
+    x, y = np.meshgrid(sample.x + on.origin[0], sample.y + on.origin[1])
+    distance = np.maximum(np.maximum(np.abs(x - 100) - 5, np.abs(y - 100) - 5), 0)
+    near, far = (distance > 0) & (distance < 15), distance > 60
+    # The control has no wake fields: its scalar speed carries the same inflow turbulence and no k_w.
+    k_inflow = on.metadata["wake"]["inflow_tke"]["value"]
+    off_sample = off.sample(2.0, "nearest")
+    change = scalar(on) - np.where(off_sample.valid, np.sqrt(off_sample.speed ** 2 + 2 * k_inflow), np.nan)
+    assert np.nanmean(change[near]) > 0.1 and np.nanmax(change[near]) > 1.0
+    assert np.nanmean(np.abs(change[far])) < 0.05
+    assert on.wake.deficit.max() == 0 and on.wake.tke.max() > 0.1
+    model = on.metadata["model"]
+    assert model["wake_flag"] == 2 and model["tall_buildings_flag"] == 1
+    assert on.metadata["wake"]["model"] == "code2-tall-building-zone"
+
+
+def test_code2_cavity_cells_are_left_alone():
+    # Behind the tower (in its cavity) the zone fades out by angle; any cell flagged as a cavity keeps its
+    # code-2 value in the initial field.
+    model = wind.prepare(array(60.0), speed=5.0, direction=270.0, resolution=2.0, bounds=(-1, -1, 0, 201, 201, None),
+                         solver=wind.Solver(max_iterations=1), parameterizations=ON2)
+    reference = wind.prepare(array(60.0), speed=5.0, direction=270.0, resolution=2.0, bounds=(-1, -1, 0, 201, 201, None),
+                             solver=wind.Solver(max_iterations=1), parameterizations=OFF2)
+    try:
+        condition = _qes.WindCondition()
+        condition.speed, condition.direction, condition.reference_height = 5.0, 270.0, 10.0
+        options = _qes.SolverOptions()
+        options.max_iterations = 1
+        flags = np.asarray(reference.run(speed=5.0, direction=270.0).cell_flags)
+        cells = [(int(i), int(j), 0) for j, i in zip(*np.nonzero(flags[0] == 4))][:256]
+        assert cells
+        on_initial = np.asarray(model._runner._solve_experiment(condition, options, cells=cells)["experiment"]["stage_velocity"])
+        off_initial = np.asarray(reference._runner._solve_experiment(condition, options, cells=cells)["experiment"]["stage_velocity"])
+        # the last pre-projection stage of each: tall_buildings for the zone run, solid_mask for the reference
+        np.testing.assert_array_equal(on_initial[-2], off_initial[-2])
+    finally:
+        model.close()
+        reference.close()

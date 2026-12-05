@@ -1,6 +1,6 @@
+"""The native WindRunner binding without the city adapter: arrays in and out, validation and recovery."""
 from fixtures.oracles import stress_validity
 from fixtures.oracles import assert_wind_archive
-"""Step 4 exercises the private array boundary, without the city adapter."""
 
 import gc
 import logging
@@ -160,18 +160,6 @@ def test_unsupported_turbulence_method_preserves_preparation(method):
     assert recovered["turbulence"] is None and recovered["building_count"] == 0
 
 
-def test_turbulence_margin_failure_preserves_preparation():
-    runner, condition, solver = prepared(FLAT)
-    grid, model, _, _, arrays = inputs(ONE_BUILDING)
-    grid.nz = 13
-    with pytest.raises(ValueError, match=r"domain top.*24.*margin.*30"):
-        runner.prepare(grid, model, **arrays, turbulence=turbulence_settings())
-    assert runner.solve(condition, solver)["turbulence"] is None
-    grid.nz = 15
-    runner.prepare(grid, model, **arrays, turbulence=turbulence_settings())
-    assert runner.solve(condition, solver)["turbulence"]["reference_height"] == 24
-
-
 @pytest.mark.parametrize("case,nz,roughness,sufficient_nz", [
     (FLAT, 6, 0.05, 8),      # Below the 15 m rotation reference.
     (FLAT, 20, 0.5, 28),     # zRef=50 m lies above the domain.
@@ -179,16 +167,18 @@ def test_turbulence_margin_failure_preserves_preparation():
     (ONE_BUILDING, 12, 0.1, 15),  # zRef is exactly the top face.
 ])
 @pytest.mark.parametrize("method", [0, 1])
-def test_turbulence_preflight_reports_sufficient_top(case, nz, roughness, sufficient_nz, method, caplog):
+def test_turbulence_preflight_reports_sufficient_top_and_keeps_the_previous_preparation(
+        case, nz, roughness, sufficient_nz, method, caplog):
+    runner, condition, solver = prepared(FLAT)
     grid, model, _, _, arrays = inputs(case)
     grid.nz, model.roughness_length = nz, roughness
-    runner = _qes.WindRunner()
     settings = turbulence_settings(method)
     with caplog.at_level(logging.DEBUG, logger="dtcc-qes"):
         with pytest.raises(ValueError, match=rf"zRef .*margin.*sufficient top of {2*sufficient_nz} m"):
             runner.prepare(grid, model, **arrays, turbulence=settings)
     assert not any("Initialization of turbulence model" in record.message for record in caplog.records)
     assert grid.nz == nz
+    assert runner.solve(condition, solver)["turbulence"] is None  # the earlier preparation still solves
     grid.nz = sufficient_nz
     runner.prepare(grid, model, **arrays, turbulence=settings)
 

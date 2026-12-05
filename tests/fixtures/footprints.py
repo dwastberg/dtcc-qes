@@ -1,43 +1,34 @@
-"""Geometry preparation against the pinned Core cleaning implementation."""
-
-from copy import deepcopy
+"""Building and city builders for footprint tests, and the prepare/finalize steps they exercise."""
 
 
-from dataclasses import FrozenInstanceError
 
 
-from types import SimpleNamespace
+
 
 
 import numpy as np
 
 
-import pytest
 
 
-from shapely.geometry import Polygon, box
+from shapely.geometry import box
 
 
-from shapely.ops import unary_union
 
 
 from dtcc_core.model import (
     Building,
-    BuildingPart,
     City,
     GeometryType,
-    MultiSurface,
     Surface,
 )
 
 
-from dtcc_qes import wind
 
 
-from dtcc_qes import _footprints
 
 
-from dtcc_qes._footprints import prepare_footprints, merge_roof_cells
+from dtcc_qes._footprints import prepare_footprints
 
 
 from dtcc_qes.footprints import Footprints
@@ -63,6 +54,12 @@ def city(*buildings):
     value = City()
     value.add_buildings(list(buildings))
     return value
+
+
+def boxes(blocks):
+    """A city of LOD0 boxes from (x0, y0, x1, y1, height) tuples, named b0, b1, ..."""
+    return city(*(building(f"b{n}", box(x0, y0, x1, y1), float(height))
+                  for n, (x0, y0, x1, y1, height) in enumerate(blocks)))
 
 
 def prepare(value, **kwargs):

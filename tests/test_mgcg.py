@@ -153,14 +153,6 @@ def test_mgcg_prepared_model_reuses_hierarchy():
     assert r2.metadata["timings"]["native"]["workspace_seconds"] < 1e-3
 
 
-def test_mgcg_method_round_trips_through_dataset_payload():
-    from dtcc_qes.datasets import QESWindArgs
-    payload = wind.Solver(method="mgcg").to_dict()
-    assert payload["method"] == "mgcg"
-    args = QESWindArgs(bounds=[0, 0, 24, 24], solver=payload)
-    assert args.wind_options()["solver"] == wind.Solver(method="mgcg")
-
-
 _RULES = {
     "velocity_5e-4": dict(stop="velocity", velocity_tolerance=5e-4),
     "velocity_1e-6": dict(stop="velocity", velocity_tolerance=1e-6, max_iterations=200),
@@ -208,16 +200,6 @@ def test_mgcg_reported_outcome_satisfies_rule(case, precision, rule):
         assert not exact and d.iterations >= 1
 
 
-def test_mgcg_float32_tolerance_below_floor_is_not_converged():
-    city, condition, grid, _ = city_case(ONE_BUILDING)
-    result = wind.run(city, **condition, **grid, solver=wind.Solver(
-        method="mgcg", precision="float32", stop="multiplier_change", tolerance=2e-7, max_iterations=200))
-    assert result.solver["stop_estimate"]["termination"] == "precision_floor"
-    assert not result.diagnostics.converged
-    assert result.diagnostics.max_lagrange_multiplier_change > 2e-7
-    assert not result.qualification["solver"]["legacy_converged"]
-
-
 def test_mgcg_multiplier_rule_at_cap_reports_its_rule():
     """A change within tolerance at the iteration cap is the rule's stop, as with SOR."""
     city, condition, grid, _ = city_case(ONE_BUILDING)
@@ -236,3 +218,6 @@ def test_mgcg_floor_stop_message_names_the_floor():
             method="mgcg", precision="float32", stop="multiplier_change", tolerance=2e-7,
             max_iterations=200, raise_on_failure=True))
     assert "max_iterations" not in str(caught.value)
+    # Unconverged: the float32 floor lies above the requested multiplier change.
+    assert not caught.value.diagnostics.converged
+    assert caught.value.diagnostics.max_lagrange_multiplier_change > 2e-7

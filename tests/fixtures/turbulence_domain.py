@@ -1,4 +1,4 @@
-"""Turbulence domain growth, prefix preservation and native margin equivalence."""
+"""Block cities and the margin check for turbulence domain-top tests."""
 
 import json
 
@@ -6,28 +6,21 @@ import json
 import numpy as np
 
 
-import pytest
 
 
 from dtcc_core.model import Building, City, GeometryType, Surface
 
 
-from dtcc_qes import _qes, wind
 
 
-from dtcc_qes import _city
 
 
-from dtcc_qes.vertical_grid import effective_faces
 
 
-from fixtures.cases import FLAT, ONE_BUILDING
 
 
-from runner_cases import inputs
 
 
-pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 
 def blocks(heights=(15, 15, 15, 15), *, base=0, width=12):

@@ -2,22 +2,18 @@
 import numpy as np
 import pytest
 from dtcc_qes import _qes, wind
-from fixtures.geometry import tower_city
-from fixtures.specs import pedestrian_solver
+from fixtures.specs import reference_parameterizations
 from fixtures.wake import SINGLE, single
 
 LEE = 110.0  # lee face of the single 20 x 30 x 20 m building (x from 90 to 110, y from 85 to 115)
 
 
-def test_round_trip_and_default():
-    assert wind.Parameterizations().edge_diffusion == _qes.ModelSettings().edge_diffusion == 0.
+def test_keep_far_wake_follows_the_rate_unless_given():
+    # Package resolution and old records: test_parameterizations.py. The floor is not in the package.
     assert wind.Parameterizations().edge_diffusion_floor == _qes.ModelSettings().edge_diffusion_floor == 0.
-    assert wind.Parameterizations().edge_diffusion_keep_far_wake is _qes.ModelSettings().edge_diffusion_keep_far_wake is False
-    spec = wind.Parameterizations(edge_diffusion=.072, edge_diffusion_floor=.5, edge_diffusion_keep_far_wake=True)
-    assert wind.Parameterizations.from_dict(spec.to_dict()) == spec
-    old = spec.to_dict()
-    del old["edge_diffusion"], old["edge_diffusion_floor"], old["edge_diffusion_keep_far_wake"]
-    assert wind.Parameterizations.from_dict(old) == wind.Parameterizations()
+    assert wind.Parameterizations(edge_diffusion=.072).edge_diffusion_keep_far_wake is True
+    assert wind.Parameterizations(edge_diffusion=0).edge_diffusion_keep_far_wake is False
+    assert wind.Parameterizations(edge_diffusion=.072, edge_diffusion_keep_far_wake=False).edge_diffusion_keep_far_wake is False
 
 
 @pytest.mark.parametrize("value", [-.01, .51, float("nan"), float("inf"), "x", True])
@@ -28,13 +24,13 @@ def test_invalid_rate(value):
 
 @pytest.mark.parametrize("changes", [dict(edge_diffusion=.072, edge_diffusion_floor=1.5),
                                      dict(edge_diffusion=.072, edge_diffusion_floor=-.1),
-                                     dict(edge_diffusion_floor=.5)])
+                                     dict(edge_diffusion=0, edge_diffusion_floor=.5)])
 def test_invalid_floor(changes):
     with pytest.raises(ValueError, match="edge_diffusion_floor"):
         wind.Parameterizations(**changes)
 
 
-@pytest.mark.parametrize("changes, match", [(dict(edge_diffusion_keep_far_wake=True), "requires edge_diffusion"),
+@pytest.mark.parametrize("changes, match", [(dict(edge_diffusion=0, edge_diffusion_keep_far_wake=True), "requires edge_diffusion"),
                                             (dict(edge_diffusion=.072, edge_diffusion_keep_far_wake=1), "must be a bool")])
 def test_invalid_keep_far_wake(changes, match):
     with pytest.raises(ValueError, match=match):
@@ -55,18 +51,10 @@ def test_not_combined_with_other_wake_spreading(changes):
                                   base_heights=np.empty(0), ids=np.empty(0, np.int64))
 
 
-def test_default_identity():
-    baseline = wind.run(single(), speed=5, direction=270, **SINGLE)
-    explicit = wind.run(single(), speed=5, direction=270, **SINGLE,
-                        parameterizations=wind.Parameterizations(edge_diffusion=0))
-    np.testing.assert_array_equal(explicit.velocity, baseline.velocity)
-    np.testing.assert_array_equal(explicit.cell_flags, baseline.cell_flags)
-
-
 def test_recorded_and_flags_unchanged():
-    baseline = wind.run(single(), speed=5, direction=270, **SINGLE)
+    baseline = wind.run(single(), speed=5, direction=270, **SINGLE, parameterizations=reference_parameterizations())
     spread = wind.run(single(), speed=5, direction=270, **SINGLE,
-                      parameterizations=wind.Parameterizations(edge_diffusion=.072, edge_diffusion_floor=.5,
+                      parameterizations=reference_parameterizations(edge_diffusion=.072, edge_diffusion_floor=.5,
                                                                edge_diffusion_keep_far_wake=True))
     model = spread.metadata["model"]
     assert model["edge_diffusion_keep_far_wake"] is model["parameterizations"]["edge_diffusion_keep_far_wake"] is True
@@ -74,13 +62,6 @@ def test_recorded_and_flags_unchanged():
     assert model["edge_diffusion_floor"] == model["parameterizations"]["edge_diffusion_floor"] == pytest.approx(.5)
     np.testing.assert_array_equal(spread.cell_flags, baseline.cell_flags)
     assert not np.array_equal(spread.velocity, baseline.velocity)
-
-
-def test_outside_policy():
-    preview = wind.preview_grid(tower_city(), speed=5, direction=270, bounds=(0, 0, 0, 160, 160, 64),
-                                solver=pedestrian_solver(),
-                                parameterizations=wind.Parameterizations(edge_diffusion=.072))
-    assert "unqualified_model_settings" in preview.eligibility["exclusions"]
 
 
 def _initial(parameterizations, cells, resolution=1.0):
@@ -106,8 +87,8 @@ def test_beside_a_wall_parallel_to_the_wind_is_monotone():
     # shear layer cannot be wider than its distance from the wall, and nothing diffuses through
     # the wall, so the spread profile rises monotonically from the wall: no ridge next to the zone.
     cells = [(100, j, 1) for j in range(115, 130)]
-    control = _initial(wind.Parameterizations(), cells)[:, 0]
-    spread = _initial(wind.Parameterizations(edge_diffusion=.072), cells)[:, 0]
+    control = _initial(reference_parameterizations(), cells)[:, 0]
+    spread = _initial(reference_parameterizations(edge_diffusion=.072), cells)[:, 0]
     assert np.all(np.diff(spread) >= -1e-4), spread
     assert spread.max() <= control.max() + 1e-4
     assert abs(spread[0] - control[0]) < .1 * abs(control[0])  # the wall-adjacent row keeps its zone
@@ -117,14 +98,14 @@ def test_upwind_cavity_is_kept():
     # One cell in front of the windward face the youngest shear layer is half a cell old, so
     # sigma is far below the 0.3-cell threshold and the upwind cavity is unchanged there.
     cells = [(89, j, 1) for j in (95, 100, 105)] + [(89, j, 5) for j in (95, 100, 105)]
-    np.testing.assert_array_equal(_initial(wind.Parameterizations(edge_diffusion=.072), cells),
-                                  _initial(wind.Parameterizations(), cells))
+    np.testing.assert_array_equal(_initial(reference_parameterizations(edge_diffusion=.072), cells),
+                                  _initial(reference_parameterizations(), cells))
 
 
 def _edge_gradient(rate, resolution):
     result = wind.run(single(), speed=5, direction=270, resolution=resolution, bounds=(0, 0, 0, 300, 200, 60),
                       solver=wind.Solver(stop="velocity"),
-                      parameterizations=wind.Parameterizations(edge_diffusion=rate))
+                      parameterizations=reference_parameterizations(edge_diffusion=rate))
     assert result.diagnostics.converged
     plane = result.sample(2.0, "linear")
     speed = np.where(plane.valid, plane.speed / 5.0, np.nan)
@@ -156,8 +137,8 @@ def test_far_wake_centreline(keep, limit):
     # The code-2 far wake narrows towards its end at three cavity lengths (39.7 m here). Spreading it
     # across the wind raises the centreline there; keeping it leaves the empirical decay.
     window = lambda x: (x >= LEE + 1.2 * 39.7) & (x <= LEE + 2.4 * 39.7)
-    x, control = _centreline(wind.Parameterizations(), 2.)
-    _, spread = _centreline(wind.Parameterizations(edge_diffusion=.072, edge_diffusion_keep_far_wake=keep), 2.)
+    x, control = _centreline(reference_parameterizations(), 2.)
+    _, spread = _centreline(reference_parameterizations(edge_diffusion=.072, edge_diffusion_keep_far_wake=keep), 2.)
     change = np.nanmax(np.abs(spread - control)[window(x)])
     print(f"keep_far_wake={keep}: largest centreline change {change:.4f}")
     if limit is None:

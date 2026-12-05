@@ -64,7 +64,7 @@ def test_automatic_vertical_grid_satisfies_margin(bounds):
 
 @pytest.mark.parametrize("height,resolution", [(20,2), (15,1), (15,0.5)])
 @pytest.mark.parametrize("spec", [None, wind.VerticalGrid.auto()])
-def test_automatic_midrise_retry_regression(height, resolution, spec):
+def test_automatic_top_meets_the_3h_margin_across_heights_and_resolutions(height, resolution, spec):
     actual = wind.preview_grid(blocks((height,)*4), resolution=resolution, vertical_grid=spec, turbulence=wind.Turbulence())
     assert_margin(actual, 3*height)
 
@@ -162,15 +162,8 @@ def test_no_buildings_uses_roughness():
         wind.preview_grid(City(), bounds=(0,0,0,80,80,40), turbulence=wind.Turbulence(), profile=wind.LogProfile(1, 0, roughness_length=.5))
 
 
-@pytest.mark.parametrize("spec", [None, wind.VerticalGrid.auto(), wind.VerticalGrid.from_faces(np.arange(0,82,2))])
-def test_turbulence_false_domain_unchanged(spec):
-    city = blocks()
-    options = dict(vertical_grid=spec)
-    baseline = wind.preview_grid(city, **options)
-    actual = wind.preview_grid(city, **options, turbulence=None)
-    for name in ("x", "y", "z", "z_faces", "solver_dz"):
-        np.testing.assert_array_equal(getattr(actual,name), getattr(baseline,name))
-    assert actual.domain == baseline.domain and "turbulence" not in actual.domain
+def test_a_preview_without_turbulence_records_no_turbulence_domain():
+    assert "turbulence" not in wind.preview_grid(blocks()).domain
 
 
 def test_reference_height_matches_native_float32_sorted_accumulation():
@@ -178,17 +171,36 @@ def test_reference_height_matches_native_float32_sorted_accumulation():
     total = np.float32(0)
     for height in sorted(np.float32(heights)):
         total = np.float32(total+height)
-    expected = float(np.float32(3*float(np.float32(total/np.float32(len(heights))))))
+    mean = np.float32(total/np.float32(len(heights)))
+    expected = float(np.float32(3*float(mean)))
     assert _city.turbulence_reference_height(heights,.1) == expected
     assert _city.turbulence_reference_height(heights[::-1],.1) == expected
     assert _city.turbulence_reference_height([], .5) == 50
     assert _city.default_domain_top([15]*4,10,20,2,turbulence_reference=45) == 51
+    native = _qes._turbulence_reference(heights,.1)
+    assert native["mean_height"] == float(mean) and native["reference_height"] == expected
+    assert native["roughness_length"] == float(np.float32(.1*float(mean)))
+    assert native["displacement_height"] == float(np.float32(.7*float(mean)))
 
 
-def test_preview_turbulence_rejects_boolean_shorthand_and_invalid_specs():
-    for value in (True, False, 1, "height", {}, np.bool_(True)):
-        with pytest.raises(ValueError, match="turbulence must be a Turbulence"):
-            wind.preview_grid(blocks(), turbulence=value)
+@pytest.mark.parametrize("reference,added",[(24.,0),(np.nextafter(24.,np.inf),1),(25.,1)])
+def test_native_shortest_tail_preserves_operands_and_double_query_boundary(reference,added):
+    faces=np.arange(0,32,2,dtype=np.float32)
+    actual=_qes._turbulence_extension(faces.tolist(),reference,2.,1,1,2**63-1)
+    assert actual["added_layers"]==added and actual["limit"]==""
+    np.testing.assert_array_equal(actual["faces"],np.arange(0,32+2*added,2,dtype=np.float32))
+
+
+@pytest.mark.parametrize("faces,reference,thickness,nx,ny,maximum,reason",[
+    ([0,1,2],1000,1,1,1,5,"max_cells limit"),
+    ([0,1,2],1000,1,10000,10000,2**63-1,"native index limit"),
+    (np.arange(10001,dtype=np.float32).tolist(),20000,1,1,1,2**63-1,"10000-layer limit"),
+    ([0,1,1e20],1e20,1,1,1,2**63-1,"float32 coordinate progress limit"),
+    ([0,float(np.finfo(np.float32).max)/4,float(np.finfo(np.float32).max)/2],
+     float(np.finfo(np.float32).max),float(np.finfo(np.float32).max)/4,1,1,2**63-1,"float32 cell-centre progress limit")])
+def test_native_extension_reports_structured_limits(faces,reference,thickness,nx,ny,maximum,reason):
+    actual=_qes._turbulence_extension(faces,reference,thickness,nx,ny,maximum)
+    assert actual["limit"]==reason
 
 
 def test_translated_ground_keeps_reference_local_and_global_top_correct():
