@@ -300,7 +300,7 @@ def assess_results(results, speeds, directions, criterion=NEN8100, *, height=Non
 
     ``speed="vector"`` (the default) assesses the magnitude of the mean velocity.
     ``speed="scalar"`` assesses the scalar speed sqrt(|u|² + 2k) of the spreading
-    wake (every result needs ``Parameterizations(wake=3)``), with the run's
+    wake or the tall-building zone (every result needs wake fields: the default model, or ``wake=3``), with the run's
     default inflow turbulence. It scales with the reference speed like the mean
     velocity. It already contains the turbulence, so it is not combined with GEM.
     Experimental: no comfort criterion is defined on it.
@@ -367,7 +367,7 @@ def _prepare_results(results, height, method, use_gem, peak_factor, gust_ratio, 
             raise ValueError("Nearest samples must share the same actual sampled height")
         if speed == "scalar":
             if sample.scalar_speed is None:
-                raise ValueError("speed='scalar' needs the spreading wake: run with Parameterizations(wake=3)")
+                raise ValueError("speed='scalar' needs wake fields: the default model, or Parameterizations(wake=3)")
             fields.append(np.array(sample.scalar_speed,dtype=np.float64,copy=True))
         else:
             fields.append(np.array(sample.speed,dtype=np.float64,copy=True))

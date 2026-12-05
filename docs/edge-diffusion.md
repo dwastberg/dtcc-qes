@@ -1,9 +1,13 @@
 # Edge diffusion of the empirical zones
 
-`wind.Parameterizations(edge_diffusion=0.072)`. Experimental and opt-in; the default `0.0` keeps
-the released behaviour bit for bit. A non-zero value is outside `pedestrian-v1`. It cannot be
-combined with `wake=3` (which has its own spreading far wake) or with `wake_blend` (which it
-replaces).
+Part of the default model package: with `wake=2`, `wind.Parameterizations()` resolves to
+`edge_diffusion=0.072` with `edge_diffusion_keep_far_wake=True` (see "Default model package" in
+[validation](validation.md)). `edge_diffusion=0` gives the earlier zones bit for bit. A non-zero value is
+outside `pedestrian-v1`. It cannot be combined with `wake=3` (which has its own spreading far wake) or
+with `wake_blend` (which it replaces); with either, the default resolves to 0.
+
+On held-out AIJ Case A it lowers the hit rate of turbulence k at 2 m from 0.081 to 0.043, a row on which
+the model has no skill with or without it; this caveat was accepted with the package.
 
 ## What it changes
 
@@ -45,7 +49,8 @@ O(σ / dx) per face.
 
 ## Canyon end fade
 
-`wind.Parameterizations(canyon_end_fade=True)`, experimental and opt-in, needs `street_canyon=1`.
+`wind.Parameterizations(canyon_end_fade=True)`, experimental and opt-in, needs `street_canyon=1`. It is not
+part of the default package: on the full AIJ campaign it harms held-out Case C (1H, R −0.05 at 1 m).
 
 The street-canyon zone works ray by ray from each lee face. Where a ray meets another building
 within the cavity length it overwrites every face with along-canyon flow plus a cross vortex

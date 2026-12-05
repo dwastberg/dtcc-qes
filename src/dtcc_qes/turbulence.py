@@ -20,16 +20,17 @@ NUMERICS_VERSION = "dtcc-qes-turbulence-v4"
 class Turbulence:
     """Algebraic turbulence model; height is the provisional default.
 
-    Set ``horizontal_gradient="fixed_8m"`` for an 8 m horizontal derivative
-    span when screening gusts. Where a wall blocks the centred span, each axis
+    ``horizontal_gradient`` defaults to ``"fixed_8m"``: an 8 m horizontal
+    derivative span. Where a wall blocks the centred span, each axis
     differences one-sided into the fluid over the clear run, at most 8 m and
     at least 4 m, so a stair-step wall does not raise the gust estimate as the
     grid is refined. Shorter runs and grids coarser than 4 m fall back to the
-    local derivative. Mean velocities are unaffected.
-
-    Both methods passed native safety/correctness checks. See the numerical
-    benchmark report for measured costs and sensitivity. Pedestrian-gust
-    validation against observations remains outstanding.
+    local derivative. Mean velocities are unaffected. On the AIJ cases it
+    improves the turbulence-inclusive speed sqrt(|U|² + 2k) against the cell-size
+    derivative (``"local"``, the default of earlier releases) with no harm at 1 m or
+    2 m (``docs/validation.md``, "Default model package"). A stored dataset request
+    from an earlier release records the local numerics version, so it is refused
+    and must be re-created rather than silently changing method.
 
     Two options make the approach-flow turbulence consistent with the inflow
     (experimental). Both are off by default, and
@@ -58,7 +59,7 @@ class Turbulence:
     mixing_length: Literal["height", "wall_distance"] = "height"
     mixing_length_bound: float | None = None
     inflow_tke: float | tuple | None = None
-    horizontal_gradient: HorizontalGradient = "local"
+    horizontal_gradient: HorizontalGradient = "fixed_8m"
 
     def __post_init__(self):
         if self.horizontal_gradient not in ("local", "fixed_8m"):
@@ -85,9 +86,7 @@ class Turbulence:
         return NUMERICS_VERSION
 
     def to_dict(self):
-        out = dict(schema_version=1, mixing_length=self.mixing_length)
-        if self.horizontal_gradient != "local":
-            out["horizontal_gradient"] = self.horizontal_gradient
+        out = dict(schema_version=1, mixing_length=self.mixing_length, horizontal_gradient=self.horizontal_gradient)
         if self.mixing_length_bound is not None:
             out["mixing_length_bound"] = self.mixing_length_bound
         if self.inflow_tke is not None:

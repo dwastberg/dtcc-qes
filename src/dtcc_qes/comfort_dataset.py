@@ -45,7 +45,7 @@ class QESWindComfortArgs(DatasetBaseArgs):
     years: tuple[int, int] | None = Argument(None, description="Alternative inclusive calendar-year pair; conflicts with start/end.")
     weather_source: Literal["smhi", "open_meteo"] = Argument("smhi", description="SMHI observations or explicit ERA5 reanalysis selection; no fallback.")
     exposure: Literal["open", "suburban", "urban"] = "open"
-    gust_gradient: HorizontalGradient = Argument("local", description="Horizontal QES-Turb derivative for gust criteria: local or 8 m span.")
+    gust_gradient: HorizontalGradient = Argument("fixed_8m", description="Horizontal QES-Turb derivative for gust criteria: 8 m span (default) or local.")
     policy_version: str = POLICY_VERSION
 
     @model_validator(mode="after")
@@ -148,10 +148,10 @@ class QESWindComfortDataset(SolvedDataset):
                 _add_local_comparison(result, assessment, local)
                 local_reference = dict(gem=_plain(local.metadata["gem"]), directions=local_runs, preparation=local_setup)
             else:
-                with wind._prepared_model(geometry, domain, profile, solver, vertical, wind.Turbulence(), "allow_estimated",
+                with wind._prepared_model(geometry, domain, profile, solver, vertical, wind.Turbulence(horizontal_gradient="local"), "allow_estimated",
                                           time.perf_counter(), 0.) as local_model:
                     local, local_points, _, local_runs, local_warnings, local_setup = _directional_assessment(
-                        local_model, profile, wind.Turbulence(), xy, ground, criterion, climate, preparation
+                        local_model, profile, wind.Turbulence(horizontal_gradient="local"), xy, ground, criterion, climate, preparation
                     )
                 if not np.array_equal(points, local_points):
                     raise ValueError("Local and fixed-span assessment grids differ")
@@ -383,7 +383,7 @@ def _directional_assessment_fast(model, profile, turbulence, xy, ground, criteri
     fields, gems, local_gems, runs, local_runs = [], [], [], [], []
     solver_warnings = []
     domain_bounds = None
-    local_spec = wind.Turbulence() if also_local else None
+    local_spec = wind.Turbulence(horizontal_gradient="local") if also_local else None
     for index, (direction, item) in enumerate(zip(DIRECTIONS, results)):
         logger.info("Wind comfort direction %d/%d: %g degrees", index+1, len(DIRECTIONS), direction)
         speeds, gem, local_gem, run_record, diagnostics, deferred_warnings, first_meta = item

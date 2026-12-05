@@ -161,6 +161,10 @@ reference. Arbitrary jets/shear may conflict with its log-law conversion.
 Uncomputed floats and unusable derived statistics remain NaN; raw invalid
 stress tensors are retained. Vertical sampling interpolates the six stress
 components before streamwise projection and preserves invalid contributors.
+The horizontal velocity gradient defaults to `horizontal_gradient="fixed_8m"`, an
+8 m span that differences one-sided into the open air at walls, so stair-step walls
+do not raise k as the grid is refined; `"local"` is the cell-size derivative of
+earlier releases. Mean velocities are the same with either.
 
 By default the approach-flow k comes only from local shear. It is too low near the ground for wind-tunnel
 inflows, and it grows without bound aloft for non-log profiles; `metadata["turbulence"]["caveats"]` says
@@ -180,7 +184,7 @@ consistent = wind.Turbulence(mixing_length_bound=36.0,           # λ in metres,
 ## Building parameterizations
 
 ```python
-tall = wind.Parameterizations(high_rise=1)  # QES codes; defaults reproduce earlier runs.
+tall = wind.Parameterizations(high_rise=1)  # QES codes on top of the default package.
 studied = wind.run(city, profile, bounds=bounds, parameterizations=tall)
 recorded = wind.Parameterizations.from_dict(studied.metadata["model"]["parameterizations"])
 ```
@@ -192,8 +196,19 @@ The empirical building models set the initial field before mass correction:
 twice as tall as their effective length) and `sidewall` (0/1). Rooftop,
 street-canyon and sidewall models need `wake > 0`. `wall_roughness` (m) is the
 z0 of the sidewall and street-canyon log laws; QES-Turb's wall model uses the
-profile's ground roughness instead. The defaults are the only settings
-`pedestrian-v1` qualifies; others report `unqualified_model_settings`.
+profile's ground roughness instead.
+
+With the default `wake=2` four further settings resolve to a validated default package
+that selects itself from the buildings, so there is nothing to choose for a given city:
+the tall-building zone (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`,
+`edge_diffusion_keep_far_wake=True`) and the district background
+(`district_background=True`), together with the 8 m turbulence gradient. With another
+wake code or `wake_blend` they resolve to off. The package was judged on the full AIJ
+campaign: no harm on any case, and a clear gain on the development cases; two accepted
+caveats are listed in [validation](docs/validation.md#default-model-package).
+`tall_buildings=0, edge_diffusion=0, district_background=False` gives the model of
+earlier releases, the only one `pedestrian-v1` qualifies; others report
+`unqualified_model_settings`.
 `metadata["model"]` keeps the native flag names and the versioned payload.
 QES's street-intersection model is not implemented and is not offered. The
 dataset interface uses the defaults.
@@ -213,20 +228,26 @@ across the wind and tapers their downstream transitions. Positive values require
 estimate. It missed the prespecified comfort-map and wind-tunnel accuracy gates.
 Use the default `wake_blend=0` for comfort maps.
 
-`edge_diffusion` (experimental, range 0–0.5) spreads the edges of every zone like
+`edge_diffusion` (default 0.072 with `wake=2`, range 0–0.5) spreads the edges of every zone like
 a shear layer whose width grows with the distance from the building that started
 it (σ = rate × age), and stops at buildings. It cannot be combined with `wake=3`
 or `wake_blend`; `edge_diffusion_floor` sets a minimum width in cells. At 0.072
 it smooths open-ground steps and makes far-wake edges grid-independent;
-`edge_diffusion_keep_far_wake=True` keeps the empirical far-wake centreline. On
-the AIJ cases it is neutral to slightly better. It misses some of its predeclared
-gates, so use the default 0 for comfort maps. See [edge diffusion](docs/edge-diffusion.md).
+`edge_diffusion_keep_far_wake=True` (the default with it) keeps the empirical
+far-wake centreline. See [edge diffusion](docs/edge-diffusion.md).
+
+`district_background` (default on with `wake=2`) slows the initial wind below
+1.8 times the mean building height where a 200 m neighbourhood is dense (frontal
+area index above 0.2); sparse districts are bitwise unchanged. Its roughness was
+chosen on AIJ Case E and no validation case lies inside its transition band. See
+[the district background](docs/district-background.md).
 
 `canyon_end_fade=True` (experimental, needs `street_canyon=1`) fades the
 street-canyon zone into the field it replaced where the canyon ends in open air,
 over half the canyon width. Together with edge diffusion it removes most of the
 open-ground steps between zones on the demo city. It misses its AIJ Case D
-criteria by one or two observations, so it stays opt-in.
+criteria by one or two observations and harms held-out Case C on the full campaign,
+so it stays opt-in.
 
 `angle_fade` (degrees; experimental, opt-in; default 0) replaces the on/off
 test of the sidewall zone and the upwind cavity at 10° from alignment by a
@@ -234,12 +255,12 @@ weight that fades over 10 ± `angle_fade` degrees. `2.5` halves the largest
 step of the field between neighbouring wind directions. See
 [the angle fade](docs/angle-fade.md).
 
-`tall_buildings=1` (experimental, opt-in; needs `wake=3`) combines far-wake
-deficits by the root sum of squares and adds a zone of faster air around a
-building much taller than its neighbours, from published speed ratios. It is
-a model of `result.scalar_speed()`; the mean flow direction near a tall
-building is not reliable with it, and heights must be full-scale metres. See
-[tall buildings](docs/tall-buildings.md).
+`tall_buildings=1` (default with `wake=2`; opt-in with `wake=3`) adds a
+zone of faster air around a building much taller than its neighbours, from
+published speed ratios; with `wake=3` it also combines far-wake deficits by the
+root sum of squares. It is a model of `result.scalar_speed()`; the mean flow
+direction near a tall building is not reliable with it, and heights must be
+full-scale metres. See [tall buildings](docs/tall-buildings.md).
 
 ## Solver
 

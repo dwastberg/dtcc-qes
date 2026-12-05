@@ -10,6 +10,15 @@ from ._validation import construct, integer, real, versioned_mapping
 # (model_inputs.cpp). Field names map to the native ``<name>_flag`` settings.
 _FLAG_MAXIMA = dict(rooftop=2, upwind_cavity=3, street_canyon=1, wake=3, high_rise=1, sidewall=1, tall_buildings=1)
 
+# The default package (CASE_D_PLAN.md sections 12-13, validated with wake=2 on AIJ Cases A-E): the settings
+# left as None resolve to these with wake=2 and to off otherwise. Each part selects itself from the
+# buildings: the tall-building zone acts only beside buildings much taller than their neighbours, the
+# district background only where the frontal area index exceeds 0.2.
+_PACKAGE = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
+_OFF = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=False, district_background=False)
+# What a payload without these fields meant when it was written: these settings did not exist or were off.
+_ABSENT = dict(_OFF, canyon_end_fade=False, edge_diffusion_floor=0.0)
+
 
 @dataclass(frozen=True)
 class Parameterizations:
@@ -23,9 +32,18 @@ class Parameterizations:
     roughness length in metres. Rooftop, street-canyon and sidewall models use
     the wake geometry, so they require ``wake > 0``.
 
-    The defaults are the QES-Winds defaults used by every run before this
-    setting existed, and the only values ``pedestrian-v1`` qualifies: any other
-    value makes an adaptive run ``unqualified_model_settings``. QES's street
+    The zone codes default to the QES-Winds defaults. On top of them, with the
+    default ``wake=2``, four settings left at ``None`` resolve to the validated
+    default package: ``tall_buildings=1``, ``edge_diffusion=0.072`` with
+    ``edge_diffusion_keep_far_wake=True``, and ``district_background=True``
+    (``docs/validation.md``, "Default model package"). Each part selects itself
+    from the buildings, so there is nothing to choose for a given city. With any
+    other wake code (or with ``wake_blend``) they resolve to off, the
+    combinations the package was not validated with. Set them explicitly to
+    override; ``tall_buildings=0, edge_diffusion=0, district_background=False``
+    gives the QES-Winds model of earlier releases. ``pedestrian-v1`` qualifies only
+    that earlier model, so the package makes an adaptive run
+    ``unqualified_model_settings`` until the policy is re-qualified. QES's street
     intersection model is not implemented, so it is not offered.
 
     ``wake=3`` keeps the code-2 cavity but replaces its far wake: each
@@ -40,13 +58,13 @@ class Parameterizations:
     original zones. The primary experimental value 0.072 is motivated by the
     plane mixing-layer growth measured by Brown and Roshko (1974).
 
-    ``edge_diffusion`` (experimental) spreads the hard edges of every zone like a
+    ``edge_diffusion`` (default 0.072 with ``wake=2``) spreads the hard edges of every zone like a
     shear layer. After all zones are written, the change they made to each layer's
     horizontal wind is spread by a Gaussian of width ``edge_diffusion`` times the
     distance along the wind to the nearest building, up- or downstream, at most
     150 m. Spreading stops at buildings, so the field next to a wall is kept. The
-    primary experimental value 0.072 is the plane mixing-layer growth measured by
-    Brown and Roshko (1974). ``edge_diffusion_floor`` (cells, at most 1) keeps a
+    default 0.072 is the plane mixing-layer growth measured by Brown and Roshko
+    (1974). ``edge_diffusion_floor`` (cells, at most 1) keeps a
     minimum width that vanishes under refinement. Zero keeps the original
     zones. ``edge_diffusion_keep_far_wake=True`` leaves the code-2 far wake's own
     lateral profile alone: no across-wind spread between two far-wake cells, so its
@@ -59,6 +77,15 @@ class Parameterizations:
     Without it the field steps from the canyon vortex straight back to the
     neighbouring wake. Cell flags are unchanged. See ``docs/edge-diffusion.md``.
 
+    ``district_background`` (default on with ``wake=2``) slows the initial wind inside
+    dense districts, where no building zone reaches: per neighbourhood (200 m)
+    the frontal area index lambda_f for the wind direction sets a weight that
+    rises from 0 at lambda_f = 0.2 to 1 at 0.3, and below 1.8 times the mean
+    building height the approach profile is blended towards an urban log law
+    (roughness 0.05 H). Sparse districts are unchanged. The roughness was chosen
+    on AIJ Case E and no validation case lies inside the lambda_f band; see
+    ``docs/district-background.md``.
+
     ``angle_fade`` (degrees, experimental) replaces the on/off test of the sidewall
     zone and the upwind cavity. QES applies both to a wall only within 10 degrees
     of its aligned direction, so a whole zone appears between two wind
@@ -66,16 +93,17 @@ class Parameterizations:
     degrees and fades to nothing at 10 + h. ``0`` keeps the switch; ``2.5`` is
     the validated value (``docs/angle-fade.md``). Cell flags keep the switch.
 
-    ``tall_buildings=1`` (experimental, needs ``wake=3``) adds two things that
-    belong together. Far-wake deficits combine by the root sum of squares
-    instead of the largest, so that weak wakes that overlap add up in a dense
-    fabric. And a building much taller than its neighbours gets a zone of
-    faster air near the ground beside it and reversed flow in front of it,
-    from published speed ratios; part of that rise is carried as turbulence
-    in ``result.wake.tke``. It is a model of the scalar speed
-    (``result.scalar_speed()``): the direction of the mean flow near a tall
-    building is not reliable. Heights must be full-scale metres. See
-    ``docs/tall-buildings.md``.
+    ``tall_buildings=1`` (default with ``wake=2``; opt-in with ``wake=3``) gives a
+    building much taller than its neighbours a zone of faster air near the
+    ground beside it and reversed flow in front of it, from published speed
+    ratios; part of that rise is carried as turbulence in ``result.wake.tke``.
+    With ``wake=3`` the far-wake deficits also combine by the root sum of
+    squares instead of the largest, so that weak wakes that overlap add up in
+    a dense fabric. With ``wake=2`` there is no deficit field: ``result.wake``
+    has a zero deficit and the zone's turbulence, and cavity cells are left
+    alone. It is a model of the scalar speed (``result.scalar_speed()``): the
+    direction of the mean flow near a tall building is not reliable. Heights
+    must be full-scale metres. See ``docs/tall-buildings.md``.
     """
 
     rooftop: int = 1
@@ -86,14 +114,16 @@ class Parameterizations:
     sidewall: int = 1
     wall_roughness: float = 0.001
     angle_fade: float = 0.0
-    tall_buildings: int = 0
+    tall_buildings: int | None = None
     wake_blend: float = 0.0
-    edge_diffusion: float = 0.0
+    edge_diffusion: float | None = None
     edge_diffusion_floor: float = 0.0
-    edge_diffusion_keep_far_wake: bool = False
+    edge_diffusion_keep_far_wake: bool | None = None
     canyon_end_fade: bool = False
+    district_background: bool | None = None
 
     def __post_init__(self):
+        self._resolve_package()
         for name, maximum in _FLAG_MAXIMA.items():
             object.__setattr__(self, name, integer(getattr(self, name), name, minimum=0, maximum=maximum))
         object.__setattr__(self, "wall_roughness",
@@ -129,17 +159,34 @@ class Parameterizations:
             raise ValueError("canyon_end_fade must be a bool")
         if self.canyon_end_fade and self.street_canyon != 1:
             raise ValueError("canyon_end_fade requires street_canyon=1")
-        if self.tall_buildings and self.wake != 3:
-            raise ValueError("tall_buildings requires wake=3")
+        if type(self.district_background) is not bool:
+            raise ValueError("district_background must be a bool")
+        if self.tall_buildings and self.wake not in (2, 3):
+            raise ValueError("tall_buildings requires wake=2 or wake=3")
         if self.wake == 0 and (self.rooftop or self.street_canyon or self.sidewall):
             raise ValueError("wake must be nonzero when rooftop, street_canyon or sidewall is enabled")
+
+    def _resolve_package(self):
+        """Settings left as None take the default package with wake=2 and off otherwise."""
+        package = self.wake == 2 and self.wake_blend == 0
+        for name in ("tall_buildings", "edge_diffusion", "district_background"):
+            if getattr(self, name) is None:
+                object.__setattr__(self, name, (_PACKAGE if package else _OFF)[name])
+        if self.edge_diffusion_keep_far_wake is None:
+            diffusion = self.edge_diffusion
+            on = package and not isinstance(diffusion, bool) and isinstance(diffusion, (int, float)) and diffusion > 0
+            object.__setattr__(self, "edge_diffusion_keep_far_wake", bool(on))
 
     def to_dict(self):
         return dict(schema_version=1, **asdict(self))
 
     @classmethod
     def from_dict(cls, payload):
-        return construct(cls, versioned_mapping(payload, "parameterizations"), "Invalid parameterizations fields")
+        """Read a payload as it was written: ``to_dict`` writes every field, so a package setting the
+        payload lacks predates it and was off (not the current default)."""
+        fields = versioned_mapping(payload, "parameterizations")
+        fields = {**{k: v for k, v in _ABSENT.items() if k not in fields}, **fields}
+        return construct(cls, fields, "Invalid parameterizations fields")
 
     def _apply(self, model):
         """Write these settings into a prepared native ModelSettings."""
@@ -152,6 +199,7 @@ class Parameterizations:
         model.edge_diffusion_floor = self.edge_diffusion_floor
         model.edge_diffusion_keep_far_wake = self.edge_diffusion_keep_far_wake
         model.canyon_end_fade = self.canyon_end_fade
+        model.district_background = self.district_background
 
     @classmethod
     def _from_model(cls, model):
@@ -160,4 +208,5 @@ class Parameterizations:
                    wall_roughness=model.wall_roughness, angle_fade=model.angle_fade, wake_blend=model.wake_blend,
                    edge_diffusion=model.edge_diffusion, edge_diffusion_floor=model.edge_diffusion_floor,
                    edge_diffusion_keep_far_wake=bool(model.edge_diffusion_keep_far_wake),
-                   canyon_end_fade=bool(model.canyon_end_fade))
+                   canyon_end_fade=bool(model.canyon_end_fade),
+                   district_background=bool(model.district_background))

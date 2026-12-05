@@ -12,6 +12,30 @@ Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca66299
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
+- **Default model package; changes default results.** With the default `wake=2`, `wind.Parameterizations()`
+  now resolves four settings to a package that selects itself from the buildings: the tall-building zone
+  (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True`) and the new
+  district background (`district_background=True`). With another wake code or `wake_blend` they resolve to off.
+  `wind.Turbulence()` and the comfort `gust_gradient` default to `horizontal_gradient="fixed_8m"`.
+  - Every prepared domain starts from the Python defaults, so `wind.run`, the `qes_wind` dataset and the
+    comfort assessment use the same model. The native `ModelSettings` defaults stay the QES-Winds ones.
+  - Default `wake=2` results carry wake fields (zero deficit, the zone's turbulence), so `scalar_speed()` and
+    `assess_results(speed="scalar")` work on them; `to_dtcc()` exports `wake_deficit` and `wake_tke`.
+  - Checked on the full AIJ campaign (92 runs, A–E at 2 m and 1 m) with the gates of `docs/validation.md`: no
+    harm on any case or windy tail, held-out A, B and C included; over D and E the hit rate of the mean speed
+    rises by 0.034–0.043 and of √(|U|² + 2k) by 0.076–0.079. Accepted caveats: the district background's
+    roughness was chosen on Case E and no case lies inside its λf band; held-out Case A turbulence k at 2 m loses
+    hit rate (0.081 → 0.043, from edge diffusion). On the demo city 19 % of the 1 m comfort map moves one class
+    calmer, unsafe cells fall from 0.28 % to 0.15 %, and the wall time rises by 14–26 %.
+  - `pedestrian-v1` qualifies only the earlier model, so the package makes adaptive runs
+    `unqualified_model_settings` until the policy is re-qualified.
+  - Payloads: `Parameterizations.to_dict()` writes every field, and `from_dict` reads a missing package setting
+    as off (it predates the setting). `Turbulence.to_dict()` now always writes `horizontal_gradient`; a stored
+    dataset request from an earlier release records the local numerics version and is refused rather than
+    switched.
+  - To keep the previous behaviour: `Parameterizations(tall_buildings=0, edge_diffusion=0,
+    district_background=False)` and `Turbulence(horizontal_gradient="local")` (`gust_gradient="local"` for the
+    comfort dataset). `validation/run_full_validation.py --reference-model` runs that model.
 - **Code cleanup for publication; no change to results.**
   - Python: shared validation, grid, sampling and dataset helpers replace duplicated code; result assembly
     moved from `wind.py` to `_assembly.py`; research-only solve path isolated in `_research.py`;
@@ -26,6 +50,13 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 - **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
   release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
   qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
+- **`tall_buildings=1` with the code-2 wake.** The tall-building zone (Reiter 2010 speed ratios, mean share 0.8, the
+  rest as turbulence) now also runs with `wake=2`, without the `wake=3` shelter rule. Code-2 cavity cells are left
+  alone, and the result carries zero-deficit wake fields with the zone's turbulence so `scalar_speed()` works.
+  `wake=2` without the option is bitwise unchanged. On AIJ Case D it closes the near-tower deficit at oblique winds
+  (bias −0.15 → −0.04 at 22.5°, −0.20 → −0.08 at 45°) and lifts D's hit rate 0.24 → 0.29 and R 0.43 → 0.52; it
+  overshoots at 0° and in Case E after construction, where the field is already too fast, and fails those
+  predeclared criteria (`docs/tall-buildings.md`). Experimental and opt-in. The native identity changes.
 - **Experimental `Parameterizations(canyon_end_fade=True)`.** The street-canyon zone is faded towards the field it
   replaced where it ends in open air, with the canyon vortex's own profile over half the canyon width, instead of
   stepping from roof-level vortex speed straight back to the neighbouring wake. Opt-in; the default is bitwise

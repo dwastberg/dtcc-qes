@@ -179,7 +179,8 @@ class TurbulenceFields:
 
 @dataclass(frozen=True)
 class WakeFields:
-    """Spreading-wake fields of wake code 3, float32 on (z, y, x) physical cells.
+    """Wake fields, float32 on (z, y, x) physical cells: the spreading wake of wake code 3, or, with
+    wake code 2 and ``tall_buildings=1``, a zero deficit and the tall-building zone's turbulence.
 
     ``deficit`` is D = max over buildings of the far-wake shape G, in [0, 1]:
     the fraction of the background horizontal wind each building's far wake
@@ -477,8 +478,10 @@ class WindResult:
     def scalar_speed(self, inflow_tke=None):
         """Scalar speed sqrt(|u|² + 2k) in float64 m/s on (z, y, x); NaN in solid cells.
 
-        Requires wake code 3. k = k_inflow(z) (1 - D)² + k_w: the inflow
-        turbulence, reduced inside far wakes, plus the wake turbulence. By default
+        Requires wake fields: wake code 3, or wake code 2 with ``tall_buildings=1``
+        (then D = 0 and k_w is the tall-building zone's turbulence). k = k_inflow(z)
+        (1 - D)² + k_w: the inflow turbulence, reduced inside far wakes, plus the
+        wake turbulence. By default
         k_inflow = 5.5 u*², with u* fitted to the inflow profile
         (``metadata["wake"]["inflow_tke"]``). ``inflow_tke`` overrides it: a
         number (m²/s²), a callable of height, or a (heights, values) pair
@@ -486,7 +489,7 @@ class WindResult:
         anemometer reads, not the mean vector's magnitude.
         """
         if self.wake is None:
-            raise ValueError("Result has no wake fields; run with Parameterizations(wake=3)")
+            raise ValueError("Result has no wake fields; run with the default Parameterizations, wake=3, or wake=2 with tall_buildings=1")
         inflow = _inflow_tke(self.metadata, np.asarray(self.z, dtype=np.float64), inflow_tke)[:, None, None]
         speed = _scalar_speed(self.velocity.astype(np.float64), self.wake.deficit.astype(np.float64),
                               self.wake.tke.astype(np.float64), inflow)

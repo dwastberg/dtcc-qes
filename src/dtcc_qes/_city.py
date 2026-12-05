@@ -13,6 +13,7 @@ from shapely.validation import explain_validity
 from dtcc_core.model import Building, BuildingPart, City, Surface, Terrain
 
 from . import _qes
+from .parameterizations import Parameterizations
 from ._grid import MAX_AXIS_CELLS, accumulation_tolerance, cell_centres, exceeds_index_limit
 from ._validation import real as number
 from .vertical_grid import effective_faces
@@ -494,6 +495,10 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     native_grid.nx, native_grid.ny, native_grid.nz = counts
     native_grid.cell_size, native_grid.max_cells = spacing, max_cells
     model = _qes.ModelSettings()
+    # The Python default model (with its default package), so every product built on a prepared domain
+    # (wind.run, the datasets, the comfort assessment) starts from it; wind.run then applies the caller's
+    # Parameterizations. The native defaults are the QES-Winds ones.
+    Parameterizations()._apply(model)
     model.roughness_length = roughness_length
     model.sensor_x = (min(5, nx - 1) + 0.5) * spacing
     model.sensor_y = (min(15, ny - 1) + 0.5) * spacing
