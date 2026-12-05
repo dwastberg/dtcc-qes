@@ -32,7 +32,7 @@ jobs:
           ctest --test-dir build/native --output-on-failure
       # After the native build: test_monitor.py compares the native monitor with the public sampler.
       - name: Package tests
-        run: uv run --frozen --no-sync pytest -W error -m "not archive"
+        run: uv run --frozen --no-sync pytest -W error
 
   package:
     runs-on: ubuntu-latest

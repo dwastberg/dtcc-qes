@@ -13,7 +13,6 @@ EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "data"
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "evidence: reads the qualification evidence in docs/data")
-    config.addinivalue_line("markers", "archive: tests a study tool or archived evidence, not the package")
 
 
 def pytest_collection_modifyitems(config, items):
