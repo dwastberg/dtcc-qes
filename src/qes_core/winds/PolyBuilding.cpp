@@ -114,11 +114,12 @@ void PolyBuilding::setPolyBuilding(WINDSGeneralData *WGD)
   for (std::size_t r=1; r<ringOffsets.size(); ++r) {
     if (ringOffsets[r]<=ringOffsets[r-1] || ringOffsets[r]-ringOffsets[r-1]<4)
       throw qes::InputError("Closed building rings need at least four vertices");
+    const auto begin = ringOffsets[r-1], end = ringOffsets[r];
+    if (polygonVertices[begin].x_poly != polygonVertices[end-1].x_poly
+        || polygonVertices[begin].y_poly != polygonVertices[end-1].y_poly)
+      throw qes::InputError("Building footprint must be closed");
   }
   const auto outerEnd = ringOffsets[1];
-  if (polygonVertices.front().x_poly != polygonVertices[outerEnd-1].x_poly
-      || polygonVertices.front().y_poly != polygonVertices[outerEnd-1].y_poly)
-    throw qes::InputError("Building footprint must be closed");
 
   updateMaskBounds();
 

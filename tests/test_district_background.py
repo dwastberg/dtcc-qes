@@ -54,3 +54,44 @@ def test_a_dense_district_is_slower_below_the_blending_height_only():
     np.testing.assert_allclose(on.velocity[high][far], off.velocity[high][far], rtol=0, atol=0.05)
     model_record = on.metadata["model"]
     assert model_record["district_background"] is model_record["parameterizations"]["district_background"] is True
+
+
+def test_courtyard_district_is_translation_invariant():
+    from shapely.geometry import Polygon, box as sbox
+    from fixtures.footprints import building as make_building, city as make_city
+
+    def build_district(shift_x):
+        buildings = []
+        idx = 0
+        # 11x11 dense grid (264 m extent) of 20x20 courtyard blocks (asymmetric 8x8 hole -> area 336 m^2,
+        # H=12 m) interspersed with taller 12x12 solid blocks (area 144 m^2, H=30 m), shifted along +x
+        # inside a fixed domain so local coordinates genuinely translate.
+        for j in range(11):
+            for i in range(11):
+                x0, y0 = shift_x + 40.0 + i * 24.0, 40.0 + j * 24.0
+                if (i + j) % 2 == 0:
+                    poly = Polygon(
+                        [(x0, y0), (x0 + 20, y0), (x0 + 20, y0 + 20), (x0, y0 + 20)],
+                        [[(x0 + 6, y0 + 10), (x0 + 14, y0 + 10), (x0 + 14, y0 + 18), (x0 + 6, y0 + 18)]],
+                    )
+                    buildings.append(make_building(f"c{idx}", poly, 12.0))
+                else:
+                    buildings.append(make_building(f"s{idx}", sbox(x0 + 4, y0 + 4, x0 + 16, y0 + 16), 30.0))
+                idx += 1
+        return make_city(*buildings)
+
+    bounds = (0, 0, 0, 560, 360, 80)
+    footprints = wind.Footprints(min_detail=0.01)
+    a = wind.run(build_district(0.0), speed=5.0, direction=270.0, resolution=4.0,
+                 bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=ON)
+    off = wind.run(build_district(0.0), speed=5.0, direction=270.0, resolution=4.0,
+                   bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=OFF)
+    b = wind.run(build_district(200.0), speed=5.0, direction=270.0, resolution=4.0,
+                 bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=ON)
+    # 200 m shift at 4 m resolution = 50 cells in x; compare the central district street layer.
+    patch_a = a.velocity[0, 30:60, 30:60]
+    patch_off = off.velocity[0, 30:60, 30:60]
+    patch_b = b.velocity[0, 30:60, 80:110]
+    assert float(np.max(np.abs(patch_a - patch_off))) > 0.5
+    np.testing.assert_allclose(patch_a, patch_b, rtol=0, atol=1e-5)
+

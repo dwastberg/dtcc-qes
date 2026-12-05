@@ -17,6 +17,7 @@
 // - Direction: reversed on the upwind axis, tangential around the building beside it.
 #include "WINDSGeneralData.h"
 #include "PolyBuilding.h"
+#include "PolygonRings.h"
 #include "../dtcc/api/wake_model.h"
 
 #include <algorithm>
@@ -43,24 +44,18 @@ double smoothstep(double t)
 
 struct Footprint
 {
-  std::vector<double> x, y;// closed ring: last vertex repeats the first
+  std::vector<double> x, y;// flattened closed rings: each ring repeats its first vertex
+  std::vector<std::size_t> ring_offsets;
   double area = 0, roof = 0, height = 0, base = 0, cx = 0, cy = 0;
   double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
 
   double distanceSq(double px, double py) const// 0 inside
   {
-    bool inside = false;
-    double best2 = 1e60;
-    for (std::size_t i = 0; i + 1 < x.size(); i++) {
-      const double ax = x[i], ay = y[i], bx = x[i + 1], by = y[i + 1];
-      if ((ay > py) != (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax) inside = !inside;
-      const double ex = bx - ax, ey = by - ay, len2 = ex * ex + ey * ey;
-      const double t = len2 > 0 ? std::clamp(((px - ax) * ex + (py - ay) * ey) / len2, 0.0, 1.0) : 0.0;
-      const double dx = px - ax - t * ex, dy = py - ay - t * ey;
-      const double d2 = dx * dx + dy * dy;
-      if (d2 < best2) best2 = d2;
-    }
-    return inside ? 0.0 : best2;
+    return polygon_rings::distanceSqToRings(
+      x.size(), ring_offsets,
+      [&](std::size_t i) { return x[i]; },
+      [&](std::size_t i) { return y[i]; },
+      px, py);
   }
 
   double distance(double px, double py) const// 0 inside
@@ -101,8 +96,14 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
       if (vy > p.y1) p.y1 = vy;
     }
     if (p.x.size() < 4) continue;
-    for (std::size_t i = 0; i + 1 < p.x.size(); i++) p.area += 0.5 * (p.x[i] * p.y[i + 1] - p.x[i + 1] * p.y[i]);
-    p.area = std::abs(p.area);
+    p.ring_offsets = building->ringOffsets.size() >= 2
+      ? building->ringOffsets
+      : std::vector<std::size_t>{ 0, p.x.size() };
+    p.area = polygon_rings::footprintArea(
+      p.x.size(), p.ring_offsets,
+      [&](std::size_t i) { return p.x[i]; },
+      [&](std::size_t i) { return p.y[i]; });
+    if (!(p.area > 0.0)) continue;
     p.base = building->base_height;
     p.height = building->H;
     p.roof = p.base + p.height;
@@ -132,19 +133,17 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
       const Footprint &other = prints[m];
       if (aabbDistanceSq(tower, other) > max_gap_sq) continue;
       bool near = false;
-      for (std::size_t i = 0; i + 1 < other.x.size(); i++) {
-        if (tower.distanceSq(other.x[i], other.y[i]) <= max_gap_sq) {
-          near = true;
-          break;
+      polygon_rings::forEachRing(other.x.size(), other.ring_offsets, [&](std::size_t, std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; !near && i + 1 < end; i++) {
+          if (tower.distanceSq(other.x[i], other.y[i]) <= max_gap_sq) near = true;
         }
-      }
+      });
       if (!near) {
-        for (std::size_t i = 0; i + 1 < tower.x.size(); i++) {
-          if (other.distanceSq(tower.x[i], tower.y[i]) <= max_gap_sq) {
-            near = true;
-            break;
+        polygon_rings::forEachRing(tower.x.size(), tower.ring_offsets, [&](std::size_t, std::size_t begin, std::size_t end) {
+          for (std::size_t i = begin; !near && i + 1 < end; i++) {
+            if (other.distanceSq(tower.x[i], tower.y[i]) <= max_gap_sq) near = true;
           }
-        }
+        });
       }
       if (!near) continue;
       weighted += other.area * other.roof;
