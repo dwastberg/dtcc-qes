@@ -1,7 +1,8 @@
-"""Shared isolated loading of live tool modules in tests."""
+"""Shared isolated loading of live tool modules, and the native test build, in tests."""
 
 from functools import lru_cache
 import importlib.util
+import os
 from pathlib import Path
 import sys
 
@@ -22,3 +23,17 @@ def load_tool(name, path):
     finally:
         sys.path[:] = previous
     return module
+
+
+# The native test build (-DDTCC_QES_BUILD_TESTS=ON): DTCC_QES_NATIVE_BUILD, else the folder CI builds.
+NATIVE_BUILDS = ("build/native", "build/test")
+
+
+def native_executable(name):
+    """Path of a tests/native program, or None when no native test build has it."""
+    folders = [os.environ["DTCC_QES_NATIVE_BUILD"]] if "DTCC_QES_NATIVE_BUILD" in os.environ else NATIVE_BUILDS
+    for folder in folders:
+        path = ROOT / folder / name
+        if path.is_file():
+            return path
+    return None

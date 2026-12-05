@@ -70,8 +70,7 @@ loops; `SpreadingWake` is not derived from QES):
 - turbulence: `FixedSpan.h` (8 m horizontal derivative span), `LayerProfile.{h,cpp}`;
 - research canyon path (private, unqualified): `canyon_kernel.h`, `CanyonJoin.h`,
   `CanyonPreflight.h`, `CanyonRoofWriteTrace.h`, `CanyonRoofProtection.h`,
-  `CanyonRoofAudit.h`, `CanyonWAudit.h`, and the staged utilities
-  `PhysicalCanyonGeometry.h` and `PhysicalCanyonCoverage.h` (native tests only).
+  `CanyonRoofAudit.h` and `CanyonWAudit.h`.
 
 Plan and result documents named below (for example `SOLVER_STOP_RULE.md` or
 `WAKE_UPDATE_V2.md`) are internal records kept with the qualification evidence;

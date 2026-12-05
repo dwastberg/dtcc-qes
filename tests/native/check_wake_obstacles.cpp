@@ -63,38 +63,9 @@ static void check_source_shadow(double blocker_height)
     throw std::runtime_error("Low blocker terminates the source wake");
 }
 
-// Same transect and vertical faces as the solved-field Python reference.
-static double sharp_lateral_gradient(double spacing)
-{
-  GridConfig grid;
-  grid.cell_size = spacing;
-  grid.nx = grid.ny = static_cast<int>(200 / spacing);
-  grid.nz = 42;
-  grid.max_cells = 12000000;
-  grid.dz_layers.assign(24, 1.0);
-  grid.dz_layers.insert(grid.dz_layers.end(), 18, 2.0);
-  ModelInputs input(grid, ModelSettings{}, test_fixture::rectangle(90, 85, 20, 30, 20));
-  input.set_condition({5, 270, 10});
-  WINDSGeneralData wind(make_domain(input), input.buildings, input.parameterizations, input.inflow.site_z0);
-  wind.applyWindProfile(input.inflow);
-  wind.applyParametrizations();
-  double peak = 0;
-  for (int i = static_cast<int>(150 / spacing); i * spacing <= 170; ++i) {
-    for (int j = 1; j < grid.ny - 2; ++j) {
-      auto a = wind.domain.face(i, j, 2);
-      auto b = wind.domain.face(i, j + 1, 2);
-      peak = std::max(peak, std::abs(wind.u0[b] - wind.u0[a]) / spacing);
-    }
-  }
-  return peak;
-}
-
 int main(int argc,char**) try {
   bool enforce=argc==1;
-  const double coarse = sharp_lateral_gradient(1.0);
-  const double fine = sharp_lateral_gradient(0.5);
-  if (!(coarse > 0 && fine / coarse >= 1.6))
-    throw std::runtime_error("Sharp wake fixture lost its grid-dependent gradient");
+  // The sharp code-2 wake's grid-dependent lateral gradient: check_wake_blend, lateral_step_bounded_and_converges.
   check_source_shadow(48);
   check_source_shadow(4);
   for(auto scenario:{std::array<double,2>{4,150},{48,150},{4,120}}) {

@@ -42,11 +42,9 @@ branch, which holds `check_policy_compatibility.py` and the evidence in `docs/da
    cases, preflight, excluded profiles/precision/turbulence/thread teams,
    deterministic completed-work deadlines, and the full `pytest -W error` suite
    against both intended isolated packages.
-   With custom build directories, set `DTCC_QES_STUDY_EXECUTABLE`,
-   `DTCC_QES_MONITOR_EXECUTABLE` and `DTCC_QES_NATIVE_TEST` to that backend's
-   `vertical_grid_study`, `check_monitor` and `check_safety` executables. The
-   runner and physics checks default to siblings of `check_safety`. This ensures
-   native/Python integration tests execute instead of skipping absent defaults.
+   Python tests that run native programs (`check_monitor`) look in `build/native`
+   and `build/test`; with another build directory, set `DTCC_QES_NATIVE_BUILD` to
+   that backend's native test build, so they execute instead of skipping.
 5. Build an isolated sdist and a wheel from that sdist. Run
    `tools/check_artifacts.py` and `tools/wheel_runtime_smoke.py` against the
    installed wheel. `check_artifacts.py --evidence` also audits the qualification
