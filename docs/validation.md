@@ -88,8 +88,7 @@ The decision record with every arm and interval is `CASE_D_PLAN.md`, sections 12
 
 ## Qualification and validation records
 
-These are kept on the `develop` branch, with the study tools that produced them
-(tests of those tools carry the `archive` pytest marker):
+These are kept on the `develop` branch, with the study tools that produced them:
 
 - **Solver control and the `pedestrian-v1` policy** (stages S0–S9): stop rules,
   relaxation, monitoring and adaptive acceptance on urban benchmarks. The policy

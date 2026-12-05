@@ -8,7 +8,6 @@ from dtcc_qes import _qes
 from fixtures.cases import REFERENCE_DIR
 
 DIRECTORY = Path(os.environ.get("DTCC_QES_TURBULENCE_REFERENCE_DIR", REFERENCE_DIR / "turbulence"))
-UPSTREAM_REVISION = "dced7ec571487be7538eca17bfc25bb3262fb6d0"
 
 
 def physics_directory():

@@ -12,6 +12,11 @@ Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca66299
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
+- **Tests and repository; no change to results.**
+  - The embedded turbulence fixtures are regenerated and gate on the fields, not on the native identity.
+  - The suite has no duplicate, vacuous or misplaced tests, and no `archive` tests; CI builds and runs the
+    native tests before pytest, so the monitor parity tests run.
+  - The AIJ validation campaigns (`validation/`) and the native study probes are on `develop` only.
 - **Default model package; changes default results.** With the default `wake=2`, `wind.Parameterizations()`
   now resolves four settings to a package that selects itself from the buildings: the tall-building zone
   (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True`) and the new
