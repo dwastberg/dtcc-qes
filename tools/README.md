@@ -10,10 +10,10 @@ The tools distributed with the package build, test and release it:
 | `make_native_fixture.py` | Generates the native test fixture header at configure time. |
 | `make_reference.py`, `make_physics_reference.py` | Regenerate the reference fixtures in `tests/fixtures/reference`. |
 | `wheel_runtime_smoke.py` | Imports and runs an installed wheel outside the source tree. |
-| `vertical_grid_study.cpp`, `vertical_grid_diagnostics.*`, `solver_numerics_probe.cpp`, `solver_policy_study_json.h`, `solver_monitor_probe.cpp` | Native probes compiled by the CMake test build. |
 
 The study tools that ran the grid, precision, solver-control and benchmark
-studies, the validation experiment utilities and the evidence they produced are
-on the `develop` branch. `make_reference.py` builds pristine QES from the
+studies (including the native probes `vertical_grid_study`, `solver_numerics_probe`
+and `solver_monitor_probe`), the AIJ validation campaigns in `validation/` and the
+evidence they produced are on the `develop` branch. `make_reference.py` builds pristine QES from the
 `QES-Public` fork recorded in `src/qes_core/PROVENANCE.md`; on `main`, clone it
 and pass `--qes-source`.

@@ -223,6 +223,7 @@ __marimo__/
 # validation campaigns and qualification evidence.
 /experiments/
 /research/
+/validation/
 /openfoam/
 /QES-Public/
 /docs/data/

@@ -35,7 +35,7 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
     switched.
   - To keep the previous behaviour: `Parameterizations(tall_buildings=0, edge_diffusion=0,
     district_background=False)` and `Turbulence(horizontal_gradient="local")` (`gust_gradient="local"` for the
-    comfort dataset). `validation/run_full_validation.py --reference-model` runs that model.
+    comfort dataset). `validation/run_full_validation.py --reference-model` (on `develop`) runs that model.
 - **Code cleanup for publication; no change to results.**
   - Python: shared validation, grid, sampling and dataset helpers replace duplicated code; result assembly
     moved from `wind.py` to `_assembly.py`; research-only solve path isolated in `_research.py`;
