@@ -16,7 +16,8 @@ CURRENT_DOCS=["README.md","docs/wind-profiles.md","docs/wind-comfort.md","docs/w
 
 
 @pytest.mark.parametrize("document",CURRENT_DOCS)
-def test_current_python_snippets(document,fetched,caplog,weather,monkeypatch):
+def test_current_python_snippets(document,fetched,caplog,weather,monkeypatch,tmp_path):
+    monkeypatch.chdir(tmp_path)  # snippets write their outputs (comfort.png) to the working directory
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
