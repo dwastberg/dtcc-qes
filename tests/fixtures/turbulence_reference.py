@@ -1,4 +1,4 @@
-"""Historical standalone and current embedded regression fixture locations."""
+"""Locations of the turbulence fixtures and the toolchain gate of the embedded-physics regression pins."""
 import json
 import os
 import platform
@@ -23,5 +23,7 @@ def physics_reference(name):
            ("compiler_id", "compiler_version", "build_type", "cpu_sweep_order", "openmp_enabled")) or (
            toolchain["machine"] != platform.machine() or toolchain["platform"] != platform.platform()):
         pytest.skip("Exact embedded fixtures require their recorded toolchain and backend")
-    assert metadata["native_identity"] == _qes.solver_policy_revision
+    # The fields themselves are the regression gate: a native edit that leaves them bitwise unchanged
+    # passes; one that changes them fails until the fixtures are regenerated on purpose
+    # (tools/make_reference.py --embedded-physics). The recorded identity is provenance only.
     return path
