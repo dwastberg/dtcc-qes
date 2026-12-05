@@ -83,22 +83,56 @@ SpreadingWake::SpreadingWake(const SpreadingWakeFootprint &footprint, const qes:
   while (k1_ < nz - 2 && domain.z[k1_] < z_top) k1_++;
 }
 
+namespace {
+inline double fast_erf(double x) noexcept
+{
+  // Abramowitz & Stegun 7.1.27: all coefficients positive => strictly odd and
+  // monotonically non-decreasing in IEEE-754 double; max error <= 3e-7;
+  // saturates smoothly to +-1.0 well before |x| = 8.0.
+  const double ax = std::abs(x);
+  if (ax >= 8.0) return std::copysign(1.0, x);
+  constexpr double a1 = 0.0705230784;
+  constexpr double a2 = 0.0422820123;
+  constexpr double a3 = 0.0092705272;
+  constexpr double a4 = 0.0001520143;
+  constexpr double a5 = 0.0002765672;
+  constexpr double a6 = 0.0000430638;
+  const double p = 1.0 + ax * (a1 + ax * (a2 + ax * (a3 + ax * (a4 + ax * (a5 + ax * a6)))));
+  double p2 = p * p;
+  p2 *= p2;
+  p2 *= p2;
+  p2 *= p2; // p^16
+  return std::copysign(1.0 - 1.0 / p2, x);
+}
+} // namespace
+
+double SpreadingWake::acrossInv(double y, double inv_r2_sigma) const
+{
+  const double a = y1_ - bubble_, b = y2_ + bubble_;
+  return std::max(0.0, 0.5 * (fast_erf((y - a) * inv_r2_sigma) - fast_erf((y - b) * inv_r2_sigma)));
+}
+
 double SpreadingWake::across(double y, double sigma) const
 {
   static const double r2 = std::sqrt(2.0);
-  const double a = y1_ - bubble_, b = y2_ + bubble_;
-  return 0.5 * (std::erf((y - a) / (r2 * sigma)) - std::erf((y - b) / (r2 * sigma)));
+  return acrossInv(y, 1.0 / (r2 * sigma));
+}
+
+double SpreadingWake::verticalInv(double z, double inv_r2_sigma) const
+{
+  const double a = std::max(base_ - (base_ > 0 ? bubble_ : 0.0), 0.0), b = top_ + bubble_;
+  // On the ground (a = 0) the image terms erf(z) and erf(-z) cancel exactly,
+  // which halves the cost of the hottest expression (W1d).
+  if (a == 0.0)
+    return std::max(0.0, 0.5 * (fast_erf((b + z) * inv_r2_sigma) + fast_erf((b - z) * inv_r2_sigma)));
+  return std::max(0.0, 0.5 * (fast_erf((z - a) * inv_r2_sigma) - fast_erf((z - b) * inv_r2_sigma)
+                            + fast_erf((-z - a) * inv_r2_sigma) - fast_erf((-z - b) * inv_r2_sigma)));
 }
 
 double SpreadingWake::vertical(double z, double sigma) const
 {
   static const double r2 = std::sqrt(2.0);
-  const double a = std::max(base_ - (base_ > 0 ? bubble_ : 0.0), 0.0), b = top_ + bubble_;
-  // On the ground (a = 0) the image terms erf(z) and erf(-z) cancel exactly,
-  // which halves the cost of the hottest expression (W1d).
-  if (a == 0) return 0.5 * (std::erf((b + z) / (r2 * sigma)) + std::erf((b - z) / (r2 * sigma)));
-  return 0.5 * (std::erf((z - a) / (r2 * sigma)) - std::erf((z - b) / (r2 * sigma))
-                + std::erf((-z - a) / (r2 * sigma)) - std::erf((-z - b) / (r2 * sigma)));
+  return verticalInv(z, 1.0 / (r2 * sigma));
 }
 
 double SpreadingWake::column(double gx, double gy, double &sigma) const
@@ -133,40 +167,82 @@ float SpreadingWake::point(int component, int i, int j, int k) const
   if (g < SpreadingWakeModel::skip) return 0.0f;
   const double z = domain_.z[k];
   if (z > top_ + bubble_ + SpreadingWakeModel::layer_cut * sigma) return 0.0f;
-  return float(std::min(g * vertical(z, sigma), 1.0));
+  static const double r2 = std::sqrt(2.0);
+  return float(std::min(g * verticalInv(z, 1.0 / (r2 * sigma)), 1.0));
 }
 
 void SpreadingWake::accumulate(double roof_speed2, std::vector<float> &deficit_u, std::vector<float> &deficit_v,
                                std::vector<float> &roof_speed2_u, bool root_sum_squares) const
 {
-  if (!active_) return;
+  if (!active_ || i1_ < i0_ || j1_ < j0_ || k1_ < 1) return;
   const double dx = domain_.dx(), dy = domain_.dy();
+  static const double r2 = std::sqrt(2.0);
+  const int ni = i1_ - i0_ + 1;
   // Deficits combine by the largest (wake code 3 as released) or, with the tall-building option, by the
   // root sum of squares, so that weak wakes that overlap add up. The roof-speed field keeps the largest.
   auto combine = [root_sum_squares](float before, float g) {
     return root_sum_squares ? std::min(1.0f, std::sqrt(before * before + g * g)) : std::max(before, g);
   };
-#pragma omp parallel for schedule(dynamic, 4)
-  for (int j = j0_; j <= j1_; j++) {
-    for (int i = i0_; i <= i1_; i++) {
-      double sigma_u = 0, sigma_v = 0;
-      const double gu = column(i * dx, (j + 0.5) * dy, sigma_u);
-      const double gv = column((i + 0.5) * dx, j * dy, sigma_v);
-      if (gu < SpreadingWakeModel::skip && gv < SpreadingWakeModel::skip) continue;
-      // Each column ends where Fz has fallen below 1e-9: z > z_c + 6 sigma(x).
-      const double top_u = gu >= SpreadingWakeModel::skip ? top_ + bubble_ + SpreadingWakeModel::layer_cut * sigma_u : -1;
-      const double top_v = gv >= SpreadingWakeModel::skip ? top_ + bubble_ + SpreadingWakeModel::layer_cut * sigma_v : -1;
+#pragma omp parallel
+  {
+    std::vector<double> gu_row(ni), gv_row(ni);
+    std::vector<double> inv_u_row(ni), inv_v_row(ni);
+    std::vector<double> top_u_row(ni), top_v_row(ni);
+
+#pragma omp for schedule(dynamic, 4)
+    for (int j = j0_; j <= j1_; j++) {
+      int active_i_min = i1_ + 1;
+      int active_i_max = i0_ - 1;
+      double max_top_j = -1.0;
+      const double y_u = (j + 0.5) * dy;
+      const double y_v = j * dy;
+      for (int i = i0_; i <= i1_; i++) {
+        const int ii = i - i0_;
+        double sigma_u = 0.0, sigma_v = 0.0;
+        const double gu = column(i * dx, y_u, sigma_u);
+        const double gv = column((i + 0.5) * dx, y_v, sigma_v);
+        if (gu >= SpreadingWakeModel::skip) {
+          gu_row[ii] = gu;
+          inv_u_row[ii] = 1.0 / (r2 * sigma_u);
+          const double tu = top_ + bubble_ + SpreadingWakeModel::layer_cut * sigma_u;
+          top_u_row[ii] = tu;
+          if (tu > max_top_j) max_top_j = tu;
+          if (i < active_i_min) active_i_min = i;
+          active_i_max = i;
+        } else {
+          top_u_row[ii] = -1.0;
+        }
+        if (gv >= SpreadingWakeModel::skip) {
+          gv_row[ii] = gv;
+          inv_v_row[ii] = 1.0 / (r2 * sigma_v);
+          const double tv = top_ + bubble_ + SpreadingWakeModel::layer_cut * sigma_v;
+          top_v_row[ii] = tv;
+          if (tv > max_top_j) max_top_j = tv;
+          if (i < active_i_min) active_i_min = i;
+          active_i_max = i;
+        } else {
+          top_v_row[ii] = -1.0;
+        }
+      }
+      if (active_i_min > active_i_max) continue;
+
       for (int k = 1; k <= k1_; k++) {
         const double z = domain_.z[k];
-        if (z > top_u && z > top_v) break;
-        const long f = domain_.face(i, j, k);
-        if (z <= top_u) {
-          const double g = std::min(gu * vertical(z, sigma_u), 1.0);
-          deficit_u[f] = combine(deficit_u[f], float(g));
-          roof_speed2_u[f] = std::max(roof_speed2_u[f], float(roof_speed2 * g));
+        if (z > max_top_j) break;
+        const long f_base = domain_.face(0, j, k);
+        for (int i = active_i_min; i <= active_i_max; i++) {
+          const int ii = i - i0_;
+          const long f = f_base + i;
+          if (z <= top_u_row[ii]) {
+            const double g = std::min(gu_row[ii] * verticalInv(z, inv_u_row[ii]), 1.0);
+            deficit_u[f] = combine(deficit_u[f], float(g));
+            roof_speed2_u[f] = std::max(roof_speed2_u[f], float(roof_speed2 * g));
+          }
+          if (z <= top_v_row[ii]) {
+            const double g = std::min(gv_row[ii] * verticalInv(z, inv_v_row[ii]), 1.0);
+            deficit_v[f] = combine(deficit_v[f], float(g));
+          }
         }
-        if (z <= top_v)
-          deficit_v[f] = combine(deficit_v[f], float(std::min(gv * vertical(z, sigma_v), 1.0)));
       }
     }
   }

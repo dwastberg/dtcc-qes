@@ -18,14 +18,16 @@ The score table puts the development cases (D, E) and the held-out cases (A, B, 
 in separate blocks, with R, slope and bias beside every hit rate and reference
 models beside the thermistor comparisons (TRANSPORT_FIELD_PLAN.md, P0).
 
+By default it runs the shipped model: the default parameterization package (``PRODUCT``) and the
+fixed_8m turbulence gradient. ``--reference-model`` runs the model of earlier releases, the control of
+the comparison scripts (``aij.runspec.REFERENCE_PARAMETERIZATIONS``, local gradient).
+
 ``--fast`` runs 22 of the 2 m runs (all A/B/C/D, ``FAST_E_LABELS`` for E) and writes to
 validation/output/fast/. Its scores track changes of the full set, but differ
 from the full set's own scores, so compare a fast run with an earlier fast run.
 """
 
 import argparse
-import subprocess
-from dataclasses import replace
 import sys
 import time
 import warnings
@@ -37,9 +39,8 @@ from matplotlib.colors import TwoSlopeNorm
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
-from archive_results import archive_results
 from aij import campaigns, case_ab, case_c, case_d, case_e, cityutil, compare, metrics, report, runner, tables
-from aij import turbulence_check
+from aij import runspec, turbulence_check
 from aij.execution import execute
 from aij.conventions import AB_LABEL, C_ANGLES, C_STATES, D_LABELS
 from aij.report import BUILDING, DIVERGING, GRID, INK, INK_SECONDARY, MISSING, SERIES, SURFACE
@@ -48,8 +49,6 @@ import matplotlib.pyplot as plt  # after aij.report, which selects the Agg backe
 
 VALIDATION = Path(__file__).resolve().parent
 RUNS = VALIDATION / "output" / "runs"
-OUTPUT = VALIDATION / "output" / "full"
-FAST_OUTPUT = VALIDATION / "output" / "fast"
 RESOLUTIONS = (2.0, 1.0)  # m, coarse to fine; the maps use the finest
 # --fast: Cases A, B and D at 2 m, and Case E at the four diagonal directions in both states. Over the 32
 # stored 2 m perturbations of Case E (the sensitivity and tuning-screen variants), these four tracked the
@@ -87,12 +86,22 @@ FETCH_POOLS = (("D thermistor |U|", "D", ("D-thermistor-K",)),
 MIN_STRATUM = 10  # points a location class needs to be named among the weakest
 
 
-def specs(resolution: float, fast: bool = False, turbulence_inflow: bool = False, wake_blend: float = 0.0) -> list:
-    options = dict(parameterizations={"wake": 2, "wake_blend": wake_blend})
+BASE_PARAMETERIZATIONS = {"wake": 2, "wake_blend": 0.0}
+# The shipped default model (CASE_D_PLAN.md section 13): this package with the fixed_8m turbulence gradient,
+# what run_full_validation.py runs without --reference-model. Settings are relative to
+# runspec.REFERENCE_PARAMETERIZATIONS, the model of earlier releases and the control of every comparison script.
+PRODUCT = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
+PRODUCT_GRADIENT = "fixed_8m"
+# Settings checked in every record: always for these, and for any other setting the spec changes.
+VERIFIED = ("wake", "wake_blend")
+
+
+def specs(resolution: float, fast: bool = False, parameterizations: dict | None = None,
+          horizontal_gradient: str = "local") -> list:
+    options = dict(parameterizations={**BASE_PARAMETERIZATIONS, **(parameterizations or {})},
+                   horizontal_gradient=horizontal_gradient)
     every = (campaigns.ab_baseline(resolution, **options) + campaigns.c_baseline(resolution, **options)
              + campaigns.baseline(resolution, **options))
-    if turbulence_inflow:  # P1b variant; Case C has no inflow k table and keeps its baseline runs
-        every = [spec if spec.case == "C" else replace(spec, turbulence_inflow=True) for spec in every]
     return [spec for spec in every if not fast or spec.case != "E" or spec.label in FAST_E_LABELS]
 
 
@@ -127,22 +136,51 @@ def verify_record(record, spec, fingerprint):
         raise ValueError(f"{spec.name}: missing record or incorrect key, spec or fingerprint")
     model = record.get("provenance", {}).get("model", {})
     effective = model.get("parameterizations", {})
-    c = spec.parameterization_spec().wake_blend
-    for settings in (model, effective):
-        value = settings.get("wake_blend")
-        if type(value) not in (float, int) or not np.isclose(value, c, rtol=0, atol=1e-7):
-            raise ValueError(f"{spec.name}: effective wake_blend {value!r}, expected {c:g}")
     if model.get("wake_flag") != 2 or effective.get("wake") != 2:
         raise ValueError(f"{spec.name}: expected effective wake=2")
+    wanted = spec.parameterization_spec().to_dict()
+    changed = {name for name, _ in spec.parameterizations}
+    for name in sorted(set(VERIFIED) | changed | (set(wanted) - {"schema_version"})):
+        value = wanted[name]
+        scalar = f"{name}_flag" if name in FLAGS else name
+        for settings, key in ((model, scalar), (effective, name)):
+            if key not in settings and name not in VERIFIED and name not in changed:
+                continue  # a default setting that the build predates
+            if not _same(settings.get(key), value):
+                raise ValueError(f"{spec.name}: effective {name} {settings.get(key)!r}, expected {value!r}")
+    numerics = record.get("provenance", {}).get("turbulence_numerics")
+    if spec.horizontal_gradient == "fixed_8m" and "span-8m" not in str(numerics):
+        raise ValueError(f"{spec.name}: turbulence numerics {numerics!r}, expected the fixed 8 m span")
+    if spec.horizontal_gradient == "local" and "span-8m" in str(numerics):
+        raise ValueError(f"{spec.name}: turbulence numerics {numerics!r}, expected the local gradient")
     if not spec.turbulence or "k" not in record.get("probes", {}):
         raise ValueError(f"{spec.name}: missing requested turbulence")
 
 
-def _wake_blend(value):
-    value = float(value)
-    if not 0 <= value <= 0.5:
-        raise argparse.ArgumentTypeError("wake-blend must be finite and in [0, 0.5]")
-    return value
+FLAGS = ("rooftop", "upwind_cavity", "street_canyon", "wake", "high_rise", "sidewall", "tall_buildings")
+
+
+def _same(got, wanted) -> bool:
+    """Equal value and kind: a bool never stands for a number, nor a number for a bool."""
+    if type(wanted) is bool:
+        return type(got) is bool and got == wanted
+    if type(got) not in (float, int):
+        return False
+    return got == wanted if type(wanted) is int else bool(np.isclose(got, wanted, rtol=0, atol=1e-7))
+
+
+def parameterization(text: str) -> tuple:
+    """NAME=VALUE for --parameterization: true/false, an integer flag or a number."""
+    name, sep, value = text.partition("=")
+    if not sep or not name:
+        raise argparse.ArgumentTypeError("use NAME=VALUE")
+    if value.lower() in ("true", "false"):
+        parsed = value.lower() == "true"
+    elif name in FLAGS:
+        parsed = int(value)
+    else:
+        parsed = float(value)
+    return name, parsed
 
 
 def comparisons(records: dict) -> dict:
@@ -804,32 +842,45 @@ def plot_all(by_resolution: dict, comps: dict, locations: dict, output: Path) ->
 def main(argv=None):
     global RUNS
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--archive", metavar="LABEL", help="save an immutable checksummed result snapshot")
     parser.add_argument("--output-root", type=Path, default=VALIDATION / "output",
                         help="independent run cache and summaries (for concurrent baseline validation)")
     parser.add_argument("--fast", action="store_true",
                         help=f"only the 22 runs at 2 m with Case E at {', '.join(FAST_E_LABELS)}; "
-                             f"figures and summary in {FAST_OUTPUT}")
+                             "write figures and summary under fast/")
     parser.add_argument("--list", action="store_true", help="list the selected configurations without solving")
-    parser.add_argument("--wake-blend", type=_wake_blend, default=0.0, metavar="C",
-                        help="code-2 wake spread in [0, 0.5] (default 0)")
-    parser.add_argument("--turbulence-inflow", action="store_true",
-                        help="P1b variant: QES-Turb with the inflow k floor and the 0.09 delta mixing-length bound "
-                             "(A, B, D, E); use with its own --output-root")
+    parser.add_argument("--reference-model", action="store_true",
+                        help="the model of earlier releases (no default package, local gradient), the control of "
+                             "the comparison scripts; without it, the shipped defaults")
+    parser.add_argument("--parameterization", type=parameterization, action="append", default=[], metavar="NAME=VALUE",
+                        help="a wind.Parameterizations setting on top of the chosen model (repeatable), "
+                             "e.g. edge_diffusion=0.072; use a separate --output-root per setting")
+    parser.add_argument("--horizontal-gradient", choices=("local", "fixed_8m"),
+                        help=f"QES-Turb horizontal velocity gradient (default {PRODUCT_GRADIENT}, local with "
+                             "--reference-model); use a separate --output-root")
     args = parser.parse_args(argv)
+    chosen = {**({} if args.reference_model else PRODUCT), **dict(args.parameterization)}
+    if args.horizontal_gradient is None:
+        args.horizontal_gradient = "local" if args.reference_model else PRODUCT_GRADIENT
+    try:
+        full_settings = {**BASE_PARAMETERIZATIONS, **chosen}
+        from dtcc_qes import wind
+        wind.Parameterizations(**{**runspec.REFERENCE_PARAMETERIZATIONS, **full_settings})
+    except (TypeError, ValueError) as error:
+        parser.error(f"--parameterization: {error}")
     RUNS = args.output_root / "runs"
     output = args.output_root / ("fast" if args.fast else "full")
     resolutions = FAST_RESOLUTIONS if args.fast else RESOLUTIONS
-    plan = {resolution: specs(resolution, args.fast, args.turbulence_inflow, args.wake_blend)
+    plan = {resolution: specs(resolution, args.fast, chosen, args.horizontal_gradient)
             for resolution in resolutions}
-    settings = f"wake=2 wake_blend={args.wake_blend:g} turbulence=on"
+    settings = " ".join(f"{name}={value:g}" if not isinstance(value, bool) else f"{name}={str(value).lower()}"
+                        for name, value in full_settings.items()) + " turbulence=on" + (
+        "" if args.horizontal_gradient == "local" else f" horizontal_gradient={args.horizontal_gradient}")
     if args.list:
         for resolution_specs in plan.values():
             for spec in resolution_specs:
                 print(f"{spec.key} {spec.name} {settings}")
         print(f"{sum(map(len, plan.values()))} configurations")
         return
-    revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=VALIDATION, text=True).strip()
     started = time.perf_counter()
     fingerprint = runner.fingerprint()
     fresh, failed = run_all(plan, fingerprint)
@@ -853,11 +904,6 @@ def main(argv=None):
     text = "\n".join(lines)
     print("\n" + text)
     (output / "summary.txt").write_text(text + "\n")
-    if args.archive:
-        records = [(case, record["key"]) for by_key in by_resolution.values()
-                   for (case, _, _), record in by_key.items()]
-        print("Archived:", archive_results(args.output_root, args.archive, revision,
-                                          output, figures, records, fingerprint))
 
 
 if __name__ == "__main__":

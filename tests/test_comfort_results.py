@@ -1,61 +1,13 @@
-"""Reference-preserving rotations and comfort assembly, with independent laws."""
+"""comfort.assess_results: comfort assembled from solved runs, with their sampling and provenance checked."""
 from copy import deepcopy
 from dataclasses import replace
 import json
-import math
 
 import numpy as np
 import pytest
 from dtcc_core.model import City
+from fixtures.specs import reference_parameterizations
 from dtcc_qes import comfort,wind
-
-
-PROFILES=[wind.LogProfile(5,350),wind.UniformProfile(5,350),wind.PowerLawProfile(5,350,10,.2),
-    wind.MeasuredProfile([1,10,100],[2,5,7],direction=350,reference_height=10,below="log"),
-    wind.MeasuredProfile([1,10,100],[2,5,7],directions=[10,350,330],reference_height=10,below="log"),
-    wind.MeasuredProfile([1,10,100],u=[1,3,5],v=[2,-4,-1],reference_height=10,below="log")]
-
-
-@pytest.mark.parametrize("profile",PROFILES)
-@pytest.mark.parametrize("direction",[0,360,-20,105])
-def test_rigid_rotation_and_roundtrip(profile,direction):
-    z=np.array([1,3,10,50,100])
-    original=profile.evaluate(z)
-    rotated=profile.with_direction(direction)
-    assert rotated.reference["direction"]==pytest.approx(direction%360,abs=1e-12)
-    np.testing.assert_allclose(np.linalg.norm(rotated.evaluate(z),axis=1),np.linalg.norm(original,axis=1),rtol=2e-15)
-    np.testing.assert_allclose(rotated.with_direction(profile.reference["direction"]).evaluate(z),original,atol=6e-15)
-    assert rotated.roughness_length==profile.roughness_length
-    assert rotated.to_dict()==wind.profile_from_dict(rotated.to_dict()).to_dict()
-    a,b=original,rotated.evaluate(z)
-    np.testing.assert_allclose(a@a.T,b@b.T,rtol=3e-15,atol=1e-14)
-
-
-@pytest.mark.parametrize("profile",[wind.LogProfile(0,270),wind.UniformProfile(0,270),
-    wind.PowerLawProfile(0,270,10,.2),wind.MeasuredProfile([1,10],[2,0],direction=270,reference_height=10)])
-def test_calm_rotation_rejected(profile):
-    with pytest.raises(ValueError,match="calm"):
-        profile.with_direction(30)
-
-
-@pytest.mark.parametrize("law",["standard","shifted"])
-def test_matching_law_identity_reciprocity_and_extremes(law):
-    for roughness in (1e-35,.1,5):
-        identity=comfort.log_law_transfer([5],10,roughness,10,roughness,from_law=law,to_law=law)
-        np.testing.assert_allclose(identity,[5],rtol=3e-16)
-    forward=comfort.log_law_transfer([5],10,.03,20,.5,from_law=law,to_law=law)
-    back=comfort.log_law_transfer(forward,20,.5,10,.03,from_law=law,to_law=law)
-    np.testing.assert_allclose(back,[5],rtol=3e-16)
-
-
-def test_both_target_terms_match_shifted_profile_and_standard_source():
-    target=float(comfort.log_law_transfer([5],10,.03,10,.5)[0])
-    blended=5*math.log(60/.03)/math.log(10/.03)
-    profile=wind.LogProfile(target,270,roughness_length=.5)
-    assert math.hypot(*profile.evaluate(60))==pytest.approx(blended,rel=3e-16)
-    wrong=5*math.log(60/.03)/math.log(10/.03)*math.log1p(10/.5)/math.log(60/.5)
-    assert abs(wrong-target)>.001
-    assert np.isfinite(comfort.log_law_transfer([5],.01,.1,.01,.1,from_law="shifted"))[0]
 
 
 def results(*,turbulence=None):
@@ -108,7 +60,8 @@ def test_unsupported_linear_height_remains_nan_and_gem_provenance_is_separate():
 
 
 def test_scalar_speed_option_on_a_wake_result_pair():
-    """speed='scalar' assesses sqrt(|u|² + 2k) of the spreading wake (WAKE_UPDATE_V2.md, D4 and W5)."""
+    """speed='scalar' assesses sqrt(|u|² + 2k): never more lenient than the vector speed, it needs the wake
+    fields (wake=3 or the default package; the reference model has none) and excludes GEM."""
     from fixtures.footprints import building, city
     from shapely.geometry import box
     value = city(building("b", box(8, 8, 16, 14), 10))
@@ -131,8 +84,10 @@ def test_scalar_speed_option_on_a_wake_result_pair():
     assert runs["speed"].startswith("scalar") and len(runs["inflow_tke"]) == 2
     assert vector.metadata["runs"]["speed"].startswith("vector")
     json.dumps(scalar.metadata, allow_nan=False)
-    with pytest.raises(ValueError, match="wake=3"):
-        comfort.assess_results(results(), [3], [0], speed="scalar")
+    earlier = [wind.run(City(), wind.LogProfile(s, d), bounds=(0, 0, 0, 24, 24, 32),
+                        parameterizations=reference_parameterizations()) for s, d in ((3, 0), (7, 90))]
+    with pytest.raises(ValueError, match="wake fields"):
+        comfort.assess_results(earlier, [3], [0], speed="scalar")
     with pytest.raises(ValueError, match="speed must be"):
         comfort.assess_results(pair, [3], [0], speed="gust")
     with pytest.raises(ValueError, match="already contains the turbulence"):

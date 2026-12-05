@@ -7,7 +7,8 @@ from numbers import Integral
 import re
 
 import numpy as np
-from shapely.geometry import LineString, Point, Polygon
+import shapely
+from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -26,29 +27,46 @@ from ._grid import MAX_AXIS_CELLS, cell_centres, exceeds_index_limit, spacing_co
 from .footprints import Footprints
 
 
+def _is_collinear_between(a, b, c):
+    return (
+        (b[0] - a[0]) * (c[1] - b[1]) == (b[1] - a[1]) * (c[0] - b[0])
+        and min(a[0], c[0]) <= b[0] <= max(a[0], c[0])
+        and min(a[1], c[1]) <= b[1] <= max(a[1], c[1])
+    )
+
+
 def _ring_key(coords, protected=()):
     points = []
     for point in coords:
-        value = tuple(0.0 if v == 0 else float(v) for v in point[:2])
+        value = (0.0 if point[0] == 0 else float(point[0]), 0.0 if point[1] == 0 else float(point[1]))
         if not points or value != points[-1]:
             points.append(value)
     if len(points) > 1 and points[0] == points[-1]:
         points.pop()
-    changed = True
-    while changed and len(points) > 3:
-        changed = False
-        for i, b in enumerate(points):
-            if b in protected:
-                continue
-            a, c = points[i - 1], points[(i + 1) % len(points)]
-            if (
-                (b[0] - a[0]) * (c[1] - b[1]) == (b[1] - a[1]) * (c[0] - b[0])
-                and min(a[0], c[0]) <= b[0] <= max(a[0], c[0])
-                and min(a[1], c[1]) <= b[1] <= max(a[1], c[1])
+    n = len(points)
+    if n > 3:
+        protected_set = protected if isinstance(protected, (set, frozenset)) else set(protected)
+        stack = []
+        for idx, c in enumerate(points):
+            rem = n - idx
+            while (
+                len(stack) >= 2
+                and len(stack) + rem > 3
+                and stack[-1] not in protected_set
+                and _is_collinear_between(stack[-2], stack[-1], c)
             ):
-                points.pop(i)
-                changed = True
+                stack.pop()
+            stack.append(c)
+        lo = 0
+        hi = len(stack)
+        while hi - lo > 3:
+            if stack[lo] not in protected_set and _is_collinear_between(stack[hi - 1], stack[lo], stack[lo + 1]):
+                lo += 1
+            elif stack[hi - 1] not in protected_set and _is_collinear_between(stack[hi - 2], stack[hi - 1], stack[lo]):
+                hi -= 1
+            else:
                 break
+        points = stack[lo:hi]
     # Winding is already fixed. Resolve cyclic shifts without changing edges.
     start = min(range(len(points)), key=lambda i: points[i])
     return tuple(points[start:] + points[:start])
@@ -206,31 +224,87 @@ def _node_cells(cells):
         {
             tuple(p)
             for polygon in polygons
-            for ring in [polygon.exterior, *polygon.interiors]
+            for ring in (polygon.exterior, *polygon.interiors)
             for p in ring.coords[:-1]
         }
     )
-    points = [Point(v) for v in vertices]
-    point_tree = STRtree(points)
-    result = []
-    for index, cell in enumerate(cells):
-        rings, protected = [], set()
-        for ring in [cell.polygon.exterior, *cell.polygon.interiors]:
-            noded = []
+    if not vertices:
+        return _sorted_cells(cells)
+    vertex_coords = np.asarray(vertices, dtype=np.float64)
+    pts = shapely.points(vertex_coords)
+    point_tree = STRtree(pts)
+    touches = polygon_tree.query(pts, predicate="touches")
+    is_shared = np.bincount(touches[0], minlength=len(vertices)) >= 2
+
+    cell_rings = []
+    edge_chunks = []
+    edge_count = 0
+    for polygon in polygons:
+        ring_specs = []
+        for ring in (polygon.exterior, *polygon.interiors):
             coords = list(ring.coords)
-            for a, b in zip(coords[:-1], coords[1:]):
-                edge = LineString([a, b])
-                candidates = point_tree.query(edge, predicate="intersects")
-                ordered = sorted(
-                    (vertices[i] for i in candidates),
-                    key=lambda v: (v[0] - a[0]) * (b[0] - a[0]) + (v[1] - a[1]) * (b[1] - a[1]),
-                )
-                for vertex in ordered[:-1]:
-                    noded.append(vertex)
-                    if any(
-                        other != index for other in polygon_tree.query(Point(vertex), predicate="touches")
-                    ):
-                        protected.add(vertex)
+            n_edges = len(coords) - 1
+            ring_specs.append((coords, edge_count, edge_count + n_edges))
+            if n_edges > 0:
+                arr = np.asarray(coords, dtype=np.float64)
+                chunk = np.empty((n_edges, 2, 2), dtype=np.float64)
+                chunk[:, 0, :] = arr[:-1, :2]
+                chunk[:, 1, :] = arr[1:, :2]
+                edge_chunks.append(chunk)
+                edge_count += n_edges
+        cell_rings.append(ring_specs)
+
+    if edge_count > 0:
+        edge_coords = np.concatenate(edge_chunks, axis=0)
+        edges = shapely.linestrings(edge_coords)
+        edge_hits = point_tree.query(edges, predicate="intersects")
+        e_idx = edge_hits[0]
+        v_idx = edge_hits[1]
+        if len(e_idx) > 1 and not np.all(e_idx[:-1] <= e_idx[1:]):
+            order = np.argsort(e_idx, kind="stable")
+            e_idx = e_idx[order]
+            v_idx = v_idx[order]
+        counts = np.bincount(e_idx, minlength=edge_count)
+        starts = np.empty(edge_count + 1, dtype=np.intp)
+        starts[0] = 0
+        np.cumsum(counts, out=starts[1:])
+    else:
+        v_idx = np.empty(0, dtype=np.intp)
+        starts = np.zeros(1, dtype=np.intp)
+
+    result = []
+    for cell, ring_specs in zip(cells, cell_rings):
+        rings, protected = [], set()
+        for coords, edge_start, edge_end in ring_specs:
+            noded = []
+            for e, (a, b) in zip(range(edge_start, edge_end), zip(coords[:-1], coords[1:])):
+                c_start = int(starts[e])
+                c_end = int(starts[e + 1])
+                dx = b[0] - a[0]
+                dy = b[1] - a[1]
+                if c_end - c_start == 2:
+                    i0 = int(v_idx[c_start])
+                    i1 = int(v_idx[c_start + 1])
+                    v0 = vertices[i0]
+                    v1 = vertices[i1]
+                    if (v0[0] - a[0]) * dx + (v0[1] - a[1]) * dy <= (v1[0] - a[0]) * dx + (v1[1] - a[1]) * dy:
+                        noded.append(v0)
+                        if is_shared[i0]:
+                            protected.add(v0)
+                    else:
+                        noded.append(v1)
+                        if is_shared[i1]:
+                            protected.add(v1)
+                else:
+                    ordered = sorted(
+                        (int(i) for i in v_idx[c_start:c_end]),
+                        key=lambda i: (vertices[i][0] - a[0]) * dx + (vertices[i][1] - a[1]) * dy,
+                    )
+                    for vi in ordered[:-1]:
+                        vertex = vertices[vi]
+                        noded.append(vertex)
+                        if is_shared[vi]:
+                            protected.add(vertex)
             rings.append(noded)
         polygon = canonical_polygon(Polygon(rings[0], rings[1:]), protected=protected)
         result.append(replace(cell, polygon=polygon))
@@ -364,7 +438,7 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
         FootprintSource(
             source_id,
             tuple(r[0] for r in rows),
-            unary_union([r[1] for r in rows]),
+            rows[0][1] if len(rows) == 1 else unary_union([r[1] for r in rows]),
             rows[0][2],
             rows[0][3],
             (min(r[4][0] for r in rows), max(r[4][1] for r in rows)),
@@ -372,9 +446,13 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
         for source_id, rows in sorted(sources.items())
     )
     excluded = {value: row["reason"] for row in record.get("excluded", []) for value in row["ids"]}
+    source_to_cells: dict[str, list[int]] = {}
+    for i, cell in enumerate(cells):
+        for sid in cell.source_ids:
+            source_to_cells.setdefault(sid, []).append(i)
     accounting = []
     for source in source_records:
-        indices = [i for i, cell in enumerate(cells) if source.source_id in cell.source_ids]
+        indices = list(source_to_cells.get(source.source_id, ()))
         reasons = sorted({excluded[c] for c in source.component_ids if c in excluded})
         status = (
             "solid"
@@ -474,6 +552,9 @@ def merge_roof_cells(prepared, effective_faces):
         groups.setdefault((cell.building_ids, roof), []).append(cell)
     solids = []
     for (_, roof), cells in groups.items():
+        if len(cells) == 1:
+            solids.append(replace(cells[0], represented_roof=float(faces[roof])))
+            continue
         union = unary_union([c.polygon for c in cells])
         polygons = [union] if isinstance(union, Polygon) else list(union.geoms)
         for polygon in polygons:
@@ -603,8 +684,12 @@ def finalize_footprints(
         resolution=spacing,
         effective_faces=np.asarray(effective_faces, dtype=np.float32).astype(float).tolist(),
     )
+    source_to_solids: dict[str, list[int]] = {}
+    for i, solid in enumerate(solids):
+        for sid in solid.source_ids:
+            source_to_solids.setdefault(sid, []).append(i)
     for source in metadata["buildings"]:
-        source["solids"] = [i for i, c in enumerate(solids) if source["source_id"] in c.source_ids]
+        source["solids"] = list(source_to_solids.get(source["source_id"], ()))
     return FinalizedFootprints(solids, arrays, metadata)
 
 
@@ -625,6 +710,7 @@ def plan_footprint_domain(prepared, **options):
         raise TypeError("prepared must be PreparedFootprints")
     solids = prepared.cells
     signatures = set()
+    finalize_cache = {}
     for _ in range(16):
         signature = tuple((c.height, c.polygon.wkb) for c in solids)
         if signature in signatures:
@@ -641,7 +727,9 @@ def plan_footprint_domain(prepared, **options):
             tuple(0 for c in solids),
             prepared.ignored_objects,
         )
-        domain = _city.prepare_domain(geometry, _footprints=prepared, **options)
+        domain = _city.prepare_domain(
+            geometry, _footprints=prepared, _finalize_cache=finalize_cache, **options
+        )
         final = domain.footprints
         if signature == tuple((c.height, c.polygon.wkb) for c in final.solids):
             return geometry, domain

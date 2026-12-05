@@ -189,6 +189,11 @@ void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
 
     // if valid face found
     if (id_valid >= 0) {
+      const float cos_u = std::cos(upwind_dir);
+      const float sin_u = std::sin(upwind_dir);
+      const float dxi_dyi = (perpendicular_flag[id_valid] == 0)
+                              ? ((xi[id_valid + 1] - xi[id_valid]) / (yi[id_valid + 1] - yi[id_valid]))
+                              : 0.0f;
 
       // search for building upstream
       for (auto y_id = 0; y_id <= 2 * ceil(abs(yi[id_valid] - yi[id_valid + 1]) / dxy); y_id++) {
@@ -198,13 +203,13 @@ void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
         if (perpendicular_flag[id_valid] == 1) {
           x_wall = xi[id_valid];
         } else {
-          x_wall = ((xi[id_valid + 1] - xi[id_valid]) / (yi[id_valid + 1] - yi[id_valid])) * (yc - yi[id_valid]) + xi[id_valid];
+          x_wall = dxi_dyi * (yc - yi[id_valid]) + xi[id_valid];
         }
 
         for (auto x_id = ceil(Lr / dxy) + 1; x_id >= 1; x_id--) {
           xc = -x_id * dxy;
-          int i = ceil(((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x)) / dx - 1;
-          int j = ceil(((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y)) / dy - 1;
+          int i = ceil(((xc + x_wall) * cos_u - yc * sin_u + building_cent_x)) / dx - 1;
+          int j = ceil(((xc + x_wall) * sin_u + yc * cos_u + building_cent_y)) / dy - 1;
           if (i < nx - 2 && i > 0 && j < ny - 2 && j > 0) {
             icell_cent = WGD->domain.cell(i, j, k_end - 1);
             if (WGD->icellflag[icell_cent] == 0) {
@@ -234,7 +239,8 @@ void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
         // Smaller of the effective length (length_eff) and the effective cross-wind width (Weff)
         hd = MIN_S(width_eff, length_eff);
         if (hd < R_cx) {
-          shell_height = vd * sqrt(1.0 - pow((0.5 * R_cx - hd) / (0.5 * R_cx), 2.0));// Additional height because of the rooftop
+          const double rt = (0.5 * R_cx - hd) / (0.5 * R_cx);
+          shell_height = vd * sqrt(1.0 - rt * rt);// Additional height because of the rooftop
           if (shell_height > 0.0) {
             wake_height += shell_height;
           }
@@ -346,9 +352,10 @@ SpreadingWakeFootprint PolyBuilding::spreadingWakeFootprint() const
 
 void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakePreamble &wake, bool spreading)
 {
-  auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
+  const int nx = WGD->domain.nx(), ny = WGD->domain.ny(), nz = WGD->domain.nz();
   const float dx = WGD->domain.dx(), dy = WGD->domain.dy();
-  float dxy = WGD->domain.dxy();
+  const float dxy = WGD->domain.dxy();
+  const float inv_dxy = 1.0f / dxy;
 
   const std::vector<float> &Lr_node = wake.Lr_node;
   const std::vector<int> &perpendicular_flag = wake.perpendicular_flag;
@@ -358,26 +365,19 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
   const float x_sep = wake.x_sep;// In-canyon separation-point location
   const int k_s = wake.k_s;// Index of the saddle point in vetical dir
   const int stop_id = wake.stop_id;
-  float z_build;// z value of each building point from its base height
-  float yc, xc;
-  float Lr_local, Lr_local_u, Lr_local_v, Lr_local_w;// Local length of the wake for each velocity component
-  float x_wall, x_wall_u, x_wall_v, x_wall_w;
-  float y_norm, canyon_factor;
-  int x_id_min;
+
+  const float farwake_factor = 3.0f;
+  const float epsilon = 10e-10f;
+  const float cos_u = std::cos(upwind_dir);
+  const float sin_u = std::sin(upwind_dir);
+  const bool exposed_faces = WGD->parameterizations.exposedFaces;
+  const float wake_factor = WGD->wake_factor;
+  const float cavity_factor = WGD->cavity_factor;
+  const int *icell_init = WGD->icellflag_initial.data();
+  const int *ibldg_flag = WGD->ibuilding_flag.data();
+
   int kk(1);
-  float farwake_exp = 1.5;
-  float farwake_factor = 3.0;
-  float epsilon = 10e-10;
-  int u_wake_flag, v_wake_flag, w_wake_flag;
-  int i_u, j_u, i_v, j_v, i_w, j_w;// i and j indices for x, y and z directions
-  float xp, yp;
-  float xu, yu, xv, yv, xw, yw;
-  float dn_u(0.0), dn_v(0.0), dn_w(0.0);// Length of cavity zone
-  float farwake_vel;
-  std::vector<double> u0_modified, v0_modified;
-  std::vector<int> u0_mod_id, v0_mod_id;
   int k_bottom(0), k_top(0);
-  long icell_face, icell_cent;
 
   for (auto k = 1; k <= k_start; k++) {
     k_bottom = k;
@@ -400,263 +400,327 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
     }
   }
 
-  for (auto k = k_top; k >= k_bottom; k--) {
-    z_build = WGD->domain.z[k] - base_height;
-    for (auto id = 0; id <= stop_id; id++) {
-      if (!isFace(id)) continue;
-      if (abs(upwind_rel_dir[id]) < 0.5 * M_PI) {
-        if (perpendicular_flag[id] == 1) {
-          x_wall = xi[id];
-        }
-        for (auto y_id = 0; y_id <= 2 * ceil(abs(yi[id] - yi[id + 1]) / dxy); y_id++) {
-          yc = yi[id] - 0.5 * y_id * dxy;
-          Lr_local = Lr_node[id] + (yc - yi[id]) * (Lr_node[id + 1] - Lr_node[id]) / (yi[id + 1] - yi[id]);
-          // Checking to see whether the face is perpendicular to the wind direction
-          if (perpendicular_flag[id] == 0) {
-            x_wall = ((xi[id + 1] - xi[id]) / (yi[id + 1] - yi[id])) * (yc - yi[id]) + xi[id];
-          } else {
-            x_wall = xi[id];
+  if (k_top < k_bottom || wake_height <= epsilon) {
+    return;
+  }
+
+#ifdef _OPENMP
+#pragma omp parallel if (k_top > k_bottom)
+#endif
+  {
+    std::vector<double> u0_modified, v0_modified;
+    std::vector<long> u0_mod_id, v0_mod_id;
+
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+    for (int k = k_top; k >= k_bottom; k--) {
+      const float z_build = WGD->domain.z[k] - base_height;
+      if (!(z_build < wake_height)) {
+        continue;
+      }
+
+      u0_mod_id.clear();
+      v0_mod_id.clear();
+      u0_modified.clear();
+      v0_modified.clear();
+
+      // Precompute vertical terms for this k-plane
+      double z_term_std = 0.0;
+      double z_term_tall_hi = 0.0;
+      double z_term_tall_lo = 0.0;
+      double z_sqrt_tall_lo = 0.0;
+      if (tall_flag == 0) {
+        const double zr = static_cast<double>(z_build) / wake_height;
+        z_term_std = 1.0 - zr * zr;
+      } else {
+        const double zr_hi = static_cast<double>(z_build - z_s) / (wake_height - z_s);
+        z_term_tall_hi = 1.0 - zr_hi * zr_hi;
+        const double zr_lo = static_cast<double>(z_build - z_s) / z_s;
+        z_term_tall_lo = 1.0 - zr_lo * zr_lo;
+        z_sqrt_tall_lo = std::sqrt(z_term_tall_lo);
+      }
+      const double z_w_factor = (tall_flag == 1) ? (std::abs(z_build - z_s) / wake_height) : 0.0;
+
+      for (int id = 0; id <= stop_id; id++) {
+        if (!isFace(id)) continue;
+        if (!(std::abs(upwind_rel_dir[id]) < 0.5 * M_PI)) continue;
+
+        const bool id_always_exposed = !exposed_faces || edgeAlwaysExposed(id, k, nz);
+        const bool is_perp = (perpendicular_flag[id] > 0);
+        const float dyi = yi[id + 1] - yi[id];
+        const float inv_dyi = (dyi != 0.0f) ? (1.0f / dyi) : 0.0f;
+        const float dxi_dyi = is_perp ? 0.0f : ((xi[id + 1] - xi[id]) * inv_dyi);
+        const float dLr_dyi = (Lr_node[id + 1] - Lr_node[id]) * inv_dyi;
+        const float xi_id = xi[id];
+        const float yi_id = yi[id];
+        const float yi_next = yi[id + 1];
+        const float Lr_id = Lr_node[id];
+
+        const int y_id_max = 2 * static_cast<int>(std::ceil(std::abs(yi_id - yi_next) * inv_dxy));
+        for (int y_id = 0; y_id <= y_id_max; y_id++) {
+          const float yc = yi_id - 0.5f * y_id * dxy;
+          const float Lr_local = Lr_id + (yc - yi_id) * dLr_dyi;
+          const float x_wall = is_perp ? xi_id : (dxi_dyi * (yc - yi_id) + xi_id);
+          const float y_norm = (yc >= 0.0f) ? y2 : y1;
+          const float abs_y_norm = std::abs(y_norm);
+          const bool y_norm_valid = (abs_y_norm > epsilon);
+          const double inv_y_norm = y_norm_valid ? (1.0 / y_norm) : 0.0;
+
+          if (!id_always_exposed) {
+            const double seed_x = x_wall * cos_u - yc * sin_u + building_cent_x;
+            const double seed_y = x_wall * sin_u + yc * cos_u + building_cent_y;
+            if (!faceExposed(WGD, id, seed_x, seed_y, k)) continue;
           }
-          if (yc >= 0.0) {
-            y_norm = y2;
-          } else {
-            y_norm = y1;
-          }
-          const double seed_x=x_wall*cos(upwind_dir)-yc*sin(upwind_dir)+building_cent_x;
-          const double seed_y=x_wall*sin(upwind_dir)+yc*cos(upwind_dir)+building_cent_y;
-          if (!faceExposed(WGD,id,seed_x,seed_y,k)) continue;
-          canyon_factor = 1.0;
-          x_id_min = -1;
-          for (auto x_id = 1; x_id <= ceil(Lr_local / dxy); x_id++) {
-            xc = x_id * dxy;
-            int i = ((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x) / dx;
-            int j = ((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y) / dy;
+
+          float canyon_factor = 1.0f;
+          int x_id_min = -1;
+          const int x_canyon_max = static_cast<int>(std::ceil(Lr_local * inv_dxy));
+          for (int x_id = 1; x_id <= x_canyon_max; x_id++) {
+            const float xc = x_id * dxy;
+            const float xw_xc = xc + x_wall;
+            const int i = static_cast<int>((xw_xc * cos_u - yc * sin_u + building_cent_x) / dx);
+            const int j = static_cast<int>((xw_xc * sin_u + yc * cos_u + building_cent_y) / dy);
             if (i >= nx - 2 || i <= 0 || j >= ny - 2 || j <= 0) {
               break;
             }
-            icell_cent = WGD->domain.cell(i, j, kk);
-            if (WGD->parameterizations.exposedFaces) {
-              const auto initial=WGD->icellflag_initial[icell_cent];
-              const bool solid=initial==0 || initial==2 || initial==7;
-              if (x_id_min<0 && containsXY((i+.5)*dx,(j+.5)*dy)) continue;
+            const long icell_cent = WGD->domain.cell(i, j, kk);
+            const int flag_kk = icell_init[icell_cent];
+            if (exposed_faces) {
+              const bool solid = (flag_kk == 0 || flag_kk == 2 || flag_kk == 7);
+              if (x_id_min < 0 && containsXY((i + .5) * dx, (j + .5) * dy)) continue;
               if (solid) {
-                // A separated downstream neighbour: fit the cavity to the gap,
-                // as the strict-footprint branch below does.
                 if (x_id_min > 0) canyon_factor = xc / Lr;
                 break;
               }
             }
-            if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2 && x_id_min < 0) {
+            if (flag_kk != 0 && flag_kk != 2 && x_id_min < 0) {
               x_id_min = x_id;
             }
-            if ((WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 2) && x_id_min > 0) {
+            if ((flag_kk == 0 || flag_kk == 2) && x_id_min > 0) {
               canyon_factor = xc / Lr;
               break;
             }
           }
+
           x_id_min = -1;
-          for (auto x_id = 1; x_id <= 2 * ceil(farwake_factor * Lr_local / dxy); x_id++) {
-            u_wake_flag = 1;
-            v_wake_flag = 1;
-            w_wake_flag = 1;
-            xc = 0.5 * x_id * dxy;
-            int i = ((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x) / dx;
-            int j = ((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y) / dy;
+          const int x_wake_max = 2 * static_cast<int>(std::ceil(farwake_factor * Lr_local * inv_dxy));
+          for (int x_id = 1; x_id <= x_wake_max; x_id++) {
+            int u_wake_flag = 1;
+            int v_wake_flag = 1;
+            int w_wake_flag = 1;
+            const float xc = 0.5f * x_id * dxy;
+            const float xw_xc = xc + x_wall;
+            const float gx_step = xw_xc * cos_u - yc * sin_u + building_cent_x;
+            const float gy_step = xw_xc * sin_u + yc * cos_u + building_cent_y;
+            const float gx_div = gx_step / dx;
+            const float gy_div = gy_step / dy;
+            const int i = static_cast<int>(gx_div);
+            const int j = static_cast<int>(gy_div);
             if (i >= nx - 2 || i <= 0 || j >= ny - 2 || j <= 0) {
               break;
             }
-            icell_cent = WGD->domain.cell(i, j, k);
-            if (WGD->parameterizations.exposedFaces) {
-              const int flag = WGD->icellflag[icell_cent];
-              const bool solid = flag == 0 || flag == 2;
-              if (x_id_min<0 && containsXY((i+.5)*dx,(j+.5)*dy)) continue;
-              const int upper_flag = WGD->icellflag[WGD->domain.cell(i, j, kk)];
-              // A low obstacle does not terminate the tower's far wake. Keep
-              // termination at party walls, fitted gaps and tall obstacles.
-              if (solid && (x_id_min < 0 || canyon_factor < 1.0
-                            || upper_flag == 0 || upper_flag == 2)) break;
+            const long icell_cent_k = WGD->domain.cell(i, j, k);
+            const int flag_k = icell_init[icell_cent_k];
+            const bool solid_k = (flag_k == 0 || flag_k == 2);
+            if (exposed_faces) {
+              if (x_id_min < 0 && containsXY((i + .5) * dx, (j + .5) * dy)) continue;
+              if (solid_k) {
+                const int upper_flag = icell_init[WGD->domain.cell(i, j, kk)];
+                if (x_id_min < 0 || canyon_factor < 1.0f || upper_flag == 0 || upper_flag == 2) break;
+              }
             }
-            if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2 && x_id_min < 0) {
+            if (!solid_k && x_id_min < 0) {
               x_id_min = x_id;
             }
-            if (WGD->icellflag[icell_cent] == 0 || WGD->icellflag[icell_cent] == 2) {
+            if (solid_k) {
               if (x_id_min >= 0) {
-                if (WGD->ibuilding_flag[icell_cent] == building_id) {
+                if (ibldg_flag[icell_cent_k] == building_id) {
                   x_id_min = -1;
-                } else if (canyon_factor < 1.0) {
+                } else if (canyon_factor < 1.0f) {
                   break;
-                } else if (WGD->icellflag[WGD->domain.cell(i, j, kk)] == 0
-                           || WGD->icellflag[WGD->domain.cell(i, j, kk)] == 2) {
-                  break;
+                } else {
+                  const int upper_flag = icell_init[WGD->domain.cell(i, j, kk)];
+                  if (upper_flag == 0 || upper_flag == 2) {
+                    break;
+                  }
                 }
               }
             }
 
-            if (WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
-              i_u = std::round(((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x) / dx);
-              j_u = ((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y) / dy;
+            if (!solid_k) {
+              // u component
+              const int i_u = static_cast<int>(std::round(gx_div));
+              const int j_u = j;
               if (i_u < nx - 1 && i_u > 0 && j_u < ny - 1 && j_u > 0) {
-                xp = i_u * dx - building_cent_x;
-                yp = (j_u + 0.5) * dy - building_cent_y;
-                xu = xp * cos(upwind_dir) + yp * sin(upwind_dir);
-                yu = -xp * sin(upwind_dir) + yp * cos(upwind_dir);
-                Lr_local_u = Lr_node[id] + (yu - yi[id]) * (Lr_node[id + 1] - Lr_node[id]) / (yi[id + 1] - yi[id]);
-                if (perpendicular_flag[id] > 0) {
-                  x_wall_u = xi[id];
-
-                } else {
-                  x_wall_u = ((xi[id + 1] - xi[id]) / (yi[id + 1] - yi[id])) * (yu - yi[id]) + xi[id];
-                }
-
+                const float xp = i_u * dx - building_cent_x;
+                const float yp = (j_u + 0.5f) * dy - building_cent_y;
+                float xu = xp * cos_u + yp * sin_u;
+                const float yu = -xp * sin_u + yp * cos_u;
+                const float Lr_local_u = Lr_id + (yu - yi_id) * dLr_dyi;
+                const float x_wall_u = is_perp ? xi_id : (dxi_dyi * (yu - yi_id) + xi_id);
                 xu -= x_wall_u;
-                if (abs(yu) < abs(y_norm) && abs(y_norm) > epsilon && z_build < wake_height && wake_height > epsilon) {
+
+                float dn_u = 0.0f;
+                if (y_norm_valid && std::abs(yu) < abs_y_norm) {
+                  const double yr = yu * inv_y_norm;
+                  const double y_term = 1.0 - yr * yr;
                   if (tall_flag == 0) {
-                    dn_u = sqrt((1.0 - pow((yu / y_norm), 2.0)) * (1.0 - pow((z_build / wake_height), 2.0)) * pow((canyon_factor * Lr_local_u), 2.0));
-                  } else if (tall_flag == 1 && z_build > z_s) {
-                    dn_u = sqrt((1.0 - pow((yu / y_norm), 2.0)) * (1.0 - pow(((z_build - z_s) / (wake_height - z_s)), 2.0)) * pow((canyon_factor * Lr_local_u), 2.0));
-                  } else if (tall_flag == 1 && z_build <= z_s) {
-                    dn_u = sqrt((1.0 - pow((yu / y_norm), 2.0))) * ((sqrt(1.0 - pow(((z_build - z_s) / z_s), 2.0)) * (canyon_factor * (Lr_local_u - x_sep))) + x_sep);
+                    const double cLr = canyon_factor * Lr_local_u;
+                    dn_u = static_cast<float>(std::sqrt(y_term * z_term_std * (cLr * cLr)));
+                  } else if (z_build > z_s) {
+                    const double cLr = canyon_factor * Lr_local_u;
+                    dn_u = static_cast<float>(std::sqrt(y_term * z_term_tall_hi * (cLr * cLr)));
+                  } else {
+                    dn_u = static_cast<float>(std::sqrt(y_term) * ((z_sqrt_tall_lo * (canyon_factor * (Lr_local_u - x_sep))) + x_sep));
                   }
-                } else {
-                  dn_u = 0.0;
                 }
+
                 if (xu > farwake_factor * dn_u) {
                   u_wake_flag = 0;
+                } else if (!id_always_exposed && !faceExposed(WGD, id, i_u * dx, (j_u + .5) * dy, k)) {
+                  u_wake_flag = 0;
                 }
-                icell_cent = WGD->domain.cell(i_u, j_u, k);
-                icell_face = WGD->domain.face(i_u, j_u, k);
-                if (!faceExposed(WGD,id,i_u*dx,(j_u+.5)*dy,k)) u_wake_flag=0;
-                if (dn_u > 0.0 && u_wake_flag == 1 && yu <= yi[id] && yu >= yi[id + 1]
-                    && WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
-                  // Far wake zone
-                  if (xu > dn_u) {
-                    farwake_vel = WGD->u0[icell_face] * (1.0 - pow((dn_u / (xu + WGD->wake_factor * dn_u)), farwake_exp));
-                    if (canyon_factor == 1.0 && !spreading) {
-                      u0_modified.push_back(farwake_vel);
-                      u0_mod_id.push_back(icell_face);
-                      WGD->w0[icell_face] = 0.0;
-                    }
-                  }
-                  // Cavity zone
-                  else {
-                    if (spreading) WGD->wakeCavity[icell_face] |= 1;
-                    WGD->u0[icell_face] = -u0_h * MIN_S(pow((1.0 - xu / (WGD->cavity_factor * dn_u)), 2.0), 1.0)
-                                          * MIN_S(sqrt(1.0 - abs(yu / y_norm)), 1.0);
-                    if (tall_flag == 1 && xu <= (dn_u / 2) && z_build >= z_s) {
-                      WGD->w0[icell_face] = -1.0 * (abs(z_build - z_s) / wake_height) * WGD->u0[icell_face];
-                    } else if (tall_flag == 1 && xu > (dn_u / 2) && z_build >= z_s) {
-                      WGD->w0[icell_face] = 1.0 * (abs(z_build - z_s) / wake_height) * WGD->u0[icell_face];
-                    } else if (tall_flag == 1 && z_build < z_s) {
-                      WGD->w0[icell_face] = -2.0 * (abs(z_build - z_s) / wake_height) * WGD->u0[icell_face];
+                if (dn_u > 0.0f && u_wake_flag == 1 && yu <= yi_id && yu >= yi_next) {
+                  const long icell_cent = WGD->domain.cell(i_u, j_u, k);
+                  const int f_u = icell_init[icell_cent];
+                  if (f_u != 0 && f_u != 2) {
+                    const long icell_face = WGD->domain.face(i_u, j_u, k);
+                    if (xu > dn_u) {
+                      const double r = static_cast<double>(dn_u) / (xu + wake_factor * dn_u);
+                      const float farwake_vel = static_cast<float>(WGD->u0[icell_face] * (1.0 - r * std::sqrt(r)));
+                      if (canyon_factor == 1.0f && !spreading) {
+                        u0_modified.push_back(farwake_vel);
+                        u0_mod_id.push_back(icell_face);
+                        WGD->w0[icell_face] = 0.0f;
+                      }
                     } else {
-                      WGD->w0[icell_face] = 0.0;
+                      if (spreading) WGD->wakeCavity[icell_face] |= 1;
+                      const double t_cav = 1.0 - xu / (cavity_factor * dn_u);
+                      WGD->u0[icell_face] = static_cast<float>(-u0_h * MIN_S(t_cav * t_cav, 1.0)
+                                            * MIN_S(std::sqrt(1.0 - std::abs(yu * inv_y_norm)), 1.0));
+                      if (tall_flag == 1 && xu <= (dn_u * 0.5f) && z_build >= z_s) {
+                        WGD->w0[icell_face] = static_cast<float>(-z_w_factor * WGD->u0[icell_face]);
+                      } else if (tall_flag == 1 && xu > (dn_u * 0.5f) && z_build >= z_s) {
+                        WGD->w0[icell_face] = static_cast<float>(z_w_factor * WGD->u0[icell_face]);
+                      } else if (tall_flag == 1 && z_build < z_s) {
+                        WGD->w0[icell_face] = static_cast<float>(-2.0 * z_w_factor * WGD->u0[icell_face]);
+                      } else {
+                        WGD->w0[icell_face] = 0.0f;
+                      }
                     }
                   }
                 }
               }
 
-              i_v = ((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x) / dx;
-              j_v = std::round(((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y) / dy);
+              // v component
+              const int i_v = i;
+              const int j_v = static_cast<int>(std::round(gy_div));
               if (i_v < nx - 1 && i_v > 0 && j_v < ny - 1 && j_v > 0) {
-                xp = (i_v + 0.5) * dx - building_cent_x;
-                yp = j_v * dy - building_cent_y;
-                xv = xp * cos(upwind_dir) + yp * sin(upwind_dir);
-                yv = -xp * sin(upwind_dir) + yp * cos(upwind_dir);
-                Lr_local_v = Lr_node[id] + (yv - yi[id]) * (Lr_node[id + 1] - Lr_node[id]) / (yi[id + 1] - yi[id]);
-                if (perpendicular_flag[id] > 0) {
-                  x_wall_v = xi[id];
-                } else {
-                  x_wall_v = ((xi[id + 1] - xi[id]) / (yi[id + 1] - yi[id])) * (yv - yi[id]) + xi[id];
-                }
+                const float xp = (i_v + 0.5f) * dx - building_cent_x;
+                const float yp = j_v * dy - building_cent_y;
+                float xv = xp * cos_u + yp * sin_u;
+                const float yv = -xp * sin_u + yp * cos_u;
+                const float Lr_local_v = Lr_id + (yv - yi_id) * dLr_dyi;
+                const float x_wall_v = is_perp ? xi_id : (dxi_dyi * (yv - yi_id) + xi_id);
                 xv -= x_wall_v;
 
-                if (abs(yv) < abs(y_norm) && abs(y_norm) > epsilon && z_build < wake_height && wake_height > epsilon) {
+                float dn_v = 0.0f;
+                if (y_norm_valid && std::abs(yv) < abs_y_norm) {
+                  const double yr = yv * inv_y_norm;
+                  const double y_term = 1.0 - yr * yr;
                   if (tall_flag == 0) {
-                    dn_v = sqrt((1.0 - pow((yv / y_norm), 2.0)) * (1.0 - pow((z_build / wake_height), 2.0)) * pow((canyon_factor * Lr_local_v), 2.0));
-                  } else if (tall_flag == 1 && z_build >= z_s) {
-                    dn_v = sqrt((1.0 - pow((yv / y_norm), 2.0)) * (1.0 - pow(((z_build - z_s) / (wake_height - z_s)), 2.0)) * pow((canyon_factor * Lr_local_v), 2.0));
-                  } else if (tall_flag == 1 && z_build < z_s) {
-                    dn_v = sqrt((1.0 - pow((yv / y_norm), 2.0))) * ((sqrt(1.0 - pow(((z_build - z_s) / z_s), 2.0)) * (canyon_factor * (Lr_local_v - x_sep))) + x_sep);
+                    const double cLr = canyon_factor * Lr_local_v;
+                    dn_v = static_cast<float>(std::sqrt(y_term * z_term_std * (cLr * cLr)));
+                  } else if (z_build >= z_s) {
+                    const double cLr = canyon_factor * Lr_local_v;
+                    dn_v = static_cast<float>(std::sqrt(y_term * z_term_tall_hi * (cLr * cLr)));
+                  } else {
+                    dn_v = static_cast<float>(std::sqrt(y_term) * ((z_sqrt_tall_lo * (canyon_factor * (Lr_local_v - x_sep))) + x_sep));
                   }
-                } else {
-                  dn_v = 0.0;
                 }
+
                 if (xv > farwake_factor * dn_v) {
                   v_wake_flag = 0;
+                } else if (!id_always_exposed && !faceExposed(WGD, id, (i_v + .5) * dx, j_v * dy, k)) {
+                  v_wake_flag = 0;
                 }
-                icell_cent = WGD->domain.cell(i_v, j_v, k);
-                icell_face = WGD->domain.face(i_v, j_v, k);
-                if (!faceExposed(WGD,id,(i_v+.5)*dx,j_v*dy,k)) v_wake_flag=0;
-                if (dn_v > 0.0 && v_wake_flag == 1 && yv <= yi[id] && yv >= yi[id + 1]
-                    && WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
-                  // Far wake zone
-                  if (xv > dn_v) {
-                    farwake_vel = WGD->v0[icell_face] * (1.0 - pow((dn_v / (xv + WGD->wake_factor * dn_v)), farwake_exp));
-                    if (canyon_factor == 1 && !spreading) {
-                      v0_modified.push_back(farwake_vel);
-                      v0_mod_id.push_back(icell_face);
-
-                      WGD->w0[icell_face] = 0.0;
-                    }
-                  }
-                  // Cavity zone
-                  else {
-                    if (spreading) WGD->wakeCavity[icell_face] |= 2;
-                    WGD->v0[icell_face] = -v0_h * MIN_S(pow((1.0 - xv / (WGD->cavity_factor * dn_v)), 2.0), 1.0)
-                                          * MIN_S(sqrt(1.0 - abs(yv / y_norm)), 1.0);
-                    if (tall_flag == 1 && xv <= (dn_v / 2) && z_build >= z_s) {
-                      WGD->w0[icell_face] = MAX_S(-1.0 * (abs(z_build - z_s) / wake_height) * WGD->v0[icell_face], WGD->w0[icell_face]);
-                    } else if (tall_flag == 1 && xv > (dn_v / 2) && z_build >= z_s) {
-                      WGD->w0[icell_face] = MIN_S(1.0 * (abs(z_build - z_s) / wake_height) * WGD->v0[icell_face], WGD->w0[icell_face]);
-                    } else if (tall_flag == 1 && z_build < z_s) {
-                      WGD->w0[icell_face] = MAX_S(-2.0 * (abs(z_build - z_s) / wake_height) * WGD->v0[icell_face], WGD->w0[icell_face]);
+                if (dn_v > 0.0f && v_wake_flag == 1 && yv <= yi_id && yv >= yi_next) {
+                  const long icell_cent = WGD->domain.cell(i_v, j_v, k);
+                  const int f_v = icell_init[icell_cent];
+                  if (f_v != 0 && f_v != 2) {
+                    const long icell_face = WGD->domain.face(i_v, j_v, k);
+                    if (xv > dn_v) {
+                      const double r = static_cast<double>(dn_v) / (xv + wake_factor * dn_v);
+                      const float farwake_vel = static_cast<float>(WGD->v0[icell_face] * (1.0 - r * std::sqrt(r)));
+                      if (canyon_factor == 1.0f && !spreading) {
+                        v0_modified.push_back(farwake_vel);
+                        v0_mod_id.push_back(icell_face);
+                        WGD->w0[icell_face] = 0.0f;
+                      }
                     } else {
-                      WGD->w0[icell_face] = 0.0;
+                      if (spreading) WGD->wakeCavity[icell_face] |= 2;
+                      const double t_cav = 1.0 - xv / (cavity_factor * dn_v);
+                      WGD->v0[icell_face] = static_cast<float>(-v0_h * MIN_S(t_cav * t_cav, 1.0)
+                                            * MIN_S(std::sqrt(1.0 - std::abs(yv * inv_y_norm)), 1.0));
+                      if (tall_flag == 1 && xv <= (dn_v * 0.5f) && z_build >= z_s) {
+                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                      } else if (tall_flag == 1 && xv > (dn_v * 0.5f) && z_build >= z_s) {
+                        WGD->w0[icell_face] = MIN_S(static_cast<float>(z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                      } else if (tall_flag == 1 && z_build < z_s) {
+                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-2.0 * z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                      } else {
+                        WGD->w0[icell_face] = 0.0f;
+                      }
                     }
                   }
                 }
               }
 
-              i_w = ceil(((xc + x_wall) * cos(upwind_dir) - yc * sin(upwind_dir) + building_cent_x) / dx) - 1;
-              j_w = ceil(((xc + x_wall) * sin(upwind_dir) + yc * cos(upwind_dir) + building_cent_y) / dy) - 1;
+              // w component / icellflag
+              const int i_w = static_cast<int>(std::ceil(gx_div)) - 1;
+              const int j_w = static_cast<int>(std::ceil(gy_div)) - 1;
               if (i_w < nx - 2 && i_w > 0 && j_w < ny - 2 && j_w > 0) {
-                xp = (i_w + 0.5) * dx - building_cent_x;
-                yp = (j_w + 0.5) * dy - building_cent_y;
-                xw = xp * cos(upwind_dir) + yp * sin(upwind_dir);
-                yw = -xp * sin(upwind_dir) + yp * cos(upwind_dir);
-                Lr_local_w = Lr_node[id] + (yw - yi[id]) * (Lr_node[id + 1] - Lr_node[id]) / (yi[id + 1] - yi[id]);
-                if (perpendicular_flag[id] > 0) {
-                  x_wall_w = xi[id];
-                } else {
-                  x_wall_w = ((xi[id + 1] - xi[id]) / (yi[id + 1] - yi[id])) * (yw - yi[id]) + xi[id];
-                }
+                const float xp = (i_w + 0.5f) * dx - building_cent_x;
+                const float yp = (j_w + 0.5f) * dy - building_cent_y;
+                float xw = xp * cos_u + yp * sin_u;
+                const float yw = -xp * sin_u + yp * cos_u;
+                const float Lr_local_w = Lr_id + (yw - yi_id) * dLr_dyi;
+                const float x_wall_w = is_perp ? xi_id : (dxi_dyi * (yw - yi_id) + xi_id);
                 xw -= x_wall_w;
-                if (abs(yw) < abs(y_norm) && abs(y_norm) > epsilon && z_build < wake_height && wake_height > epsilon) {
+
+                float dn_w = 0.0f;
+                if (y_norm_valid && std::abs(yw) < abs_y_norm) {
+                  const double yr = yw * inv_y_norm;
+                  const double y_term = 1.0 - yr * yr;
                   if (tall_flag == 0) {
-                    dn_w = sqrt((1.0 - pow(yw / y_norm, 2.0)) * (1.0 - pow(z_build / wake_height, 2.0)) * pow(canyon_factor * Lr_local_w, 2.0));
-                  } else if (tall_flag == 1 && k >= k_s) {
-                    dn_w = sqrt((1.0 - pow((yw / y_norm), 2.0)) * (1.0 - pow(((z_build - z_s) / (wake_height - z_s)), 2.0)) * pow((canyon_factor * Lr_local_w), 2.0));
-                  } else if (tall_flag == 1 && k < k_s) {
-                    dn_w = sqrt((1.0 - pow((yw / y_norm), 2.0)) * (1.0 - pow(((z_build - z_s) / z_s), 2.0)) * pow((canyon_factor * (Lr_local_w - x_sep)), 2.0)) + x_sep;
+                    const double cLr = canyon_factor * Lr_local_w;
+                    dn_w = static_cast<float>(std::sqrt(y_term * z_term_std * (cLr * cLr)));
+                  } else if (k >= k_s) {
+                    const double cLr = canyon_factor * Lr_local_w;
+                    dn_w = static_cast<float>(std::sqrt(y_term * z_term_tall_hi * (cLr * cLr)));
+                  } else {
+                    const double cLr = canyon_factor * (Lr_local_w - x_sep);
+                    dn_w = static_cast<float>(std::sqrt(y_term * z_term_tall_lo * (cLr * cLr)) + x_sep);
                   }
-                } else {
-                  dn_w = 0.0;
                 }
 
                 if (xw > farwake_factor * dn_w) {
                   w_wake_flag = 0;
+                } else if (!id_always_exposed && !faceExposed(WGD, id, (i_w + .5) * dx, (j_w + .5) * dy, k)) {
+                  w_wake_flag = 0;
                 }
-                icell_cent = WGD->domain.cell(i_w, j_w, k);
-                icell_face = WGD->domain.face(i_w, j_w, k);
-                if (!faceExposed(WGD,id,(i_w+.5)*dx,(j_w+.5)*dy,k)) w_wake_flag=0;
-                if (dn_w > 0.0 && w_wake_flag == 1 && yw <= yi[id] && yw >= yi[id + 1]
-                    && WGD->icellflag[icell_cent] != 0 && WGD->icellflag[icell_cent] != 2) {
-                  if (xw > dn_w) {
-                    if (canyon_factor == 1 && !spreading) {
-                      WGD->icellflag[icell_cent] = 5;
+                if (dn_w > 0.0f && w_wake_flag == 1 && yw <= yi_id && yw >= yi_next) {
+                  const long icell_cent = WGD->domain.cell(i_w, j_w, k);
+                  const int f_w = icell_init[icell_cent];
+                  if (f_w != 0 && f_w != 2) {
+                    if (xw > dn_w) {
+                      if (canyon_factor == 1.0f && !spreading) {
+                        WGD->icellflag[icell_cent] = 5;
+                      }
+                    } else {
+                      WGD->icellflag[icell_cent] = 4;
                     }
-                  } else {
-                    WGD->icellflag[icell_cent] = 4;
                   }
                 }
                 if (u_wake_flag == 0 && v_wake_flag == 0 && w_wake_flag == 0) {
@@ -667,19 +731,13 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
           }
         }
       }
+
+      for (size_t idx = 0; idx < u0_mod_id.size(); idx++) {
+        WGD->u0[u0_mod_id[idx]] = static_cast<float>(u0_modified[idx]);
+      }
+      for (size_t idx = 0; idx < v0_mod_id.size(); idx++) {
+        WGD->v0[v0_mod_id[idx]] = static_cast<float>(v0_modified[idx]);
+      }
     }
   }
-
-  for (size_t x_id = 0; x_id < u0_mod_id.size(); x_id++) {
-    WGD->u0[u0_mod_id[x_id]] = u0_modified[x_id];
-  }
-
-  for (size_t y_id = 0; y_id < v0_mod_id.size(); y_id++) {
-    WGD->v0[v0_mod_id[y_id]] = v0_modified[y_id];
-  }
-
-  u0_mod_id.clear();
-  v0_mod_id.clear();
-  u0_modified.clear();
-  v0_modified.clear();
 }

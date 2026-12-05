@@ -26,7 +26,7 @@ from dtcc_qes.profiles import LogProfile, MeasuredProfile, PowerLawProfile
 
 from .tables import Inflow
 
-KINDS = ("measured", "power_law", "log", "canopy")
+KINDS = ("measured", "power_law", "log", "canopy", "canopy_exp", "district")
 FIT_HEIGHT = {"D": 200.0, "E": 100.0, "A": 64.0, "B": 64.0, "C": 40.0}  # m: power-law and log fits use points up to
 # 2 H (D, A, B) and 0.4 Z_R (E)
 TAIL_POINTS = 4  # lowest points used for the roughness of the measured profile's log tail
@@ -135,9 +135,49 @@ def canopy_profile(inflow: Inflow, direction: float, *, canopy_roughness: float,
                                               blending_height=float(blending_height)))
 
 
+def canopy_exp_profile(inflow: Inflow, direction: float, *, canopy_attenuation: float, blending_height: float,
+                       interpolation: str = "log_height", roughness_length: float | None = None) -> MeasuredProfile:
+    """The approach profile above the canopy height H (``blending_height``); below it the exponential
+    in-canopy law U(z) = U_a(H) exp(a (z/H - 1)) with a = ``canopy_attenuation`` (Macdonald 2000, a = 9.6
+    lambda_f for cube arrays). A spatial average over the canopy, wakes included."""
+    approach = measured_profile(inflow, direction, interpolation=interpolation, roughness_length=roughness_length)
+    speed_h = reference_speed(approach, blending_height)
+    low = np.geomspace(CANOPY_LOWEST, blending_height, CANOPY_POINTS, endpoint=False)
+    law = speed_h * np.exp(canopy_attenuation * (low / blending_height - 1.0))
+    above = inflow.heights > blending_height
+    return MeasuredProfile(np.r_[low, blending_height, inflow.heights[above]],
+                           np.r_[law, speed_h, inflow.speeds[above]], direction=float(direction),
+                           reference_height=inflow.reference["height"],
+                           roughness_length=approach.roughness_length, below="log", above="constant",
+                           interpolation=interpolation,
+                           metadata=_metadata(inflow, "canopy_exp", canopy_attenuation=float(canopy_attenuation),
+                                              blending_height=float(blending_height)))
+
+
+def district_profile(inflow: Inflow, direction: float, *, canopy_roughness: float, blending_height: float,
+                     district_weight: float, interpolation: str = "log_height",
+                     roughness_length: float | None = None) -> MeasuredProfile:
+    """(1 - w) the approach profile + w the shifted-log canopy profile (CASE_D_PLAN.md section 10.1)."""
+    approach = measured_profile(inflow, direction, interpolation=interpolation, roughness_length=roughness_length)
+    canopy = canopy_profile(inflow, direction, canopy_roughness=canopy_roughness, blending_height=blending_height,
+                            interpolation=interpolation, roughness_length=roughness_length)
+    low = np.geomspace(CANOPY_LOWEST, blending_height, CANOPY_POINTS, endpoint=False)
+    mixed = [(1 - district_weight) * reference_speed(approach, z) + district_weight * reference_speed(canopy, z) for z in low]
+    speed_b = reference_speed(approach, blending_height)
+    above = inflow.heights > blending_height
+    return MeasuredProfile(np.r_[low, blending_height, inflow.heights[above]],
+                           np.r_[mixed, speed_b, inflow.speeds[above]], direction=float(direction),
+                           reference_height=inflow.reference["height"],
+                           roughness_length=approach.roughness_length, below="log", above="constant",
+                           interpolation=interpolation,
+                           metadata=_metadata(inflow, "district", canopy_roughness=float(canopy_roughness),
+                                              blending_height=float(blending_height),
+                                              district_weight=float(district_weight)))
+
+
 def approach_profile(inflow: Inflow, kind: str, direction: float, **options):
     """The profile that normalises K: the inflow itself, or the measured approach flow for "canopy"."""
-    if kind == "canopy":
+    if kind in ("canopy", "canopy_exp", "district"):
         options = {k: v for k, v in options.items() if k in ("interpolation", "roughness_length")}
         return measured_profile(inflow, direction, **options)
     return profile(inflow, kind, direction, **options)
@@ -165,7 +205,8 @@ def log_profile(inflow: Inflow, direction: float, max_height: float | None = Non
 
 def profile(inflow: Inflow, kind: str, direction: float, **options):
     """The inflow profile of ``kind`` ("measured", "power_law", "log" or "canopy") for one direction."""
-    builders = dict(measured=measured_profile, power_law=power_law_profile, log=log_profile, canopy=canopy_profile)
+    builders = dict(measured=measured_profile, power_law=power_law_profile, log=log_profile, canopy=canopy_profile,
+                    canopy_exp=canopy_exp_profile, district=district_profile)
     if kind not in builders:
         raise ValueError(f"kind must be one of {KINDS}")
     return builders[kind](inflow, direction, **options)

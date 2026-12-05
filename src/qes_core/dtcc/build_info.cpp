@@ -2,7 +2,11 @@
 #include "build_info.h"
 #include "qes/Domain.h"
 #include "pedestrian_policy.h"
+#include <algorithm>
 #include <stdexcept>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 namespace dtcc_qes {
 const char *qes_version() { return QES_VERSION_INFO; }
@@ -13,6 +17,14 @@ bool openmp_enabled()
   return true;
 #else
   return false;
+#endif
+}
+int openmp_max_threads()
+{
+#ifdef _OPENMP
+  return std::max(1, omp_get_max_threads());
+#else
+  return 1;
 #endif
 }
 const char *cpu_backend() { return openmp_enabled() ? "OpenMP CPU" : "serial CPU"; }

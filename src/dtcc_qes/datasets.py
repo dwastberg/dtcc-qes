@@ -85,6 +85,7 @@ class _SolverPayload(TypedDict):
     relaxation: NotRequired[float | Literal["grid"] | None]
     stop: NotRequired[Literal["multiplier_change", "velocity", "fixed"]]
     velocity_tolerance: NotRequired[float]
+    method: NotRequired[Literal["sor", "mgcg"]]
 
 
 class _TurbulencePayload(TypedDict):

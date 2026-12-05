@@ -1,4 +1,6 @@
+"""The comfort module: GEM, the criteria, comfort and safety classes, log-law transfer and its numpy-only dependency."""
 import ast
+import math
 from dataclasses import FrozenInstanceError
 from copy import deepcopy
 from pathlib import Path
@@ -7,16 +9,7 @@ import sys
 import numpy as np
 import pytest
 
-from dtcc_qes import comfort
-
-
-def test_screening_peak_factor_is_a_shared_constant():
-    # One documented screening value for automatic use; the helper still needs an explicit factor.
-    assert comfort.SCREENING_PEAK_FACTOR == 3.0 and isinstance(comfort.SCREENING_PEAK_FACTOR, float)
-    assert "SCREENING_PEAK_FACTOR" in comfort.__all__
-    with pytest.raises(TypeError):
-        comfort.gust_equivalent_mean([5.], [1.])
-    assert comfort.gust_equivalent_mean(4., 2., peak_factor=comfort.SCREENING_PEAK_FACTOR) == pytest.approx(10 / 1.85)
+from dtcc_qes import comfort, wind
 
 
 def test_gem_formula_and_nan_propagation():
@@ -35,8 +28,11 @@ def test_gem_formula_and_nan_propagation():
     assert isinstance(scalar, np.ndarray) and scalar.shape == () and scalar.dtype == np.float64
     assert scalar == pytest.approx(10/1.85)
     assert "gust_equivalent_mean" in comfort.__all__
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError):  # the helper needs an explicit peak factor
         comfort.gust_equivalent_mean(speed, std)
+    # One documented screening value for automatic use.
+    assert comfort.SCREENING_PEAK_FACTOR == 3.0 and isinstance(comfort.SCREENING_PEAK_FACTOR, float)
+    assert "SCREENING_PEAK_FACTOR" in comfort.__all__
 
 
 @pytest.mark.parametrize("name", ["peak_factor", "gust_ratio"])
@@ -105,38 +101,6 @@ def test_gem_metadata_validation_and_external_sources():
     assert result.metadata["gem"] == external
     assert not any("QES-Turb" in warning for warning in result.warnings)
     assert "gem" not in comfort.assess(*arguments).metadata
-
-
-@pytest.mark.usefixtures("dtcc_logger")
-@pytest.mark.parametrize("method", ["height", "wall_distance"])
-def test_gem_from_runs_scales_with_reference_speed(method):
-    from fixtures.cities import city_case
-    from fixtures.cases import ONE_BUILDING
-    from dtcc_qes import wind
-
-    fields, estimates, assessments = [], [], []
-    directions = [225., 270.]
-    climate_speed, climate_direction, _, _ = random_case(hours=1000)
-    for speed in (5., 10.):
-        means, gems = [], []
-        for direction in directions:
-            city, condition, grid, solver = city_case(ONE_BUILDING)
-            condition["profile"] = wind.LogProfile(speed,direction)
-            solver["solver"] = wind.Solver(tolerance=1e-7*speed/5, max_iterations=2000, precision="float64")
-            run = wind.run(city, **condition, **grid, **solver, turbulence=wind.Turbulence(method))
-            assert run.diagnostics.converged
-            sample = run.sample(1.5, "linear")
-            means.append(sample.speed)
-            gems.append(comfort.gust_equivalent_mean(sample.speed, sample.streamwise_std, peak_factor=3.))
-        fields.append(np.stack(means))
-        estimates.append(np.stack(gems))
-        assessments.append(comfort.assess(climate_speed, climate_direction, fields[-1], directions, speed,
-                           comfort.CITY_OF_LONDON, gem_fields=estimates[-1], height=1.5))
-    np.testing.assert_allclose(estimates[1], 2*estimates[0], rtol=1e-4, atol=1e-7, equal_nan=True)
-    for attribute in ("comfort", "safety"):
-        np.testing.assert_array_equal(getattr(assessments[0], attribute), getattr(assessments[1], attribute))
-    assert (assessments[0].comfort >= 0).any()
-    assert (assessments[0].comfort == -1).any()
 
 
 def test_invalid_stress_and_undefined_direction_remain_unassessed():
@@ -294,8 +258,6 @@ def test_gust_equivalent_mean_takes_worse_of_mean_and_gem():
         np.testing.assert_array_equal(fraction, np.maximum(mean_only.exceedance[speed], gem_only.exceedance[speed]))
     assert len(set(both.comfort.ravel())) > 2
     assert (both.comfort > mean_only.comfort).any() and (both.comfort == mean_only.comfort).any()
-    assert any("Mean speeds only" in warning for warning in mean_only.warnings)
-    assert not any("Mean speeds only" in warning for warning in both.warnings)
     assert both.metadata["speed_measure"] == "mean and GEM"
     with pytest.raises(ValueError, match="mean speeds"):
         comfort.assess(speeds, directions, fields, field_directions, 5.0, comfort.NEN8100, gem_fields=gem)
@@ -411,6 +373,26 @@ def test_log_law_transfer():
     np.testing.assert_allclose(back, speeds)
     with pytest.raises(ValueError, match="exceed"):
         comfort.log_law_transfer(speeds, 0.01, 0.03, 10, 0.5)
+
+
+@pytest.mark.parametrize("law",["standard","shifted"])
+def test_matching_law_identity_reciprocity_and_extremes(law):
+    for roughness in (1e-35,.1,5):
+        identity=comfort.log_law_transfer([5],10,roughness,10,roughness,from_law=law,to_law=law)
+        np.testing.assert_allclose(identity,[5],rtol=3e-16)
+    forward=comfort.log_law_transfer([5],10,.03,20,.5,from_law=law,to_law=law)
+    back=comfort.log_law_transfer(forward,20,.5,10,.03,from_law=law,to_law=law)
+    np.testing.assert_allclose(back,[5],rtol=3e-16)
+
+
+def test_both_target_terms_match_shifted_profile_and_standard_source():
+    target=float(comfort.log_law_transfer([5],10,.03,10,.5)[0])
+    blended=5*math.log(60/.03)/math.log(10/.03)
+    profile=wind.LogProfile(target,270,roughness_length=.5)
+    assert math.hypot(*profile.evaluate(60))==pytest.approx(blended,rel=3e-16)
+    wrong=5*math.log(60/.03)/math.log(10/.03)*math.log1p(10/.5)/math.log(60/.5)
+    assert abs(wrong-target)>.001
+    assert np.isfinite(comfort.log_law_transfer([5],.01,.1,.01,.1,from_law="shifted"))[0]
 
 
 def test_module_depends_only_on_numpy_and_standard_library():

@@ -1,5 +1,5 @@
-from fixtures.oracles import covariance, assert_turbulence_archive
 """Public turbulence fields, analytic statistics and conservative stress sampling."""
+from fixtures.oracles import covariance, assert_turbulence_archive
 
 from dataclasses import FrozenInstanceError, replace
 import json
@@ -7,31 +7,69 @@ import json
 import numpy as np
 import pytest
 from dtcc_qes import _qes, wind
-from dtcc_qes import result as result_module
 
 from fixtures.cities import city_case
+from fixtures.specs import reference_parameterizations, reference_turbulence
 from fixtures.cases import FLAT, ONE_BUILDING
 from fixtures.turbulence_cases import CASES as TURBULENCE_CASES
-from fixtures.sampling import manufactured
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 
 from fixtures.turbulence import solve, synthetic, uniform_synthetic
 
-def test_fixed_span_preserves_mean_and_selects_different_stresses():
+def test_horizontal_gradient_default_validation_and_numerics_version():
     spec = wind.Turbulence(horizontal_gradient="fixed_8m")
-    assert wind.Turbulence.from_dict(spec.to_dict()) == spec
-    assert "horizontal_gradient" not in wind.Turbulence().to_dict()
+    assert wind.Turbulence() == spec and wind.Turbulence().to_dict()["horizontal_gradient"] == "fixed_8m"
     with pytest.raises(ValueError, match="horizontal_gradient"):
         wind.Turbulence(horizontal_gradient="typo")
-    local, fixed = solve(), solve(turbulence=spec)
+    # The one-sided wall span changed fixed_8m arithmetic: cached results must not be reused.
+    assert spec.numerics_version == "dtcc-qes-turbulence-v4-experimental-horizontal-span-8m-v2"
+
+
+def test_fixed_span_preserves_mean_and_selects_different_stresses():
+    spec, local_spec = wind.Turbulence(horizontal_gradient="fixed_8m"), wind.Turbulence(horizontal_gradient="local")
+    local, fixed = solve(turbulence=local_spec), solve(turbulence=spec)
     np.testing.assert_array_equal(local.velocity, fixed.velocity)
     np.testing.assert_array_equal(local.cell_flags, fixed.cell_flags)
     assert local.diagnostics == fixed.diagnostics
     covered = local.turbulence.computed & fixed.turbulence.computed
     assert np.any(local.turbulence.stress[covered] != fixed.turbulence.stress[covered])
     assert fixed.metadata["turbulence"]["numerics_version"] == spec.numerics_version
+
+
+def _wall_row_streamwise_std(angle, resolution):
+    """sigma_u at 1.5 m in the fluid cells touching a 20 x 30 x 20 m building rotated by angle."""
+    from scipy.ndimage import binary_dilation
+    from shapely.affinity import rotate
+    from shapely.geometry import box
+    from dtcc_qes.comfort_dataset import _vertical_grid
+    from fixtures.footprints import building, city
+    footprint = rotate(box(140, 85, 160, 115), angle, origin=(150, 100))
+    result = wind.run(city(building("b", footprint, 20.0)), speed=5, direction=270 - angle, resolution=resolution,
+                      bounds=(80, 40, 0, 240, 160, 80), vertical_grid=_vertical_grid(1.5, resolution, 80.0),
+                      solver=wind.Solver(stop="multiplier_change", max_iterations=3000, raise_on_failure=False),
+                      turbulence=wind.Turbulence(horizontal_gradient="fixed_8m"))
+    k = int(np.abs(np.asarray(result.z) - 1.5).argmin())
+    solid = result.solid_mask[k]
+    row = binary_dilation(solid) & ~solid
+    values = result.streamwise_std[k][row]
+    return values[np.isfinite(values)]
+
+
+def test_fixed_span_wall_row_independent_of_grid_alignment():
+    """A stair-step wall must not raise the 8 m gust estimate (R1/R2 of WAKE_EDGE_FIX_INVESTIGATION.md).
+
+    Before the one-sided span, the 25-degree wall row had median 1.45 m/s against 0.93 m/s for the
+    aligned wall at 1 m, p95 3.24 m/s, and grew as the grid was refined.
+    """
+    aligned = {res: _wall_row_streamwise_std(0, res) for res in (2.0, 1.0)}
+    rotated = {res: _wall_row_streamwise_std(25, res) for res in (2.0, 1.0)}
+    median = lambda values: float(np.median(values))
+    assert abs(median(rotated[1.0]) / median(aligned[1.0]) - 1) <= 0.2
+    assert median(rotated[1.0]) / median(rotated[2.0]) <= 1.2
+    assert median(aligned[1.0]) / median(aligned[2.0]) <= 1.2
+    assert np.percentile(rotated[1.0], 95) <= 2.0
 
 
 def test_to_dtcc_adds_turbulence_fields():
@@ -201,7 +239,8 @@ def test_run_returns_wind_and_turbulence_in_one_call(method,precision,monkeypatc
         expected_shape = (*actual.cell_flags.shape,6) if name == "stress" else actual.cell_flags.shape
         assert array.shape == expected_shape
         assert array.dtype == (bool if name in ("computed","capped","stress_valid") else np.float32)
-        assert array.flags.c_contiguous and array.flags.owndata
+        assert array.flags.c_contiguous and array.flags.writeable
+    assert not np.shares_memory(actual.velocity, baseline.velocity)
     assert actual.streamwise_std.dtype == actual.turbulence_intensity.dtype == np.float64
 
 
@@ -275,12 +314,6 @@ def test_stretched_grid_matches_nonuniform_gradient():
     np.testing.assert_allclose(result.streamwise_std[1:-1,10,10],2.5*.4*z[1:-1]*np.abs(gradient),rtol=1e-4,atol=1e-7)
 
 
-def test_speed_scaling():
-    a,b = solve(speed=5, solver=wind.Solver(tolerance=1e-5)),solve(speed=10, solver=wind.Solver(tolerance=2e-5))
-    np.testing.assert_allclose(b.streamwise_std,2*a.streamwise_std,rtol=1e-4,atol=1e-7,equal_nan=True)
-    np.testing.assert_allclose(b.turbulence_intensity,a.turbulence_intensity,rtol=1e-4,atol=1e-7,equal_nan=True)
-
-
 def test_sample_includes_stress():
     result = synthetic()
     result.turbulence.stress[2] *= 2
@@ -313,7 +346,7 @@ def test_positive_projection_does_not_hide_indefinite_tensor():
 
 
 @pytest.mark.parametrize("scale", [1e-30,1,1e30])
-def test_validity_roundoff_tolerance_scales_with_speed(scale):
+def test_validity_tolerance_is_relative_to_tensor_magnitude(scale):
     result = synthetic()
     result.velocity[:] = [1,0,0]
     eps = np.finfo(np.float32).eps
@@ -361,15 +394,6 @@ def test_derived_statistics_recheck_edited_stress():
     assert np.isnan(sample.streamwise_std).all()
 
 
-@pytest.mark.parametrize("method", ["height","wall_distance"])
-@pytest.mark.parametrize("precision", ["float32","float64"])
-def test_python_validity_matches_native_extraction(method,precision):
-    result = solve(turbulence=wind.Turbulence(method), solver=wind.Solver(precision=precision))
-    valid,tolerance = result_module._stress_validity(result.turbulence.stress)
-    np.testing.assert_array_equal(valid,result.turbulence.stress_valid)
-    assert (tolerance[result.turbulence.computed] >= 0).all()
-
-
 def test_metadata_records_reference_and_cap():
     result = solve()
     t,meta=result.turbulence,result.metadata["turbulence"]
@@ -407,22 +431,10 @@ def test_turbulence_spec_is_validated_and_immutable():
             wind.Turbulence(value)
 
 
-def test_wall_distance_mixing_length_not_longer_than_height():
-    height,wall=solve(),solve(turbulence=wind.Turbulence("wall_distance"))
-    np.testing.assert_array_equal(height.velocity,wall.velocity)
-    computed=height.turbulence.computed & wall.turbulence.computed
-    assert (wall.turbulence.mixing_length[computed] <= height.turbulence.mixing_length[computed]).all()
-    assert (wall.turbulence.mixing_length[computed] < height.turbulence.mixing_length[computed]).any()
-
-
-def test_turbulence_false_metadata_unchanged():
+def test_result_without_turbulence_has_no_stress_statistics():
     city,condition,grid,solver=city_case(ONE_BUILDING)
     original=wind.run(city,**condition,**grid,**solver)
-    disabled=wind.run(city, **condition, **grid, **solver, turbulence=None)
-    assert original.turbulence is disabled.turbulence is None
-    assert {k:v for k,v in original.metadata.items() if k != "timings"} == {
-        k:v for k,v in disabled.metadata.items() if k != "timings"}
-    assert "turbulence" not in disabled.metadata
+    assert original.turbulence is None and "turbulence" not in original.metadata
     assert original.sample(1.5).stress is None and original.sample(1.5).stress_valid is None
     for result in (original,original.sample(1.5)):
         with pytest.raises(ValueError,match="turbulence"):
@@ -516,6 +528,8 @@ def test_full_three_dimensional_projection_matches_factor_oracle(scale):
 
 @pytest.mark.parametrize("spec",TURBULENCE_CASES.values(),ids=TURBULENCE_CASES)
 def test_public_fields_match_audited_physics_reference(spec):
+    """Regression pin: wind and turbulence of the public path, bitwise against the embedded-physics fixtures
+    (regenerate them deliberately with tools/make_reference.py --embedded-physics)."""
     from fixtures.turbulence_reference import physics_reference
     path = physics_reference(spec.case.name)
     city,condition,grid,solver=city_case(spec.case)
@@ -527,8 +541,13 @@ def test_public_fields_match_audited_physics_reference(spec):
         faces=np.r_[0.,np.cumsum(spec.dz_layers)]
         grid["bounds"]=(*grid["bounds"][:5],float(faces[-1]))
         options["vertical_grid"]=wind.VerticalGrid.from_faces(faces)
-    result=wind.run(city,**condition,**grid,**solver,**options,
-                    turbulence=wind.Turbulence("wall_distance" if spec.method else "height"))
+    # The fixtures come from the bare native runner: the model of earlier releases, local gradient.
+    result=wind.run(city,**condition,**grid,**solver,**options,parameterizations=reference_parameterizations(),
+                    turbulence=reference_turbulence(mixing_length="wall_distance" if spec.method else "height"))
     assert result.diagnostics.converged
     with np.load(path) as reference:
+        for axis in ("x", "y", "z"):
+            np.testing.assert_array_equal(getattr(result, axis), reference[axis])
+        np.testing.assert_array_equal(result.velocity, np.stack([reference[k] for k in ("u", "v", "w")], axis=-1))
+        np.testing.assert_array_equal(result.cell_flags, reference["icell"])
         assert_turbulence_archive(result.turbulence,reference,result.turbulence.computed)

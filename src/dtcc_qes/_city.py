@@ -13,6 +13,7 @@ from shapely.validation import explain_validity
 from dtcc_core.model import Building, BuildingPart, City, Surface, Terrain
 
 from . import _qes
+from .parameterizations import Parameterizations
 from ._grid import MAX_AXIS_CELLS, accumulation_tolerance, cell_centres, exceeds_index_limit
 from ._validation import real as number
 from .vertical_grid import effective_faces
@@ -278,7 +279,7 @@ def default_domain_top(heights, reference_height, vertical_clearance, spacing, *
 
 def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, resolution,
                    bounds, horizontal_padding, vertical_clearance, max_cells, terrain, vertical_grid=None,
-                   turbulence=False, _footprints=None):
+                   turbulence=False, _footprints=None, _finalize_cache=None):
     if not isinstance(turbulence, bool):
         raise ValueError("turbulence must be a bool")
     z_ref = turbulence_reference_height(city.heights, roughness_length) if turbulence else None
@@ -454,8 +455,18 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     final_footprints = None
     if _footprints is not None:
         from ._footprints import finalize_footprints
-        final_footprints = finalize_footprints(_footprints, effective_faces=faces,
-            origin=origin, resolution=spacing, shape=(nz,ny,nx), terrain=terrain, max_cells=max_cells)
+        cache_key = (
+            (tuple(map(float, origin)), (nz, ny, nx), spacing, tuple(faces.tolist()), terrain, max_cells)
+            if _finalize_cache is not None
+            else None
+        )
+        if cache_key is not None and cache_key in _finalize_cache:
+            final_footprints = _finalize_cache[cache_key]
+        else:
+            final_footprints = finalize_footprints(_footprints, effective_faces=faces,
+                origin=origin, resolution=spacing, shape=(nz,ny,nx), terrain=terrain, max_cells=max_cells)
+            if cache_key is not None:
+                _finalize_cache[cache_key] = final_footprints
         local_rings = [np.asarray(c.polygon.exterior.coords)+np.asarray(_footprints.anchor)-origin[:2]
                        for c in final_footprints.solids]
         vertical_metadata["roof_representation"] = [dict(native_id=r["native_id"],
@@ -484,6 +495,10 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
     native_grid.nx, native_grid.ny, native_grid.nz = counts
     native_grid.cell_size, native_grid.max_cells = spacing, max_cells
     model = _qes.ModelSettings()
+    # The Python default model (with its default package), so every product built on a prepared domain
+    # (wind.run, the datasets, the comfort assessment) starts from it; wind.run then applies the caller's
+    # Parameterizations. The native defaults are the QES-Winds ones.
+    Parameterizations()._apply(model)
     model.roughness_length = roughness_length
     model.sensor_x = (min(5, nx - 1) + 0.5) * spacing
     model.sensor_y = (min(15, ny - 1) + 0.5) * spacing

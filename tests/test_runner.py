@@ -1,6 +1,6 @@
+"""The native WindRunner binding without the city adapter: arrays in and out, validation and recovery."""
 from fixtures.oracles import stress_validity
 from fixtures.oracles import assert_wind_archive
-"""Step 4 exercises the private array boundary, without the city adapter."""
 
 import gc
 import logging
@@ -40,13 +40,17 @@ def test_bound_runner_matches_reference(case):
     assert result["cell_flags"].shape == (g.nz, g.ny, g.nx)
     for name in ("x", "y", "z", "velocity", "cell_flags"):
         array = result[name]
-        assert array.flags.c_contiguous and array.flags.owndata
+        assert array.flags.c_contiguous and array.flags.writeable
         assert array.dtype == (np.int32 if name == "cell_flags" else np.float32)
     diagnostics = result["diagnostics"]
     assert diagnostics["converged"]
     assert diagnostics["max_lagrange_multiplier_change"] <= diagnostics["tolerance"]
     assert result["building_count"] == len(case.buildings)
     assert result["turbulence"] is None
+    saved_velocity = result["velocity"].copy()
+    del runner
+    gc.collect()
+    np.testing.assert_array_equal(result["velocity"], saved_velocity)
 
 
 from fixtures.specs import native_turbulence as turbulence_settings
@@ -86,7 +90,7 @@ def test_turbulence_arrays_masks_metadata_and_ownership(method, precision):
         array = turb[name]
         assert array.shape == ((*shape, 6) if name == "stress" else shape)
         assert array.dtype == (np.float32 if name in float_arrays else np.uint8)
-        assert array.flags.c_contiguous and array.flags.owndata
+        assert array.flags.c_contiguous and array.flags.writeable
     computed = turb["state"] > 0
     assert computed.sum() == turb["computed_cells"]
     assert not computed[-1].any() and not computed[:, (0, -1), :].any()
@@ -156,18 +160,6 @@ def test_unsupported_turbulence_method_preserves_preparation(method):
     assert recovered["turbulence"] is None and recovered["building_count"] == 0
 
 
-def test_turbulence_margin_failure_preserves_preparation():
-    runner, condition, solver = prepared(FLAT)
-    grid, model, _, _, arrays = inputs(ONE_BUILDING)
-    grid.nz = 13
-    with pytest.raises(ValueError, match=r"domain top.*24.*margin.*30"):
-        runner.prepare(grid, model, **arrays, turbulence=turbulence_settings())
-    assert runner.solve(condition, solver)["turbulence"] is None
-    grid.nz = 15
-    runner.prepare(grid, model, **arrays, turbulence=turbulence_settings())
-    assert runner.solve(condition, solver)["turbulence"]["reference_height"] == 24
-
-
 @pytest.mark.parametrize("case,nz,roughness,sufficient_nz", [
     (FLAT, 6, 0.05, 8),      # Below the 15 m rotation reference.
     (FLAT, 20, 0.5, 28),     # zRef=50 m lies above the domain.
@@ -175,16 +167,18 @@ def test_turbulence_margin_failure_preserves_preparation():
     (ONE_BUILDING, 12, 0.1, 15),  # zRef is exactly the top face.
 ])
 @pytest.mark.parametrize("method", [0, 1])
-def test_turbulence_preflight_reports_sufficient_top(case, nz, roughness, sufficient_nz, method, caplog):
+def test_turbulence_preflight_reports_sufficient_top_and_keeps_the_previous_preparation(
+        case, nz, roughness, sufficient_nz, method, caplog):
+    runner, condition, solver = prepared(FLAT)
     grid, model, _, _, arrays = inputs(case)
     grid.nz, model.roughness_length = nz, roughness
-    runner = _qes.WindRunner()
     settings = turbulence_settings(method)
     with caplog.at_level(logging.DEBUG, logger="dtcc-qes"):
         with pytest.raises(ValueError, match=rf"zRef .*margin.*sufficient top of {2*sufficient_nz} m"):
             runner.prepare(grid, model, **arrays, turbulence=settings)
     assert not any("Initialization of turbulence model" in record.message for record in caplog.records)
     assert grid.nz == nz
+    assert runner.solve(condition, solver)["turbulence"] is None  # the earlier preparation still solves
     grid.nz = sufficient_nz
     runner.prepare(grid, model, **arrays, turbulence=settings)
 

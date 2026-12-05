@@ -48,18 +48,29 @@ void LocalMixingDefault::defineMixingLength(WINDSGeneralData *WGD, const std::ve
 {
   WGD->ensureMixingLengthStorage();
   auto [nx, ny, nz] = WGD->domain.getDomainCellNum();
+  const int cx = nx - 1;
+  const int cy = ny - 1;
+  const int cz = nz - 1;
+  double *ml = WGD->mixingLengths.data();
+  const float *terrain = WGD->terrain.data();
+  const float *z = WGD->domain.z.data();
+  const int *flag_data = flags.data();
 
   // Terrain-relative height on every physical cell, including the top layer.
-  for (int i = 0; i < nx - 1; i++) {
-    for (int j = 0; j < ny - 1; j++) {
-      for (int k = 1; k < nz - 1; k++) {
-        int icell_cent = WGD->domain.cell(i, j, k);
-        if (flags[icell_cent] != 0 && flags[icell_cent] != 2) {
-          WGD->mixingLengths[icell_cent] = WGD->domain.z[k] - WGD->terrain[WGD->domain.cell2d(i, j)];
+#pragma omp parallel for schedule(static) collapse(2)
+  for (int k = 1; k < cz; ++k) {
+    for (int j = 0; j < cy; ++j) {
+      const float zk = z[k];
+      const std::size_t row2d = static_cast<std::size_t>(j) * cx;
+      const std::size_t row3d = row2d + static_cast<std::size_t>(k) * cx * cy;
+      for (int i = 0; i < cx; ++i) {
+        const std::size_t idx = row3d + i;
+        const int f = flag_data[idx];
+        double val = ml[idx];
+        if (f != 0 && f != 2) {
+          val = static_cast<double>(zk - terrain[row2d + i]);
         }
-        if (WGD->mixingLengths[icell_cent] < 0.0) {
-          WGD->mixingLengths[icell_cent] = 0.0;
-        }
+        ml[idx] = val < 0.0 ? 0.0 : val;
       }
     }
   }

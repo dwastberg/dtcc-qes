@@ -21,42 +21,18 @@ AB_DOMAIN = dict(padding=96.0, downstream=256.0, clearance=128.0)
 CASE_DEFAULTS = {"A": AB_DOMAIN, "B": AB_DOMAIN}  # settings the run name leaves out, per case
 MAX_ASPECT = 4.0  # stretched layers grow to at most this multiple of the probe-layer thickness
 CITIES = ("exact", "qes_ready", "slabs_filled")
-INFLOWS = ("measured", "power_law", "log", "canopy")
-LATER_FIELDS = dict(parameterizations=(), canopy_roughness=None, blending_height=None, ground_roughness=None,
+INFLOWS = ("measured", "power_law", "log", "canopy", "canopy_exp", "district")
+LATER_FIELDS = dict(parameterizations=(), canopy_roughness=None, blending_height=None, canopy_attenuation=None,
+                    district_weight=None,
+                    ground_roughness=None,
                     downstream=None, relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3,
-                    turbulence_inflow=False)
+                    turbulence_inflow=False, horizontal_gradient="local")
 STOPS = ("multiplier_change", "velocity", "fixed")
-
-
-@dataclass(frozen=True)
-class ExperimentSpec:
-    """Separate research identity; historical RunSpec keys retain their schema.
-
-    Parent and implementation identities are mandatory. Every experimental
-    coefficient/cache/closure setting belongs in ``settings`` and the run key.
-    """
-    experiment: str
-    parent: str
-    implementation: str
-    settings_json: str
-    baseline: "RunSpec | None" = None
-
-    def __post_init__(self):
-        if not self.experiment or not self.parent or not self.implementation:
-            raise ValueError("Experiment, parent and implementation identities are required")
-        settings = json.loads(self.settings_json)
-        if not isinstance(settings,dict):
-            raise ValueError("Experiment settings must be a JSON object")
-        object.__setattr__(self,"settings_json",json.dumps(settings,sort_keys=True,allow_nan=False,separators=(",",":")))
-
-    def to_dict(self):
-        return dict(schema="aij-physics-experiment-v1",experiment=self.experiment,parent=self.parent,
-                    implementation=self.implementation,settings=json.loads(self.settings_json),
-                    baseline=None if self.baseline is None else self.baseline.to_dict())
-
-    @property
-    def key(self):
-        return hashlib.sha256(json.dumps(self.to_dict(),sort_keys=True,allow_nan=False).encode()).hexdigest()[:24]
+# The fixed reference every RunSpec's parameterizations are relative to: the QES-Winds model of the
+# releases before the default package (CASE_D_PLAN.md section 13), so run keys and arm names keep their
+# meaning when the package defaults change. The package itself is an explicit arm (run_full_validation.PRODUCT).
+REFERENCE_PARAMETERIZATIONS = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=False,
+                                   district_background=False)
 
 
 @dataclass(frozen=True)
@@ -81,11 +57,13 @@ class RunSpec:
     checkpoint_interval: int = 25
     turbulence: bool = True
     max_cells: int = 20_000_000
-    # wind.Parameterizations fields that differ from the defaults, as sorted (name, value) pairs;
+    # wind.Parameterizations fields that differ from REFERENCE_PARAMETERIZATIONS, as sorted (name, value) pairs;
     # a mapping is accepted and normalised.
     parameterizations: tuple = ()
     canopy_roughness: float | None = None  # m, z0 of the in-canopy log law (inflow "canopy")
     blending_height: float | None = None  # m, where the in-canopy law meets the approach profile
+    canopy_attenuation: float | None = None  # a of the exponential in-canopy law (inflow "canopy_exp")
+    district_weight: float | None = None  # w of the district background (inflow "district")
     ground_roughness: float | None = None  # m, replaces the profile's tail z0 (QES-Turb wall model, lower tail)
     downstream: float | None = None  # m, Cases A and B: domain length behind the building
     # wind.Solver options of SOLVER_STOP_RULE.md: SOR factor (None: 1.78), stop rule and its tolerance.
@@ -95,6 +73,8 @@ class RunSpec:
     # P1b (TRANSPORT_FIELD_PLAN.md): QES-Turb with the inflow table's k as an ambient floor and the
     # Blackadar bound 0.09 delta (``inflow.turbulence_options``). Cases with an inflow k table only.
     turbulence_inflow: bool = False
+    # wind.Turbulence horizontal_gradient: "local" (default) or "fixed_8m", the comfort gust setting.
+    horizontal_gradient: str = "local"
 
     def __post_init__(self):
         object.__setattr__(self, "parameterizations", parameterization_changes(dict(self.parameterizations)))
@@ -103,7 +83,18 @@ class RunSpec:
         if self.city not in CITIES or self.inflow not in INFLOWS:
             raise ValueError(f"city must be one of {CITIES} and inflow one of {INFLOWS}")
         canopy = (self.canopy_roughness, self.blending_height)
-        if self.inflow == "canopy":
+        if self.inflow == "canopy_exp":
+            if self.canopy_roughness is not None or not (self.canopy_attenuation or 0) > 0 or not (self.blending_height or 0) > 0:
+                raise ValueError("The canopy_exp inflow needs canopy_attenuation > 0 and blending_height > 0, no canopy_roughness")
+        elif self.canopy_attenuation is not None:
+            raise ValueError("canopy_attenuation requires inflow='canopy_exp'")
+        elif self.inflow == "district":
+            if None in canopy or not 0 < self.canopy_roughness < self.blending_height \
+                    or not (self.district_weight is not None and 0 < self.district_weight <= 1):
+                raise ValueError("The district inflow needs 0 < canopy_roughness < blending_height and 0 < district_weight <= 1")
+        elif self.district_weight is not None:
+            raise ValueError("district_weight requires inflow='district'")
+        elif self.inflow == "canopy":
             if None in canopy or not 0 < self.canopy_roughness < self.blending_height:
                 raise ValueError("The canopy inflow needs 0 < canopy_roughness < blending_height")
         elif canopy != (None, None):
@@ -114,12 +105,16 @@ class RunSpec:
             raise ValueError("downstream is required for Cases A and B, and only for them")
         if self.stop not in STOPS:
             raise ValueError(f"stop must be one of {STOPS}")
+        if self.horizontal_gradient not in ("local", "fixed_8m"):
+            raise ValueError("horizontal_gradient must be 'local' or 'fixed_8m'")
+        if self.horizontal_gradient != "local" and not self.turbulence:
+            raise ValueError("horizontal_gradient needs turbulence")
         if self.turbulence_inflow and (not self.turbulence or self.case == "C" or self.inflow != "measured"):
             raise ValueError("turbulence_inflow needs turbulence, a measured inflow and a case with an inflow k "
                              "table (A, B, D or E)")
 
     def parameterization_spec(self) -> "wind.Parameterizations":
-        return wind.Parameterizations(**dict(self.parameterizations))
+        return wind.Parameterizations(**{**REFERENCE_PARAMETERIZATIONS, **dict(self.parameterizations)})
 
     @property
     def probe_layer(self) -> float:
@@ -155,11 +150,16 @@ class RunSpec:
                   None if self.ground_roughness is None else f"z0g{self.ground_roughness:g}"]
         if self.inflow == "canopy":
             parts.append(f"z0u{self.canopy_roughness:.3g}-zb{self.blending_height:.3g}")
+        if self.inflow == "district":
+            parts.append(f"z0u{self.canopy_roughness:.3g}-zb{self.blending_height:.3g}-w{self.district_weight:.3g}")
+        if self.inflow == "canopy_exp":
+            parts.append(f"a{self.canopy_attenuation:.3g}-H{self.blending_height:.3g}")
         parts += [f"{name}{value:g}" for name, value in self.parameterizations]
         parts += [None if self.relaxation is None else
                   f"w{self.relaxation}" if isinstance(self.relaxation, str) else f"w{self.relaxation:g}",
                   {"multiplier_change": None, "fixed": "fixed"}.get(self.stop, f"velocity{self.velocity_tolerance:.0e}"),
-                  "turbinflow" if self.turbulence_inflow else None]
+                  "turbinflow" if self.turbulence_inflow else None,
+                  None if self.horizontal_gradient == "local" else self.horizontal_gradient.replace("_", "")]
         return "-".join(p for p in parts if p)
 
     @classmethod
@@ -171,7 +171,7 @@ class RunSpec:
 
 
 def parameterization_changes(values: dict) -> tuple:
-    """Validated wind.Parameterizations settings that differ from the defaults, sorted by name."""
-    spec = wind.Parameterizations(**values).to_dict()
-    default = wind.Parameterizations().to_dict()
+    """Validated wind.Parameterizations settings that differ from the reference, sorted by name."""
+    spec = wind.Parameterizations(**{**REFERENCE_PARAMETERIZATIONS, **values}).to_dict()
+    default = wind.Parameterizations(**REFERENCE_PARAMETERIZATIONS).to_dict()
     return tuple(sorted((name, value) for name, value in spec.items() if value != default[name]))

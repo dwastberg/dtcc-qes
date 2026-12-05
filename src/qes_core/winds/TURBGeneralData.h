@@ -36,6 +36,7 @@
 
 #include <math.h>
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include <functional>
@@ -59,13 +60,35 @@
  */
 class TURBGeneralData
 {
+private:
+  std::shared_ptr<std::vector<int>> icellfluid_storage_;
+  std::shared_ptr<std::vector<int>> iturbflag_storage_;
+  std::shared_ptr<std::vector<float>> Lm_storage_;
 
 public:
-  TURBGeneralData(const TurbulenceConfig &, WINDSGeneralData *);
+  struct FusedOutput {
+    float *stress = nullptr;
+    float *tke = nullptr;
+    float *co_eps = nullptr;
+    float *mixing_length = nullptr;
+    std::uint8_t *state = nullptr;
+    std::uint8_t *stress_valid = nullptr;
+    std::size_t plane_offset = 0;
+    std::size_t computed_cells = 0;
+    std::size_t capped_cells = 0;
+    std::size_t spectral_limited_cells = 0;
+    std::size_t energy_capped_cells = 0;
+    std::size_t invalid_stress_cells = 0;
+  };
+
+  TURBGeneralData(const TurbulenceConfig &, WINDSGeneralData *, bool allocate_legacy_outputs = true);
+  static std::unique_ptr<TURBGeneralData> cloneForWorker(const TURBGeneralData &src, WINDSGeneralData *worker_wgd);
   virtual ~TURBGeneralData()
   {}
 
   virtual void run();
+  void runFused(FusedOutput &out);
+  void runFusedLayerDual(int k_native, FusedOutput &primary_out, FusedOutput *local_out = nullptr);
 
   // Read-only native observer, installed only for final diagnostic capture.
   // Caller owns its lifetime and must detach it on every exit.
@@ -85,12 +108,13 @@ public:
   float getMixingLengthBound() const noexcept { return mixingLengthBound; }
 
   void derivativeVelocity();
+  std::vector<int> &mutableTurbFlag() { return *iturbflag_storage_; }
 
   // General QES Domain Data
   qes::Domain domain;
 
-  std::vector<int> icellfluid; /**< fluid cells, excluding the domain shell and top layer */
-  std::vector<int> iturbflag; /**< 0 solid, 1 fluid, 2 stair-step terrain wall, 4 stair-step building wall */
+  const std::vector<int> &icellfluid; /**< fluid cells, excluding the domain shell and top layer (immutable after prepare) */
+  const std::vector<int> &iturbflag; /**< 0 solid, 1 fluid, 2 stair-step terrain wall, 4 stair-step building wall (immutable after prepare) */
 
   ///@{
   /** Velocity gradient tensor */
@@ -105,7 +129,7 @@ public:
   std::vector<float> Gzz;
   ///@}
 
-  std::vector<float> Lm; /**< mixing length */
+  const std::vector<float> &Lm; /**< mixing length (immutable after prepare) */
 
   ///@{
   /** stress tensor */
@@ -173,8 +197,16 @@ protected:
   void boundTurbFields();
 
 private:
-  void allocateMemory();
+  struct WorkerTag {};
+  TURBGeneralData(const TURBGeneralData &src, WINDSGeneralData *worker_wgd, WorkerTag);
+  void allocateMemory(bool allocate_legacy_outputs);
+  void ensureGradientStorage();
+  void ensureLegacyOutputs();
+  void computeFusedLegacy();
+  std::vector<std::array<double, 2>> precomputeRotationDirections();
+  std::array<double, 2> computeRotationDirection(int i, int j, bool &used_fallback) const;
   std::array<double, 2> rotationDirection(int i, int j);
+  std::vector<unsigned char> activeColumn;
   std::size_t rotationFallbackColumns = 0;
   // Opt-in inflow consistency (P1b): Blackadar bound and ambient k(z) floor; defaults leave both off.
   bool fixedHorizontalSpan = false;
@@ -182,8 +214,8 @@ private:
   std::vector<float> ambientHeights, ambientTke;
   std::size_t ambientFloorCells = 0;
   float ambientTkeAt(float height) const;
-  // store the wall classes
-  std::vector<std::unique_ptr<TURBWall>> wallVec;
+  // store the wall classes (immutable after construction; shared across worker clones)
+  std::shared_ptr<std::vector<std::unique_ptr<TURBWall>>> wallVec;
 
   // some constants for turbulent model
   const float vonKar = dtcc_qes::mixing_length_von_karman;

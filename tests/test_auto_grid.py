@@ -258,7 +258,7 @@ def test_translated_building_occupancy_and_roofs_use_effective_faces():
     assert not np.any(a.z_faces == np.float32(7.9))
 
 
-def test_automatic_bounds_and_limits_preserve_legacy_rules(monkeypatch):
+def test_auto_grid_top_reaches_the_profile_reference_height_and_limits_apply_before_allocation(monkeypatch):
     spec = wind.VerticalGrid.auto()
     city, _, _, _ = city_case(ONE_BUILDING)
     preview = wind.preview_grid(city, vertical_clearance=35, vertical_grid=spec, profile=wind.LogProfile(1, 0, reference_height=50))
@@ -275,9 +275,12 @@ def test_preview_is_independent_of_wind_direction_and_serializes_requested_effec
     monkeypatch.setattr(_qes, "WindRunner", lambda: pytest.fail("Preview allocated flow fields"))
     city, _, grid, _ = city_case(ONE_BUILDING)
     options = dict(**grid, vertical_grid=wind.VerticalGrid.auto())
-    a, b = wind.preview_grid(city, **options), wind.preview_grid(city, **options)
-    np.testing.assert_array_equal(a.z_faces,b.z_faces)
-    assert a.domain == b.domain
+    a, b = (wind.preview_grid(city, wind.LogProfile(5, direction), **options) for direction in (270, 45))
+    for name in ("x", "y", "z_faces"):
+        np.testing.assert_array_equal(getattr(a, name), getattr(b, name))
+    # Only the recorded inflow velocity at pedestrian height follows the direction.
+    geometry = lambda p: {k: v for k, v in p.domain["vertical_grid"].items() if k != "pedestrian_sampling"}
+    assert geometry(a) == geometry(b)
     metadata = a.domain["vertical_grid"]
     assert metadata["requested_settings"]["upper_layer_cap"] is None
     assert metadata["effective_settings"]["upper_layer_cap"] == 8

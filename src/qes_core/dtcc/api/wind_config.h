@@ -29,9 +29,14 @@ struct ModelSettings {
   double wall_roughness = 0.001;
   int rooftop_flag = 1, upwind_cavity_flag = 2, street_canyon_flag = 1;
   int street_intersection_flag = 0, wake_flag = 2, high_rise_flag = 0, sidewall_flag = 1;
-  int tall_buildings_flag = 0; // 1: root-sum-of-squares shelter and the tall-building zone; needs wake_flag 3
+  int tall_buildings_flag = 0; // 1: the tall-building zone (wake_flag 2 or 3); with wake_flag 3 also root-sum-of-squares shelter
   double angle_fade = 0.0; // degrees; 0 keeps the 10 degree switch of the sidewall and upwind cavity
   double wake_blend = 0.0; // Code-2 lateral Gaussian spread (sigma per metre of fetch).
+  double edge_diffusion = 0.0; // Shear-layer spread of the composed perturbation (sigma per metre of fetch).
+  double edge_diffusion_floor = 0.0; // Lower bound on that sigma, in cells.
+  bool edge_diffusion_keep_far_wake = false;
+  bool district_background = false; // Slow the initial field inside dense districts (lambda_f band).
+  bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width. // No across-wind spread inside the code-2 far wake (flag 5).
 };
 
 struct WindCondition {
@@ -58,6 +63,8 @@ struct SolverOptions {
   // estimate recorded). Adaptive control accepts only "multiplier_change".
   std::string stop_rule = "multiplier_change";
   double velocity_tolerance = 1e-3;
+  // "sor" (default Red/Black SOR) or "mgcg" (geometric multigrid-preconditioned CG).
+  std::string method = "sor";
 };
 
 // Remaining-velocity-error estimate of a "velocity" or "fixed" solve. Values
@@ -114,14 +121,22 @@ struct TurbulenceData {
 };
 
 struct WakeFields {
-  // Spreading wake (wake code 3), physical (z,y,x) cells like velocity.
+  // Spreading wake (wake code 3), physical (z,y,x) cells like velocity. With wake code 2 and the
+  // tall-building zone, deficit is 0 (the far wake is in the mean flow) and tke is the zone's turbulence.
   std::vector<float> deficit; // D, averaged from the four horizontal faces
   std::vector<float> tke;     // k_w = 0.08 max_b U_H,b^2 G_b (m^2/s^2), averaged from the two u faces
+};
+
+struct PlaneOptions {
+  int extract_layer = -1;            // -1: full 3D; >= 0: extract only physical 0-based z layer
+  bool also_local_turbulence = false; // also evaluate local horizontal-gradient turbulence from same mean wind
+  int num_threads = 0;               // 0: default OpenMP team; > 0: per-solve OpenMP thread count for calling thread
 };
 
 struct WindData {
   std::uint64_t operation_id = 0; // Binding transfer/progress correlation.
   int nx = 0, ny = 0, nz = 0;
+  int extracted_layer = -1; // -1: full 3D (nz layers); >= 0: single physical layer (1 layer)
   std::vector<float> x, y, z, z_faces, velocity;
   std::vector<std::int32_t> cell_flags;
   int iterations = 0;
@@ -131,6 +146,7 @@ struct WindData {
   DivergenceStats divergence;
   std::size_t building_count = 0;
   std::optional<TurbulenceData> turbulence;
+  std::optional<TurbulenceData> local_turbulence; // Only when also_local_turbulence is requested.
   std::optional<ControlRecord> control;
   std::optional<CanyonData> experiment;
   std::optional<ReadOnlyTraceData> trace;

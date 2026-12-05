@@ -103,13 +103,14 @@ def test_owned_exports_and_cache_release():
     before = _qes._resource_usage()["wind_grid"]["bytes"]
     with wind.prepare(source, **condition, **grid, turbulence=wind.Turbulence("wall_distance")) as model:
         first = model.mixing_length()
-        assert first.metadata["geometry_reused"]  # No second geometry calculation.
+        assert not first.metadata["geometry_reused"]  # Released after turbulence Lm copy; recomputed on demand.
         expected = first.values.copy()
         first.values[:] = -1
         first.fluid[:] = False
         first.x[:] = -100
         first.metadata["timings"]["computation_seconds"] = -1
         second = model.mixing_length()
+        assert second.metadata["geometry_reused"]
         np.testing.assert_array_equal(second.values, expected)
         assert second.fluid.any() and (second.x > 0).all()
         assert second.metadata["timings"]["computation_seconds"] == 0

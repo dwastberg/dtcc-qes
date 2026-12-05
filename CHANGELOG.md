@@ -12,6 +12,30 @@ Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca66299
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
+- **Default model package; changes default results.** With the default `wake=2`, `wind.Parameterizations()`
+  now resolves four settings to a package that selects itself from the buildings: the tall-building zone
+  (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True`) and the new
+  district background (`district_background=True`). With another wake code or `wake_blend` they resolve to off.
+  `wind.Turbulence()` and the comfort `gust_gradient` default to `horizontal_gradient="fixed_8m"`.
+  - Every prepared domain starts from the Python defaults, so `wind.run`, the `qes_wind` dataset and the
+    comfort assessment use the same model. The native `ModelSettings` defaults stay the QES-Winds ones.
+  - Default `wake=2` results carry wake fields (zero deficit, the zone's turbulence), so `scalar_speed()` and
+    `assess_results(speed="scalar")` work on them; `to_dtcc()` exports `wake_deficit` and `wake_tke`.
+  - Checked on the full AIJ campaign (92 runs, A–E at 2 m and 1 m) with the gates of `docs/validation.md`: no
+    harm on any case or windy tail, held-out A, B and C included; over D and E the hit rate of the mean speed
+    rises by 0.034–0.043 and of √(|U|² + 2k) by 0.076–0.079. Accepted caveats: the district background's
+    roughness was chosen on Case E and no case lies inside its λf band; held-out Case A turbulence k at 2 m loses
+    hit rate (0.081 → 0.043, from edge diffusion). On the demo city 19 % of the 1 m comfort map moves one class
+    calmer, unsafe cells fall from 0.28 % to 0.15 %, and the wall time rises by 14–26 %.
+  - `pedestrian-v1` qualifies only the earlier model, so the package makes adaptive runs
+    `unqualified_model_settings` until the policy is re-qualified.
+  - Payloads: `Parameterizations.to_dict()` writes every field, and `from_dict` reads a missing package setting
+    as off (it predates the setting). `Turbulence.to_dict()` now always writes `horizontal_gradient`; a stored
+    dataset request from an earlier release records the local numerics version and is refused rather than
+    switched.
+  - To keep the previous behaviour: `Parameterizations(tall_buildings=0, edge_diffusion=0,
+    district_background=False)` and `Turbulence(horizontal_gradient="local")` (`gust_gradient="local"` for the
+    comfort dataset). `validation/run_full_validation.py --reference-model` runs that model.
 - **Code cleanup for publication; no change to results.**
   - Python: shared validation, grid, sampling and dataset helpers replace duplicated code; result assembly
     moved from `wind.py` to `_assembly.py`; research-only solve path isolated in `_research.py`;
@@ -23,6 +47,73 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   - Checked: `tools/compare_native_builds.py` is bitwise identical on all 509 cases (OpenMP teams 1/2/4/8
     and serial) apart from the native identity; the audited-physics fixtures are bitwise unchanged; the 24
     frozen S7 policy workers give the same fields and decisions as before the cleanup.
+- **Repository layout.** `main` holds the package, its tests, the demos and the tools that build, test and
+  release it. The experiments, study tools and their tests, the AIJ and OpenFOAM validation campaigns and the
+  qualification evidence (`docs/data`) moved to the `develop` branch; links to them are plain text here.
+- **`tall_buildings=1` with the code-2 wake.** The tall-building zone (Reiter 2010 speed ratios, mean share 0.8, the
+  rest as turbulence) now also runs with `wake=2`, without the `wake=3` shelter rule. Code-2 cavity cells are left
+  alone, and the result carries zero-deficit wake fields with the zone's turbulence so `scalar_speed()` works.
+  `wake=2` without the option is bitwise unchanged. On AIJ Case D it closes the near-tower deficit at oblique winds
+  (bias −0.15 → −0.04 at 22.5°, −0.20 → −0.08 at 45°) and lifts D's hit rate 0.24 → 0.29 and R 0.43 → 0.52; it
+  overshoots at 0° and in Case E after construction, where the field is already too fast, and fails those
+  predeclared criteria (`docs/tall-buildings.md`). Experimental and opt-in. The native identity changes.
+- **Experimental `Parameterizations(canyon_end_fade=True)`.** The street-canyon zone is faded towards the field it
+  replaced where it ends in open air, with the canyon vortex's own profile over half the canyon width, instead of
+  stepping from roof-level vortex speed straight back to the neighbouring wake. Opt-in; the default is bitwise
+  unchanged and `True` is outside `pedestrian-v1`. On the demo city it removes 84–93 % of the canyon-made open-ground
+  steps, and with edge diffusion (0.072, `keep_far_wake`) 85 % / 57 % of all open-ground steps at 247.5° / 270°.
+  On the AIJ cases it misses the Case D development criteria by one or two observations; E is unchanged within
+  0.01 (`docs/edge-diffusion.md`). The native identity changes.
+- **Experimental `Parameterizations(edge_diffusion=...)`.** Spreads the edges of every empirical zone like a
+  shear layer: the change the zones made to each layer is convolved with a Gaussian of width rate × the age of the
+  youngest shear layer (distance from the nearest building along the wind, or across it at twice the rate, at most
+  150 m), with no flux through buildings. `edge_diffusion_floor` sets a minimum width in cells. Opt-in; the default
+  0 is bitwise unchanged and a non-zero value is outside `pedestrian-v1`. At the primary 0.072 it removes 63 % and
+  32 % of the open-ground steps at 247.5° and 270° on the demo city and makes the far-wake edge gradient
+  grid-independent (1 m / 2 m ratio 1.71 → 1.07), but raises the far-wake centreline by up to 0.037 U and costs
+  +25 % on a 1 m comfort assessment. `edge_diffusion_keep_far_wake=True` leaves the
+  code-2 far wake's own lateral profile alone and keeps the centreline within 0.001 U. On the AIJ cases both settings
+  pass the held-out and development headline criteria with small gains and fail the strict windy-tail criterion by
+  one observation in Case D. It misses its predeclared step-count and cost gates (`docs/edge-diffusion.md`). The
+  native identity changes.
+- **`fixed_8m` gusts no longer grow along stair-step walls.** Where a wall blocks the centred 8 m span, the
+  derivative is now taken one-sided into the open air over the clear run (8 m at most, 4 m at least), instead of a
+  one-cell difference. On walls at an angle to the grid, the old one-cell strain grew as the grid was refined: the
+  wall-row σ_u rose from 1.17 to 2.63 m/s between 2 m and 0.5 m cells, against about 0.9 m/s beside a grid-aligned
+  wall. It is now 0.7–0.8 m/s for both, at every resolution. On the demo city, walking-or-worse falls from 9.1 % to
+  0.9 % at 1 m and the 1 m vs 2 m gap from 5.1 to 0.7 points. Mean wind and `horizontal_gradient="local"` results
+  are bitwise unchanged. The `fixed_8m` numerics version is now `…-horizontal-span-8m-v2`, so cached results are not
+  reused. Near-wall gust magnitudes remain unvalidated (`WAKE_EDGE_FIX_INVESTIGATION.md`). The native identity
+  changes; `pedestrian-v1` stays unqualified.
+- **Comfort screening uses parallel direction workers on large grids.** The worker memory budget was a
+  fixed 1.5 GiB, so grids above ~20 M cells always ran one worker. It now scales with the machine: a quarter
+  of physical memory, at most half of the memory available now (when known), never below 1.5 GiB. On the
+  34 M-cell demo grid on a 48 GB Mac this picks three or four workers: 108 s → 66 s end to end, 8.2 GB peak,
+  results bitwise identical to one worker. `DTCC_QES_COMFORT_WORKERS` and `DTCC_QES_COMFORT_THREADS` still
+  override the plan.
+- **`Solver(method="mgcg")` reports what it measured** (opt-in solver; SOR results unchanged).
+  - **What was wrong.** Three outcomes claimed more than the solver had shown:
+    - multiplier-rule solves could report converged with the change above `tolerance`: float32 at 2e-7
+      stopped at 1.06e-5;
+    - divergence-free inflow reported the requested rule's success after "1 iteration";
+    - a non-finite CG inner product counted as a converged precision floor.
+  - **What changes.** Every rule now stops at one measured arithmetic floor: CG residual ≤ 8·ε·‖b‖, reported as
+    `precision_floor` with `floor_trigger="residual"`. Zero RHS reports `exact_solution` after 0 iterations.
+    Breakdown raises.
+  - **Converged.** `"multiplier_change"` and `"fixed"` count as converged only when the change is within
+    `tolerance`, as with SOR, so `fixed` with 5 iterations is no longer "converged". `"fixed"` ends at the
+    floor instead of adding rounding noise.
+  - **Record.** `stop_estimate` is recorded for every rule, with the last face step and floor.
+  - **Smoothers.** The parallel coarse smoother and the explicit-operator fine smoother no longer read a
+    same-colour neighbour across a row or plane end. That load was a data race, though with a zero
+    coefficient, so results did not change.
+  - **Checked.**
+    - 47 MGCG cases: every field is bitwise unchanged after the smoother fix, and every `velocity_estimate`
+      stop is bitwise unchanged after the outcome fix. Velocity solves that end at the floor take one more
+      iteration (bigA/bigB at 1e-6: 22 → 23 and 23 → 24).
+    - Floor stops are closer to the float64 SOR reference: 9.8e-7 → 7.3e-7 m/s RMS.
+    - New contract tests (`tests/test_mgcg.py`) and a native check (`check_mgcg`, which compares compact and
+      explicit storage).
 - **Dataset turbulence requests** accept `mixing_length_bound` and `inflow_tke`, so every `Turbulence` spec
   round-trips through `datasets.qes_wind`.
 

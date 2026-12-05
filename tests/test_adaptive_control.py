@@ -1,14 +1,13 @@
 """Qualified pedestrian acceptance remains distinct from legacy convergence."""
-from dataclasses import asdict,replace
+from dataclasses import replace
+import gc
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import numpy as np
 import pytest
 from dtcc_qes import wind,_qes
-from dtcc_core.model import Building,City,Surface,GeometryType,Transform
 from dtcc_core import datasets
 from dtcc_qes.datasets import QESWindArgs
 pytestmark = pytest.mark.usefixtures('dtcc_logger')
@@ -29,15 +28,6 @@ def qualified_build():
     return _qes.solver_policy_build_supported
 
 
-def test_policy_serialization_and_validation():
-    c=settings();assert c.policy=='pedestrian-v1'
-    assert wind.Solver.from_dict(json.loads(json.dumps(c.to_dict())))==c
-    with pytest.raises(ValueError,match='policy'):replace(c,policy='invented')
-    with pytest.raises(ValueError,match='cadence'):replace(c,checkpoint_interval=1)
-    assert replace(c,policy=None).mode == 'bounded'
-    with pytest.raises(ValueError,match='history'):replace(c,monitor=replace(c.monitor,history_limit=4))
-
-
 def test_accepted_legacy_false_suppresses_nonconvergence_warning(caplog):
     r=run()
     if not qualified_build():
@@ -49,7 +39,11 @@ def test_accepted_legacy_false_suppresses_nonconvergence_warning(caplog):
     assert r.solver["record"]['assessment']['iteration']==r.diagnostics.iterations
     assert r.solver["record"]['assessment']['accepted'] and len(r.solver["record"]['assessment_history'])<=8
     assert r.solver["record"]['timings']['solve_seconds']<5
-    assert r.velocity.flags.owndata and r.cell_flags.flags.owndata
+    saved_velocity = r.velocity.copy()
+    gc.collect()
+    assert r.velocity.flags.c_contiguous and r.velocity.flags.writeable
+    assert r.cell_flags.flags.c_contiguous and r.cell_flags.flags.writeable
+    np.testing.assert_array_equal(r.velocity, saved_velocity)
     json.dumps(r.metadata,allow_nan=False)
 
 
@@ -84,7 +78,7 @@ def test_unqualified_outputs_do_not_inherit_pedestrian_acceptance(change,reason)
     assert r.solver["record"]['method'].endswith('1.78')
 
 
-def test_adaptive_monitor_and_history_limits_enforced():
+def test_adaptive_monitor_memory_limit_rejected_by_public_run():
     c=settings()
     with pytest.raises(ValueError,match='memory'):
         wind.run(city(), bounds=(0,0,0,160,160,64), solver=replace(c,monitor=replace(c.monitor,memory_limit_bytes=1)), speed=5, direction=270)

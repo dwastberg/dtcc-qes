@@ -1,3 +1,4 @@
+"""The qes_wind dataset: registration, discovery, request validation before fetch, field and slice products."""
 from copy import deepcopy
 import json
 import subprocess
@@ -6,7 +7,7 @@ import sys
 import numpy as np
 import pytest
 from dtcc_core import builder, datasets
-from dtcc_core.model import Bounds, Building, City, FieldSlice, GeometryType, Raster, Surface, Transform, VolumeGrid
+from dtcc_core.model import Bounds, FieldSlice, Raster, VolumeGrid
 
 from dtcc_qes import wind
 from dtcc_qes.datasets import QESWindArgs, _field_slice
@@ -16,10 +17,10 @@ from dtcc_qes._dataset_city import prepare_city, _source_city
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 
-from fixtures.datasets import building, coded_result, fetched, realization, request, source_city
+from fixtures.datasets import building, coded_result, realization, request
 
 @pytest.mark.parametrize("product",["field","slice"])
-def test_dataset_qualification_snapshot_and_private_timing_scopes(fetched,product):
+def test_qualification_is_a_snapshot_independent_of_the_simulation_record_and_timings_are_recorded(fetched,product):
     obj=datasets.qes_wind(**request(product=product))
     step=realization(obj)
     simulation=step["simulation"]
@@ -52,12 +53,16 @@ assert list(datasets.list()).count('qes_wind') == 1
 """], check=True, capture_output=True, text=True)
 
 
-def test_discovery_has_native_products_and_no_formats():
+def test_discovery_lists_native_products_their_grids_and_no_formats():
     meta = datasets.qes_wind.describe()
     assert meta["data_category"] == "simulation"
     assert meta["supported_formats"] == []
     assert [p["python_return_type"] for p in meta["products"]] == [
         "dtcc_core.model.VolumeGrid", "dtcc_core.model.FieldSlice"]
+    field, slice_product = meta["products"]
+    assert field["vertical_grids"] == ["uniform"]
+    assert slice_product["experimental_vertical_grids"] == ["auto"]
+    assert "valid" in slice_product["field_names"]
     json.dumps(datasets.qes_wind.show_options(), allow_nan=False)
 
 
@@ -162,7 +167,7 @@ def test_dataset_slice_solves_once_and_context_is_per_request(fetched, monkeypat
     assert first.field("pressure") is None
 
 
-@pytest.mark.parametrize("axis", ["x", "y", "z"])
+@pytest.mark.parametrize("axis", ["x"])  # slice_height overrides any axis: test_dataset_vertical_grid.py
 @pytest.mark.parametrize("height, expected", [(0.0, 1.0), (2.0, 1.0), (3.2, 3.0), (20.0, 19.0)])
 def test_slice_height_uses_metres_above_ground_and_overrides_axis(fetched, axis, height, expected):
     obj = datasets.qes_wind(**(request(product="slice", slice_height=height,
@@ -192,6 +197,12 @@ def test_slice_height_above_domain_is_rejected(fetched):
     {"slice_resolution": 1}, {"max_cells": True}, {"min_building_detail": 0.0},
     {"format": "png"}, {"product": "streamlines"},
     {"slice_height": -1.0}, {"slice_height": float("nan")}, {"slice_height": float("inf")},
+    {"vertical_grid": "auto", "product": "field"}, {"slice_sampling": "linear", "product": "field"},
+    {"slice_sampling": "linear", "product": "slice", "slice_axis": "x"},
+    {"slice_sampling": "linear", "product": "slice", "slice_axis": "y"},
+    {"vertical_grid": "invalid"}, {"pedestrian_height": 0.}, {"pedestrian_height": np.inf},
+    {"growth_rate": 1.}, {"growth_rate": 1.21}, {"growth_rate": np.nan},
+    {"solver": {"schema_version": 1, "precision": "double"}}, {"slice_sampling": "cubic"},
 ])
 def test_bad_arguments_fail_before_fetch(fetched, kwargs):
     with pytest.raises(ValueError):
@@ -223,15 +234,12 @@ def test_resource_and_roof_limits(fetched, monkeypatch):
         datasets.qes_wind(**(request() | {"bounds": [0, 0, 0, 30, 24, 4]}))
 
 
-def test_nonconvergence_is_not_hidden(fetched, caplog):
+def test_nonconvergence_is_reported_or_raised_on_request(fetched, caplog):
     result = datasets.qes_wind(**request(solver=wind.Solver(max_iterations=1, tolerance=1e-4).to_dict()))
     assert not result.dataset_context.health["converged"]
     assert result.dataset_context.health["max_divergence"] == realization(result)["diagnostics"]["max_divergence"]
     assert result.dataset_context.warnings
     assert "did not converge" in caplog.text
-
-
-def test_nonconvergence_can_explicitly_raise(fetched):
     with pytest.raises(wind.ConvergenceError):
         datasets.qes_wind(**request(solver=wind.Solver(max_iterations=1, raise_on_failure=True, tolerance=1e-4).to_dict()))
 

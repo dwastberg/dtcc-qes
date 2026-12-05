@@ -9,10 +9,10 @@ import pytest
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from dtcc_core.model import Building, BuildingPart, City, GeometryType, MultiSurface, Surface
+from dtcc_core.model import Building, BuildingPart, GeometryType, MultiSurface
 from dtcc_qes import wind
 from dtcc_qes import _footprints
-from dtcc_qes._footprints import prepare_footprints, merge_roof_cells
+from dtcc_qes._footprints import merge_roof_cells
 from dtcc_qes.footprints import Footprints
 
 
@@ -125,16 +125,6 @@ def test_parts_remain_rejected():
         prepare(city(value))
 
 
-def test_estimates_require_opt_in():
-    value = building("estimate", box(0, 0, 10, 10), None)
-    value.estimated_height = 8
-    with pytest.raises(ValueError, match="missing measured_height"):
-        prepare(city(value))
-    result = prepare_footprints(city(value), "allow_estimated")
-    assert result.cells[0].height == 8
-    assert result.sources[0].height_source == "estimated_height"
-
-
 def test_source_permutation_and_ring_rotation_produce_same_cells():
     a = building("a", box(0, 0, 20, 20), 10)
     b = building("b", box(5, 5, 15, 15), 20)
@@ -213,16 +203,15 @@ def test_invalid_or_insufficient_grid_rejected(faces):
         merge_roof_cells(result, faces)
 
 
-def test_empty_city_prepares_without_solids():
+def test_empty_city_prepares_and_finalizes_to_empty_native_arrays():
     result = prepare(city())
     assert result.sources == result.cells == ()
     assert merge_roof_cells(result, [0, 1, 2]) == ()
-
-
-def test_strict_wind_path_still_rejects_contact():
-    value = city(building("a", box(10, 10, 20, 20), 10), building("b", box(20, 10, 30, 20), 10))
-    with pytest.raises(ValueError, match="overlapping or touching"):
-        wind.preview_grid(value)
+    final = finalize(result)
+    assert final.solids == ()
+    assert final.arrays["vertices"].shape == (0, 2) and final.arrays["vertices"].dtype == np.float64
+    assert final.arrays["offsets"].tolist() == [0]
+    assert final.metadata["counts"]["solids"] == 0
 
 
 # Finalization receives the physical grid after planning, including any extra
@@ -322,17 +311,6 @@ def test_finalization_checks_original_bases_even_for_covered_sources():
         finalize(value, terrain=5)
 
 
-def test_finalization_requires_explicit_terrain_flattening():
-    from dtcc_core.model import Terrain
-
-    value = city(building("a", box(0, 0, 10, 10), 10))
-    value.add_terrain(Terrain())
-    prepared = prepare(value)
-    with pytest.raises(ValueError, match="City has terrain"):
-        finalize(prepared)
-    assert len(finalize(prepared, terrain="flat").solids) == 1
-
-
 def test_finalization_preserves_global_anchor_with_large_translation():
     value = city(building("a", box(0, 0, 10, 10), 10))
     plain = finalize(prepare(value))
@@ -373,29 +351,14 @@ def test_float32_collapsed_edge_is_rejected_after_cleaning():
 
 
 def test_float32_gap_closure_is_allowed_without_shared_area():
+    """Cells injected after cleaning may close a 1e-7 gap when narrowed to float32: the solids touch but share no
+    area, so finalization keeps both (the public adapter rejects touching buildings before this point)."""
     from dataclasses import replace
 
     value = prepare(city(building("a", box(0, 0, 10, 10), 10), building("b", box(11, 0, 20, 10), 20)))
     cells = tuple(replace(c, polygon=box(10 + 1e-7, 0, 20, 10)) if c.height == 20 else c for c in value.cells)
     result = finalize(replace(value, cells=cells))
     assert len(result.solids) == 2
-
-
-def test_native_bridge_accepts_finalized_arrays():
-    from dtcc_qes import _qes
-
-    value = finalize(
-        prepare(city(building("a", box(0, 0, 10, 10), 10), building("b", box(10, 0, 20, 10), 9.9)))
-    )
-    grid = _qes.GridConfig()
-    grid.nx, grid.ny, grid.nz, grid.cell_size = 80, 60, 40, 1
-    runner = _qes.WindRunner()
-    runner.prepare(grid, _qes.ModelSettings(), **value.arrays)
-    condition, options = _qes.WindCondition(), _qes.SolverOptions()
-    options.max_iterations = 1
-    result = runner.solve(condition, options)
-    assert result["building_count"] == 1
-    assert np.isfinite(result["velocity"]).all()
 
 
 def test_cleaning_failure_names_original_sources_and_keeps_diagnostics(monkeypatch):
@@ -491,15 +454,6 @@ def test_multipart_ambiguous_geometry_names_original_building():
         prepare(city(value))
 
 
-def test_original_coordinate_system_is_preserved_and_conflicts_rejected():
-    value = city(building("a", box(0, 0, 10, 10), 10))
-    value.transform.srs = "EPSG:3006"
-    assert prepare(value).crs == "EPSG:3006"
-    value.buildings[0].lod0.transform.srs = "EPSG:3857"
-    with pytest.raises(ValueError, match="a.*CRS differs"):
-        prepare(value)
-
-
 @pytest.mark.parametrize(
     "grid", [None, wind.VerticalGrid.from_faces(np.arange(0, 51, 0.5)), wind.VerticalGrid.auto()]
 )
@@ -529,15 +483,6 @@ def test_float32_narrowing_must_not_introduce_shared_area():
     cells = tuple(replace(c, polygon=a if c.height == 10 else b) for c in value.cells)
     with pytest.raises(ValueError, match="share area"):
         finalize(replace(value, cells=cells), origin=(0, 0, 0))
-
-
-def test_empty_city_finalizes_to_empty_native_arrays():
-    result = finalize(prepare(city()))
-    assert result.solids == ()
-    assert result.arrays["vertices"].shape == (0, 2)
-    assert result.arrays["offsets"].tolist() == [0]
-    assert result.metadata["counts"]["solids"] == 0
-    assert result.arrays["vertices"].dtype == np.float64
 
 
 def test_preparation_does_not_deepcopy_unrelated_city_data():

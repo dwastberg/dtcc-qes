@@ -111,11 +111,16 @@ def test_bad_methods_are_rejected(method):
         manufactured().sample(1.5, method=method)
 
 
-def test_nonfinite_contributor_is_invalid_and_samples_own_their_storage():
+def test_a_nonfinite_contributor_makes_the_sample_invalid():
     result = manufactured()
     result.velocity[2, 1, 2, 0] = np.inf
     sample = result.sample(1.5, method="linear")
     assert not sample.valid[1, 2] and np.isnan(sample.velocity[1, 2]).all()
+
+
+def test_plane_samples_own_their_storage():
+    result = manufactured()
+    sample = result.sample(1.5, method="linear")
     before = result.velocity.copy()
     sample.velocity[:] = 0
     sample.x[:] = -1

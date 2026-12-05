@@ -44,7 +44,7 @@ def test_covariance_cap_with_production_stopping(precision, stop, method, stretc
     assert np.max(abs(eigenvalues)) <= bound * (1 + 32 * np.finfo(np.float32).eps)
     assert fields.stress_valid[fields.computed].all()
     assert actual.metadata["turbulence"]["cap"]["energy_capped_cells"] > 0
-    assert actual.metadata["turbulence"]["numerics_version"] == "dtcc-qes-turbulence-v4"
+    assert actual.metadata["turbulence"]["numerics_version"] == wind.Turbulence(method).numerics_version
     assert np.isnan(fields.stress[~fields.computed]).all()
 
 

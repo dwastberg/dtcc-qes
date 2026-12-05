@@ -1,8 +1,5 @@
-"""Combined contracts; real deterministic deadlines/preflight land in Phase 9.
-
-The full 17-invariant inventory also uses the focused profile, qualification,
-comfort, dataset, validation and monitor suites; the phase evidence maps them.
-"""
+"""Options that are tested alone elsewhere, combined: profiles, vertical grids, turbulence, monitors,
+precision and runner reuse must not change each other's results or records."""
 
 from copy import deepcopy
 import json
@@ -171,8 +168,8 @@ def test_excluded_adaptive_raises_before_native_allocation(
 def test_completed_work_deadline_turbulence_warning_and_wind_basis(
     converged, monkeypatch, caplog
 ):
-    # Exercise Python mapping with a manufactured native record. Phase 9 adds
-    # pure-C++ clock execution to establish the real completed sweep count.
+    # A manufactured native record, so both outcomes are reached on one case; test_native_deadlines.py
+    # runs the real deadline. The wind basis must be a copy of the solver record, not a view of it.
     city, condition, grid, _ = city_case(ONE_BUILDING)
     original = _qes.WindRunner
 

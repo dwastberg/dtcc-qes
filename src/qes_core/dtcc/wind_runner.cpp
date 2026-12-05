@@ -3,6 +3,7 @@
 #include "api/canyon_contract.h"
 #include "model_inputs.h"
 #include "solver/solver.h"
+#include "solver/multigrid.h"
 #include "solver_control.h"
 #include "pedestrian_policy.h"
 #include "util/QESException.h"
@@ -31,6 +32,7 @@ WakeFields wake_fields(const WINDSGeneralData &data)
   out.deficit.resize(std::size_t(nx) * ny * nz);
   out.tke.resize(out.deficit.size());
   const float scale = float(0.5 * SpreadingWakeModel::turbulence);
+#pragma omp parallel for schedule(static) collapse(2)
   for (int k = 1; k <= nz; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
@@ -43,6 +45,17 @@ WakeFields wake_fields(const WINDSGeneralData &data)
   return out;
 }
 
+// Wake code 2 with the tall-building zone: no deficit field (the far wake is in the mean flow); the zone's
+// turbulence is added after the solve, as for wake code 3.
+WakeFields zone_only_wake_fields(const WINDSGeneralData &data)
+{
+  const auto &d = data.domain;
+  WakeFields out;
+  out.deficit.assign(std::size_t(d.nx() - 1) * (d.ny() - 1) * (d.nz() - 2), 0.f);
+  out.tke.assign(out.deficit.size(), 0.f);
+  return out;
+}
+
 // Tall-building option: the turbulent share of the zone, k = W (1 - g^2) / (2 g^2) |U|^2 with the solved mean
 // flow U, the zone weight W and the mean-flow share g. Added to the wake turbulence, so that the scalar
 // speed sqrt(|U|^2 + 2k) carries the full target while the mean flow carries the share g.
@@ -51,6 +64,7 @@ void add_tall_building_turbulence(const WINDSGeneralData &data, const std::vecto
   const double g = TallBuildingModel::mean_share, share = (1.0 - g * g) / (2.0 * g * g);
   const auto &d = data.domain;
   const int nx = d.nx() - 1, ny = d.ny() - 1, nz = d.nz() - 2;
+#pragma omp parallel for schedule(static) collapse(2)
   for (int k = 1; k <= nz; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
@@ -72,6 +86,7 @@ const char *termination_name(solver::Termination termination) {
     case solver::Termination::FixedBudget: return "fixed_work";
     case solver::Termination::IterationLimit: return "iteration_limit";
     case solver::Termination::LegacyTolerance: return "legacy_tolerance";
+    case solver::Termination::Exact: return "exact_solution";
     case solver::Termination::None: break;
   }
   return "incomplete"; // A bounded deadline; the control record holds the reason.
@@ -87,7 +102,8 @@ StopEstimateData stop_estimate_data(const solver::EstimateReport &report, const 
   out.stagnation_checks = solver::estimate_stagnation_checks;
   out.stagnation_floor_factor = solver::estimate_stagnation_floor_factor;
   if (termination == solver::Termination::PrecisionFloor)
-    out.floor_trigger = report.stagnation_floor ? "stagnation" : "consecutive_checks";
+    out.floor_trigger = report.residual_floor ? "residual"
+      : report.stagnation_floor ? "stagnation" : "consecutive_checks";
   out.first_counted_check = solver::estimate_first_counted_check;
   out.interval = report.options.interval; out.checks = report.checks;
   out.history_truncated = report.history_truncated;
@@ -145,6 +161,7 @@ void WindRunner::output_transfer(std::uint64_t operation_id, bool finished, bool
   progress_.phase_started_at=progress_now(); ++progress_.revision;
 }
 struct WindRunner::Impl {
+  struct WorkerTag {};
   ResourceAccount resources{ResourceKind::WindGrid};
   GridConfig grid;
   ModelInputs inputs;
@@ -153,9 +170,11 @@ struct WindRunner::Impl {
   // wind data), then the wind data and its buildings.
   std::unique_ptr<WINDSGeneralData> data;
   std::unique_ptr<TURBGeneralData> turbulence;
-  std::unique_ptr<solver::PoissonOperator> poisson;
+  std::shared_ptr<const solver::PoissonOperator> poisson;
   std::unique_ptr<solver::SolverState<float>> solver;
   std::unique_ptr<solver::SolverState<double>> precision_solver;
+  std::unique_ptr<solver::MGCGSolver<float>> mgcg_solver;
+  std::unique_ptr<solver::MGCGSolver<double>> mgcg_precision_solver;
   double tolerance = 0;
   float relaxation = 1.78f;
   double preparation_seconds = 0;
@@ -165,25 +184,40 @@ struct WindRunner::Impl {
        const TurbulenceSettings &t)
     : grid(g), inputs(g, m, b, t),model(m),
       data(std::make_unique<WINDSGeneralData>(make_domain(inputs), inputs.buildings,
-        inputs.parameterizations, inputs.inflow.site_z0))
+        inputs.parameterizations, inputs.inflow.site_z0, false))
   {
-    poisson = std::make_unique<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
+    poisson = std::make_shared<solver::PoissonOperator>(*data,solver::CoefficientOwnership::Take);
     if (inputs.turbulence_enabled) {
       check_turbulence_margin(inputs, *data, grid);
-      turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get());
-      mixing_length_method = inputs.turbulence.methodLocalMixing;
+      turbulence = std::make_unique<TURBGeneralData>(inputs.turbulence, data.get(), false);
+      // TURBGeneralData copied mixingLengths (double) into Lm (float); release the double cache.
+      // Explicit WindRunner::mixing_length() calls recompute on demand via fast EDT.
+      std::vector<double>().swap(data->mixingLengths);
+      mixing_length_method = -1;
     }
+    refresh_memory();
+  }
+  Impl(const Impl &src, WorkerTag)
+    : grid(src.grid), inputs(src.inputs), model(src.model),
+      data(WINDSGeneralData::cloneForWorker(*src.data)),
+      turbulence(src.turbulence ? TURBGeneralData::cloneForWorker(*src.turbulence, data.get()) : nullptr),
+      poisson(src.poisson),
+      mixing_length_method(-1)
+  {
     refresh_memory();
   }
   void refresh_memory() {
     const auto &d=*data;
     std::size_t bytes=0;
-    for (const auto *a : {&d.z0_domain_u,&d.z0_domain_v,&d.e,&d.f,&d.g,&d.h,&d.m,&d.n,
+    for (const auto *a : {&d.e,&d.f,&d.g,&d.h,&d.m,&d.n,
                          &d.terrain,
                          &d.effective_height,&d.u0,&d.v0,&d.w0,&d.u,&d.v,&d.w})
       bytes+=a->capacity()*sizeof(float);
-    for (const auto *a : {&d.ibuilding_flag,&d.building_id,&d.icellflag,&d.icellflag_initial,&d.terrain_face_id})
+    for (const auto *a : {&d.building_id,&d.icellflag,&d.terrain_face_id})
       bytes+=a->capacity()*sizeof(int);
+    if (!d.isWorker()) {
+      bytes+=(d.ibuilding_flag.capacity()+d.icellflag_initial.capacity())*sizeof(int);
+    }
     bytes+=d.mixingLengths.capacity()*sizeof(double);
     resources.set_bytes(bytes);
   }
@@ -192,8 +226,16 @@ struct WindRunner::Impl {
 WindRunner::WindRunner() = default;
 WindRunner::~WindRunner()
 {
-  const std::lock_guard<std::mutex> lock(native_mutex());
   impl_.reset();
+}
+
+std::unique_ptr<WindRunner> WindRunner::clone_worker()
+{
+  const std::lock_guard<std::mutex> operation(operation_mutex_);
+  if (!impl_) throw std::runtime_error("Prepare the runner before cloning a worker");
+  auto worker = std::make_unique<WindRunner>();
+  worker->impl_ = std::make_unique<Impl>(*impl_, Impl::WorkerTag{});
+  return worker;
 }
 
 void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
@@ -208,7 +250,6 @@ void WindRunner::prepare(const GridConfig &grid, const ModelSettings &model,
 {
   const std::lock_guard<std::mutex> operation(operation_mutex_);
   ProgressScope progress_scope(*this,"prepare");
-  const std::lock_guard<std::mutex> lock(native_mutex());
   const BufferedLogSink sink(messages);
   const auto started = std::chrono::steady_clock::now();
   progress_phase("preparation");
@@ -223,7 +264,6 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
 {
   const std::lock_guard<std::mutex> operation(operation_mutex_);
   ProgressScope progress_scope(*this,"mixing_length");
-  const std::lock_guard<std::mutex> lock(native_mutex());
   const BufferedLogSink sink(messages);
   if (!impl_) throw std::runtime_error("Prepare the runner before exporting mixing length");
   if (method != 0 && method != 1)
@@ -232,7 +272,7 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
   auto &data = *state.data;
   const auto &d = data.domain;
   MixingLengthData out;
-  out.reused = state.mixing_length_method == method;
+  out.reused = state.mixing_length_method == method && !data.mixingLengths.empty();
   if (!out.reused) {
     progress_phase("mixing_length_computation");
     const auto started = std::chrono::steady_clock::now();
@@ -257,28 +297,47 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
   out.z.assign(d.z.begin()+1, d.z.end());
   out.z_faces.assign(d.z_face.begin()+1, d.z_face.end());
   const auto count = std::size_t(out.nx) * out.ny * out.nz;
-  out.values.assign(count, std::numeric_limits<float>::quiet_NaN());
-  out.fluid.resize(count, 0);
-  for (int k = 1; k <= out.nz; ++k)
-    for (int j = 0; j < out.ny; ++j)
+  out.values.resize(count);
+  out.fluid.resize(count);
+  const float nan_f = std::numeric_limits<float>::quiet_NaN();
+  const int *init_flags = data.icellflag_initial.data();
+  const double *ml_src = data.mixingLengths.data();
+  float *val_dst = out.values.data();
+  std::uint8_t *fl_dst = out.fluid.data();
+  int invalid = 0;
+#pragma omp parallel for collapse(2) schedule(static) reduction(| : invalid)
+  for (int k = 1; k <= out.nz; ++k) {
+    for (int j = 0; j < out.ny; ++j) {
+      const std::size_t dst_row = (std::size_t(k - 1) * out.ny + j) * out.nx;
+      const std::size_t src_row = std::size_t(d.cell(0, j, k));
       for (int i = 0; i < out.nx; ++i) {
-        const auto source = d.cell(i,j,k);
-        const int flag = data.icellflag_initial[source];
-        if (flag == 0 || flag == 2) continue;
-        const auto target = (std::size_t(k-1) * out.ny + j) * out.nx + i;
-        const float value = float(mixing_length_von_karman * data.mixingLengths[source]);
-        if (!std::isfinite(value) || value < 0)
-          throw std::runtime_error("Invalid geometry mixing length in a physical fluid cell");
-        out.values[target] = value;
-        out.fluid[target] = 1;
+        const std::size_t target = dst_row + std::size_t(i);
+        const int flag = init_flags[src_row + std::size_t(i)];
+        if (flag == 0 || flag == 2) {
+          val_dst[target] = nan_f;
+          fl_dst[target] = 0;
+          continue;
+        }
+        const float value = float(mixing_length_von_karman * ml_src[src_row + std::size_t(i)]);
+        if (!std::isfinite(value) || value < 0) {
+          invalid = 1;
+          continue;
+        }
+        val_dst[target] = value;
+        fl_dst[target] = 1;
       }
+    }
+  }
+  if (invalid)
+    throw std::runtime_error("Invalid geometry mixing length in a physical fluid cell");
   progress_scope.finish();
   return out;
 }
 
 WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &options, Messages &messages,
                           const SolverControl *control,const std::function<double()> &native_test_clock,
-                          const CanyonOptions *experiment,const ReadOnlyTraceOptions *trace)
+                          const CanyonOptions *experiment,const ReadOnlyTraceOptions *trace,
+                          const PlaneOptions *plane)
 {
   const auto steady_now = [] {return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
   const double native_started=steady_now();
@@ -289,12 +348,35 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   if (control) controller.emplace(*control,native_test_clock);
   const std::lock_guard<std::mutex> operation(operation_mutex_);
   ProgressScope progress_scope(*this,"solve");
-  const std::lock_guard<std::mutex> lock(native_mutex());
   const BufferedLogSink sink(messages);
   progress_phase("validation");
   if (!impl_) throw std::runtime_error("Prepare the runner before solving");
   auto &state = *impl_;
   auto &data = *state.data;
+  const int extract_layer = plane ? plane->extract_layer : -1;
+  const bool also_local_turb = plane && plane->also_local_turbulence;
+  if (extract_layer >= 0 && extract_layer >= state.grid.nz)
+    throw qes::InputError("extract_layer is outside the physical grid");
+  if (also_local_turb && (extract_layer < 0 || !state.turbulence))
+    throw qes::InputError("also_local_turbulence requires extract_layer >= 0 and enabled turbulence");
+  struct OmpThreadScope {
+    int prev = 0;
+    explicit OmpThreadScope(int n) {
+#ifdef _OPENMP
+      if (n > 0) {
+        prev = omp_get_max_threads();
+        omp_set_num_threads(n);
+      }
+#else
+      (void)n;
+#endif
+    }
+    ~OmpThreadScope() {
+#ifdef _OPENMP
+      if (prev > 0) omp_set_num_threads(prev);
+#endif
+    }
+  } omp_thread_scope{plane ? plane->num_threads : 0};
   if(trace && (experiment || !control || control->mode!="bounded" || !state.turbulence))
     throw qes::InputError("Read-only trace requires bounded legacy-physics turbulence and no research settings");
   if(control && control->monitor.turbulence && (!state.turbulence || control->mode=="adaptive"))
@@ -377,9 +459,19 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.data->canyon_incident_u.clear();state.data->canyon_incident_v.clear();
       state.data->canyon_fallback_reasons.clear();
       state.data->resetCanyonCounters();
+      std::vector<float>().swap(state.data->wakeDeficitU);
+      std::vector<float>().swap(state.data->wakeDeficitV);
+      std::vector<float>().swap(state.data->wakeRoofSpeed2U);
+      std::vector<unsigned char>().swap(state.data->wakeCavity);
+      std::vector<float>().swap(state.data->tallBuildingWeight);
       state.refresh_memory();
 
-      if (!success) { state.solver.reset(); state.precision_solver.reset(); }
+      if (!success) {
+        state.solver.reset();
+        state.precision_solver.reset();
+        state.mgcg_solver.reset();
+        state.mgcg_precision_solver.reset();
+      }
     }
   } scope{state};
   if(trace_recorder && !trace->canyon_buildings.empty()) {
@@ -434,6 +526,11 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     trace_recorder->frame(name,building);
   }}:std::function<void(const char *,int)>{});
   if (!data.wakeDeficitU.empty()) result.wake = wake_fields(data);
+  else if (!data.tallBuildingWeight.empty()) result.wake = zone_only_wake_fields(data);
+  std::vector<float>().swap(data.wakeDeficitU);
+  std::vector<float>().swap(data.wakeDeficitV);
+  std::vector<float>().swap(data.wakeRoofSpeed2U);
+  std::vector<unsigned char>().swap(data.wakeCavity);
   if(experiment) {
     auto& out=*result.experiment;
     out.canyon_model=data.research_canyon_model;
@@ -462,6 +559,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   if (controller) {
     controller->check("after_initialization");
   }
+  const bool need_faces = bool(state.turbulence) || (experiment != nullptr) || bool(trace_recorder);
+  const auto face_dest = need_faces
+      ? std::optional<solver::FaceDestination>(solver::FaceDestination(data))
+      : std::nullopt;
   solver::SolveDiagnostics diagnostics;
   try {
     const auto run = [&](auto &workspace) {
@@ -497,9 +598,13 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       solver::MassDiagnostics mass;
       phase_started = now();
       progress_phase("finalization");
-      workspace.finalize(solver::FaceDestination(data),
-                         solver::CenteredDestination{result.velocity,result.cell_flags},&mass);
+      const solver::LayerRange centered_layers = extract_layer >= 0
+        ? solver::LayerRange{extract_layer, extract_layer + 1}
+        : solver::LayerRange{0, -1};
+      workspace.finalize(face_dest,
+                         solver::CenteredDestination{result.velocity,result.cell_flags},&mass,centered_layers);
       if (result.wake && !data.tallBuildingWeight.empty()) add_tall_building_turbulence(data, result.velocity, *result.wake);
+      std::vector<float>().swap(data.tallBuildingWeight);
       if (const auto report = workspace.estimate_report())
         result.stop_estimate = stop_estimate_data(*report,options.stop_rule,workspace.termination());
       stage_progress("projection");
@@ -530,24 +635,76 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       return workspace.diagnostics();
     };
     const double allocation_started = now();
-    const float relaxation=solver_relaxation(options,controller && controller->adaptive_enabled(),short_side_cells);
-    // Keep one workspace of the requested precision; reuse it while its settings match.
-    const auto solve_with=[&](auto &active, auto &other) {
-      using Workspace=typename std::remove_reference_t<decltype(active)>::element_type;
-      other.reset();
-      if (!active || state.tolerance != tolerance || state.relaxation!=relaxation) {
-        progress_phase("workspace_release");
-        active.reset();
-        progress_phase("workspace_allocation");
-        active = std::make_unique<Workspace>(*state.poisson,tolerance,solver::default_order(),relaxation);
-      }
-      timings.workspace_seconds = now()-allocation_started;
-      return run(*active);
-    };
-    diagnostics = options.precision == "float64" ? solve_with(state.precision_solver, state.solver)
-                                                 : solve_with(state.solver, state.precision_solver);
-    state.tolerance = tolerance;
-    state.relaxation = relaxation;
+    if (options.method == "mgcg") {
+      if (controller)
+        throw qes::InputError("MGCG solver is not supported with bounded/adaptive SolverControl");
+      state.solver.reset();
+      state.precision_solver.reset();
+      const auto run_mgcg = [&](auto &active, auto &other) -> solver::SolveDiagnostics {
+        using MGCG = typename std::remove_reference_t<decltype(active)>::element_type;
+        other.reset();
+        if (!active) {
+          progress_phase("workspace_allocation");
+          active = std::make_unique<MGCG>(*state.poisson, data.icellflag_initial);
+        }
+        timings.workspace_seconds = now() - allocation_started;
+        progress_phase("projection");
+        solver::MGCGConfig cfg;
+        cfg.tolerance = tolerance;
+        cfg.max_iterations = options.max_iterations;
+        cfg.stop_rule = options.stop_rule == "velocity" ? solver::StopRule::VelocityEstimate
+          : options.stop_rule == "fixed" ? solver::StopRule::FixedSweeps : solver::StopRule::LegacyTolerance;
+        cfg.reference_speed = condition.speed;
+        cfg.velocity_tolerance = options.velocity_tolerance;
+        solver::MassDiagnostics mass;
+        const solver::LayerRange centered_layers = extract_layer >= 0
+          ? solver::LayerRange{extract_layer, extract_layer + 1}
+          : solver::LayerRange{0, -1};
+        const auto rep = active->solve(
+            solver::ConditionInputs(data), cfg,
+            face_dest,
+            solver::CenteredDestination{result.velocity, result.cell_flags},
+            &mass, &completed_sweeps_, centered_layers);
+        timings.rhs_seconds = rep.rhs_seconds;
+        timings.sweeps_seconds = rep.sweeps_seconds;
+        timings.finalization_seconds = rep.finalization_seconds;
+        if (result.wake && !data.tallBuildingWeight.empty())
+          add_tall_building_turbulence(data, result.velocity, *result.wake);
+        std::vector<float>().swap(data.tallBuildingWeight);
+        if (rep.estimate)
+          result.stop_estimate = stop_estimate_data(*rep.estimate, options.stop_rule, rep.termination);
+        stage_progress("projection");
+        state.refresh_memory();
+        result.divergence = {mass.interior_max, mass.interior_rms, mass.top_band_max, mass.cells, mass.top_band_cells};
+        capture("projection", true);
+        if (trace_recorder) trace_recorder->frame("projection", -1, true);
+        return rep.diagnostics;
+      };
+      diagnostics = options.precision == "float64"
+          ? run_mgcg(state.mgcg_precision_solver, state.mgcg_solver)
+          : run_mgcg(state.mgcg_solver, state.mgcg_precision_solver);
+    } else {
+      state.mgcg_solver.reset();
+      state.mgcg_precision_solver.reset();
+      const float relaxation=solver_relaxation(options,controller && controller->adaptive_enabled(),short_side_cells);
+      // Keep one workspace of the requested precision; reuse it while its settings match.
+      const auto solve_with=[&](auto &active, auto &other) {
+        using Workspace=typename std::remove_reference_t<decltype(active)>::element_type;
+        other.reset();
+        if (!active || state.tolerance != tolerance || state.relaxation!=relaxation) {
+          progress_phase("workspace_release");
+          active.reset();
+          progress_phase("workspace_allocation");
+          active = std::make_unique<Workspace>(*state.poisson,tolerance,solver::default_order(),relaxation);
+        }
+        timings.workspace_seconds = now()-allocation_started;
+        return run(*active);
+      };
+      diagnostics = options.precision == "float64" ? solve_with(state.precision_solver, state.solver)
+                                                   : solve_with(state.solver, state.precision_solver);
+      state.tolerance = tolerance;
+      state.relaxation = relaxation;
+    }
   } catch (const qes::RuntimeError &error) {
     if(controller && control->mode=="adaptive")controller->numerical_failure(error.what());
     throw;
@@ -557,28 +714,36 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   phase_started = now();
   progress_phase("postprocessing");
   if (state.turbulence) {
-    struct ObserverScope {
-      TURBGeneralData &turb;
-      ~ObserverScope(){turb.stress_observer={};turb.production_observer={};turb.orientation_observer={};}
-    } observer_scope{*state.turbulence};
-    if(trace_recorder)state.turbulence->stress_observer=[&](int stage,int cell,const std::array<float,6> &values) {
-      trace_recorder->stress(stage,cell,values);
-    };
-    if(trace_recorder)state.turbulence->production_observer=[&](int cell,float viscosity,float uncapped) {
-      trace_recorder->production(cell,viscosity,uncapped);
-    };
-    if(trace_recorder)state.turbulence->orientation_observer=[&](int cell,double c,double s) {
-      trace_recorder->orientation(cell,c,s);
-    };
-    state.turbulence->run();
-    if(trace_recorder)trace_recorder->properties(*state.turbulence);
+    if (trace_recorder) {
+      struct ObserverScope {
+        TURBGeneralData &turb;
+        ~ObserverScope(){turb.stress_observer={};turb.production_observer={};turb.orientation_observer={};}
+      } observer_scope{*state.turbulence};
+      state.turbulence->stress_observer=[&](int stage,int cell,const std::array<float,6> &values) {
+        trace_recorder->stress(stage,cell,values);
+      };
+      state.turbulence->production_observer=[&](int cell,float viscosity,float uncapped) {
+        trace_recorder->production(cell,viscosity,uncapped);
+      };
+      state.turbulence->orientation_observer=[&](int cell,double c,double s) {
+        trace_recorder->orientation(cell,c,s);
+      };
+      state.turbulence->run();
+      trace_recorder->properties(*state.turbulence);
+      result.turbulence = turbulence_fields(*state.turbulence, state.grid);
+    } else if (extract_layer >= 0) {
+      auto [primary, local] = run_turbulence_layer(*state.turbulence, state.grid, extract_layer, also_local_turb);
+      result.turbulence = std::move(primary);
+      result.local_turbulence = std::move(local);
+    } else {
+      result.turbulence = run_turbulence(*state.turbulence, state.grid);
+    }
   }
   state.refresh_memory();
-
-  if (state.turbulence) result.turbulence = turbulence_fields(*state.turbulence, state.grid);
   result.nx = state.grid.nx;
   result.ny = state.grid.ny;
   result.nz = state.grid.nz;
+  result.extracted_layer = extract_layer;
   result.x = data.domain.x;
   result.y = data.domain.y;
   result.z.assign(data.domain.z.begin() + 1, data.domain.z.end());
@@ -591,7 +756,8 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   // native diagnostics keep the multiplier-change meaning for control records.
   result.converged = options.stop_rule == "velocity"
     ? result.stop_estimate && (result.stop_estimate->termination == "velocity_estimate"
-                               || result.stop_estimate->termination == "precision_floor")
+                               || result.stop_estimate->termination == "precision_floor"
+                               || result.stop_estimate->termination == "exact_solution")
     : diagnostics.converged;
   result.precision = options.precision;
   timings.postprocessing_seconds = now()-phase_started;

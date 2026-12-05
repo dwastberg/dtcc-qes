@@ -1,6 +1,5 @@
 """Run canonical LOD0 DTCC buildings through the in-memory QES CPU solver."""
 
-from copy import deepcopy
 from contextlib import contextmanager
 import time
 import json
@@ -215,6 +214,24 @@ def _prepared_model(geometry, prepared, profile_spec, solver, vertical_grid,
                              vertical_grid, turbulence_spec, height_policy, timings)
 
 
+def _serialize_static_metadata(geometry, prepared):
+    """Pre-serialize static prepared metadata once for fast per-run materialization."""
+    domain = dict(prepared.domain)
+    domain.pop("profile", None)
+    domain.pop("footprints", None)
+    if "vertical_grid" in domain:
+        vertical = dict(domain["vertical_grid"])
+        vertical.pop("pedestrian_sampling", None)
+        domain["vertical_grid"] = vertical
+    payload = {
+        "domain": domain,
+        "terrain": prepared.terrain,
+        "ignored_city_objects": geometry.ignored_objects,
+        "footprints": None if prepared.footprints is None else prepared.footprints.metadata,
+    }
+    return json.dumps(payload, allow_nan=False)
+
+
 class PreparedWindModel:
     """Reusable city snapshot created by :func:`prepare`.
 
@@ -235,7 +252,24 @@ class PreparedWindModel:
         self._solver, self._vertical_grid = solver, vertical_grid
         self._turbulence, self._height_policy = turbulence, height_policy
         self._preparation_timings = timings
+        self._static_metadata_json = _serialize_static_metadata(geometry, prepared)
         self._lock = Lock()
+
+    def _materialize_static_metadata(self):
+        static = json.loads(self._static_metadata_json)
+        domain = static["domain"]
+        if domain["requested_bounds"] is not None:
+            domain["requested_bounds"] = tuple(domain["requested_bounds"])
+        domain["local_bounds"] = tuple(domain["local_bounds"])
+        domain["effective_bounds"] = tuple(domain["effective_bounds"])
+        domain["shape"] = tuple(domain["shape"])
+        fp = static["footprints"]
+        if fp is not None:
+            for row in fp["buildings"]:
+                row["original_base_range"] = tuple(row["original_base_range"])
+            for row in fp["fallbacks"]:
+                row["source_ids"] = tuple(row["source_ids"])
+        return static
 
     @property
     def preparation_timings(self):
@@ -269,6 +303,7 @@ class PreparedWindModel:
         with self._operation():
             self._runner = None
             self._geometry = self._prepared = None
+            self._static_metadata_json = None
 
     def __enter__(self):
         with self._operation():
@@ -344,7 +379,9 @@ class PreparedWindModel:
                     raise ValueError(f"{name} must match the prepared model; call wind.prepare for new settings")
             exclusions = _check_and_warn(solver, profile_spec, self._turbulence)
             condition_started = time.perf_counter()
-            prepared = replace(self._prepared, domain=deepcopy(self._prepared.domain))
+            domain = dict(self._prepared.domain)
+            domain["vertical_grid"] = dict(self._prepared.domain["vertical_grid"])
+            prepared = replace(self._prepared, domain=domain)
             _prepare_profile(prepared, profile_spec)
             condition_seconds = time.perf_counter() - condition_started
             result = _solve_prepared(self._geometry, prepared, profile_spec, solver,
@@ -352,8 +389,24 @@ class PreparedWindModel:
                 height_policy=self._height_policy, _known_exclusions=exclusions, _runner=self._runner)
             # Domain/profile metadata is per-condition; terrain, footprint and
             # source records also need ownership independent of the snapshot.
-            result = replace(result, metadata=deepcopy(result.metadata))
-            timings = result.metadata["timings"]
+            static = self._materialize_static_metadata()
+            fresh_domain = static["domain"]
+            fresh_domain["profile"] = prepared.domain["profile"]
+            if "pedestrian_sampling" in prepared.domain["vertical_grid"]:
+                fresh_domain["vertical_grid"]["pedestrian_sampling"] = prepared.domain["vertical_grid"]["pedestrian_sampling"]
+            metadata = result.metadata
+            metadata["domain"] = fresh_domain
+            metadata["terrain"] = static["terrain"]
+            metadata["ignored_city_objects"] = static["ignored_city_objects"]
+            if static["footprints"] is not None:
+                fp = static["footprints"]
+                fresh_domain["footprints"] = fp
+                metadata["footprints"] = fp
+                metadata["solids"] = fp["solids"]
+                metadata["buildings"] = [dict(row) for row in fp["buildings"]]
+            if "near_contacts" in fresh_domain:
+                metadata["near_contacts"] = list(fresh_domain["near_contacts"])
+            timings = metadata["timings"]
             timings["city_preparation_seconds"] = 0.0
             timings["condition_preparation_seconds"] = condition_seconds
             if timings["native"] is not None:
@@ -366,10 +419,57 @@ class PreparedWindModel:
             timings["public_call_seconds"] = time.perf_counter() - started
             return result
 
+    def _run_plane_on_runner(self, runner, profile, *, extract_layer, also_local_turbulence=False,
+                             num_threads=0, solver=None):
+        """Internal single-layer solve on a caller-owned runner (model._operation held by caller)."""
+        started = time.perf_counter()
+        solver = self._solver if solver is None else solver
+        if not isinstance(solver, Solver):
+            raise TypeError("solver must be Solver")
+        profile_spec = _resolve_condition(None, None, profile)
+        for name, value in (("reference_height", self._reference_height),
+                            ("roughness_length", self._roughness_length)):
+            if getattr(profile_spec, name) != value:
+                raise ValueError(f"{name} must match the prepared model; call wind.prepare for new settings")
+        warnings_out = []
+        exclusions = _check_solver_inputs(solver, profile_spec, self._turbulence)
+        if exclusions:
+            warnings_out.append((str(UnacceptedResultError(None, None, exclusions=exclusions)), self._turbulence))
+        condition_started = time.perf_counter()
+        domain = dict(self._prepared.domain)
+        domain["vertical_grid"] = dict(self._prepared.domain["vertical_grid"])
+        prepared = replace(self._prepared, domain=domain)
+        _prepare_profile(prepared, profile_spec)
+        condition_seconds = time.perf_counter() - condition_started
+        local_turb_out = []
+        result = _solve_prepared(
+            self._geometry, prepared, profile_spec, solver,
+            vertical_grid=self._vertical_grid, turbulence_spec=self._turbulence,
+            height_policy=self._height_policy, _known_exclusions=exclusions,
+            _runner=runner,
+            _plane=(extract_layer, also_local_turbulence, num_threads),
+            _local_turbulence_out=local_turb_out,
+            _warnings_out=warnings_out,
+        )
+        timings = result.metadata["timings"]
+        timings["city_preparation_seconds"] = 0.0
+        timings["condition_preparation_seconds"] = condition_seconds
+        if timings["native"] is not None:
+            timings["native"]["preparation_seconds"] = 0.0
+        timings["scopes"].update(
+            public_call="PreparedWindModel.run: validation, profile preparation, native execution and output",
+            city_preparation="zero; geometry and native setup are counted in model.preparation_timings",
+            condition_preparation="profile metadata and layer evaluation; nested in public_call",
+            native="native totals contain phase timers; preparation is zero here; the raw solver record retains its original setup timer")
+        timings["public_call_seconds"] = time.perf_counter() - started
+        local_turb = local_turb_out[0] if local_turb_out else None
+        return result, local_turb, warnings_out
+
 
 def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
                     turbulence_spec=None, height_policy="measured",
-                    _known_exclusions=(), _runner=None, _experiment=None):
+                    _known_exclusions=(), _runner=None, _experiment=None,
+                    _plane=None, _local_turbulence_out=None, _warnings_out=None):
     """Solve a validated prepared domain and assemble the common result metadata."""
     runner = None
     try:
@@ -379,10 +479,12 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
         profile_record = prepared.domain["profile"]
         native_condition = _native_condition(profile_record)
         if profile_record["max_turning_deg"] > 45:
-            logger().warning(
-                "Background profile turns %.1f degrees across physical layers (>45 degrees); "
-                "building wakes follow each roof-level direction, including where lower layers turn.",
-                profile_record["max_turning_deg"])
+            msg = (f"Background profile turns {profile_record['max_turning_deg']:.1f} degrees across physical layers (>45 degrees); "
+                   "building wakes follow each roof-level direction, including where lower layers turn.")
+            if _warnings_out is not None:
+                _warnings_out.append((msg, None))
+            else:
+                logger().warning(msg)
         native_solver = _native_solver(solver)
         if _calm_stop(solver, profile_record):
             native_solver.stop_rule = "multiplier_change"
@@ -390,6 +492,13 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
         runner = _new_runner(prepared, turbulence_spec) if _runner is None else _runner
         if _experiment is None:
             control_options = {} if solver.mode == "legacy" else {"control":solver._native(prepared.origin, geometry.crs)}
+            if _plane is not None:
+                extract_layer, also_local, num_threads = _plane
+                control_options.update(
+                    extract_layer=int(extract_layer),
+                    also_local_turbulence=bool(also_local),
+                    num_threads=int(num_threads),
+                )
             native = runner.solve(native_condition, native_solver, **control_options)
         else:
             native = _research.solve(runner, native_condition, native_solver, solver, _experiment)
@@ -409,9 +518,18 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
         if solver.raise_on_failure:
             raise failure
         if not _known_exclusions:
-            _warn_solver_outcome(str(failure), turbulence_spec)
+            if _warnings_out is not None:
+                _warnings_out.append((str(failure), turbulence_spec))
+            else:
+                _warn_solver_outcome(str(failure), turbulence_spec)
     elif record is not None and record["termination_reason"] == "time_limit" and not _known_exclusions:
-        _warn_solver_outcome(f"Wind solve reached time_limit after {diagnostics.iterations} iterations", turbulence_spec)
+        msg = f"Wind solve reached time_limit after {diagnostics.iterations} iterations"
+        if _warnings_out is not None:
+            _warnings_out.append((msg, turbulence_spec))
+        else:
+            _warn_solver_outcome(msg, turbulence_spec)
+    if _local_turbulence_out is not None and "local_turbulence" in native:
+        _local_turbulence_out.append(native["local_turbulence"])
     return _result_from_native(native, diagnostics, geometry, prepared, solver,
         vertical_grid=vertical_grid, turbulence_spec=turbulence_spec,
         height_policy=height_policy, experimental=_experiment is not None)
@@ -643,6 +761,7 @@ def _native_solver(solver):
     elif solver.relaxation is not None:
         options.relaxation=solver.relaxation
     options.stop_rule,options.velocity_tolerance=str(solver.stop),solver.velocity_tolerance
+    options.method=solver.method
     return options
 
 

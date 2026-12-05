@@ -1,10 +1,9 @@
+"""The physical turbulent kinetic energy derived from the stress tensor, and its validity mask."""
 from dataclasses import replace
 import numpy as np
 import pytest
-from dtcc_qes import wind
 from dtcc_qes._statistics import _physical_k, _stress_validity
-from fixtures.turbulence import synthetic, uniform_synthetic, solve
-from fixtures.cases import FLAT
+from fixtures.turbulence import synthetic, uniform_synthetic
 
 
 def test_rotated_covariance_calm_and_invalid_inputs():

@@ -1,2 +1,2 @@
-output/
-output_turbulence_inflow/
+/output*/
+.DS_Store

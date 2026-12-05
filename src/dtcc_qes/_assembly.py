@@ -1,6 +1,7 @@
 """Result assembly: owned fields plus the provenance metadata of one solve."""
 
 from copy import deepcopy
+from functools import lru_cache
 from importlib.metadata import distribution
 import json
 
@@ -11,11 +12,17 @@ from .result import TurbulenceFields, WakeFields, WindResult
 from .turbulence import _turbulence_metadata
 
 
-def _dtcc_version():
+@lru_cache(maxsize=1)
+def _dtcc_version_cached():
     installed = distribution("dtcc-core")
     direct_url = installed.read_text("direct_url.json")
     details = json.loads(direct_url) if direct_url else {}
-    return dict(version=installed.version, revision=details.get("vcs_info", {}).get("commit_id"))
+    return installed.version, details.get("vcs_info", {}).get("commit_id")
+
+
+def _dtcc_version():
+    version, revision = _dtcc_version_cached()
+    return dict(version=version, revision=revision)
 
 
 def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
@@ -25,6 +32,8 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     record = native.get("control")
     model_names = ("wall_roughness", "rooftop_flag", "upwind_cavity_flag", "street_canyon_flag",
                    "street_intersection_flag", "wake_flag", "high_rise_flag", "sidewall_flag", "angle_fade", "wake_blend",
+                   "edge_diffusion", "edge_diffusion_floor", "edge_diffusion_keep_far_wake",
+                   "canyon_end_fade", "district_background",
                    "tall_buildings_flag")
     metadata = dict(
         divergence_diagnostic=dict(unit="s^-1", norm="volume-weighted RMS and maximum",
@@ -71,7 +80,8 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     metadata["solver"] = dict(spec=solver.to_dict(), record=record,
         environment=dict(precision=solver.precision, backend=_qes.cpu_backend,
             sweep_order=_qes.cpu_sweep_order, native_build=dict(metadata["versions"]["native_build"]),
-            source_revision=_qes.qes_revision, shape=list(native["cell_flags"].shape)))
+            source_revision=_qes.qes_revision,
+            shape=[len(native["z"]), int(native["y"].shape[0]), int(native["x"].shape[0])]))
     if "stop_estimate" in native:
         metadata["solver"]["stop_estimate"] = native["stop_estimate"]
     if "relaxation" in native:
@@ -93,14 +103,18 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     wake_fields = None
     if "wake_deficit" in native:
         wake_fields = WakeFields(deficit=native["wake_deficit"], tke=native["wake_tke"])
-        metadata["wake"] = _wake_metadata(profile_record, native)
+        metadata["wake"] = _wake_metadata(profile_record, native, code=prepared.model.wake_flag)
     return WindResult(native["velocity"], native["x"], native["y"], native["z"], native["cell_flags"],
                       prepared.origin, geometry.crs, prepared.resolution, diagnostics, metadata,
                       z_faces=native["z_faces"],turbulence=turbulence_fields, wake=wake_fields)
 
 
-def _wake_metadata(profile_record, native):
-    """Constants of the spreading wake and the default inflow TKE (docs/spreading-wake.md)."""
+def _wake_metadata(profile_record, native, code=3):
+    """Constants of the wake fields and the default inflow TKE (docs/spreading-wake.md, docs/tall-buildings.md).
+
+    Wake code 3: the spreading wake's deficit and turbulence. Wake code 2 with the tall-building zone: no
+    deficit field (the code-2 far wake is in the mean flow) and the zone's turbulence only.
+    """
     profile = profile_from_dict(profile_record["requested"])
     top = float(native["z_faces"][-1])
     try:
@@ -110,9 +124,15 @@ def _wake_metadata(profile_record, native):
         # first table height; every cell centre is inside it.
         fit = friction_velocity(profile, top, bottom=float(native["z"][0]))
     ustar = fit["friction_velocity"]
-    return dict(model="spreading-v1", constants=dict(_qes.spreading_wake_constants),
-                fields=dict(deficit="max over buildings of G, the four horizontal faces averaged",
-                            tke="turbulence * max over buildings of U_H^2 G (m^2/s^2), the two u faces averaged"),
+    if code == 3:
+        model, constants = "spreading-v1", dict(_qes.spreading_wake_constants)
+        fields = dict(deficit="max over buildings of G, the four horizontal faces averaged",
+                      tke="turbulence * max over buildings of U_H^2 G (m^2/s^2), the two u faces averaged")
+    else:
+        model, constants = "code2-tall-building-zone", {}
+        fields = dict(deficit="0: the code-2 far wake is in the mean flow",
+                      tke="tall-building zone W (1 - g^2) / (2 g^2) |U|^2 (m^2/s^2), g the mean-flow share")
+    return dict(model=model, constants=constants, fields=fields,
                 scalar_speed="sqrt(|u|^2 + 2 k), k = k_inflow (1 - D)^2 + k_w",
                 inflow_tke=dict(value=INFLOW_TKE_PER_USTAR2 * ustar ** 2, per_ustar2=INFLOW_TKE_PER_USTAR2,
                                 friction_velocity=ustar, source=fit["source"], von_karman=VON_KARMAN,

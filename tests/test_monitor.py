@@ -1,24 +1,20 @@
-"""Native S3 observations versus full finalization and public/study sampling."""
+"""The native monitor observes the same values as the finalized field and the public sampler."""
 
 import json
-import os
-from pathlib import Path
 import subprocess
 
 import numpy as np
 import pytest
-from dtcc_qes import _qes
 from dtcc_qes.result import SolveDiagnostics, WindResult
 
 from fixtures.collocation import collocate
-from fixtures.support import ROOT
+from fixtures.support import native_executable
 
 
 def executable():
-    path = Path(os.environ.get("DTCC_QES_MONITOR_EXECUTABLE",
-        ROOT/"build"/("openmp" if _qes.openmp_enabled else "serial")/"check_monitor"))
-    if not path.exists():
-        pytest.skip("Build the native check_monitor target for monitor/public-sampler parity")
+    path = native_executable("check_monitor")
+    if path is None:
+        pytest.skip("Build the native tests (-DDTCC_QES_BUILD_TESTS=ON) for monitor/public-sampler parity")
     return path
 
 

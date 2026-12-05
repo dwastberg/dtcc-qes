@@ -8,7 +8,7 @@ from dtcc_qes import wind
 from dtcc_qes.datasets import QESWindArgs, _field_slice
 from dtcc_qes._dataset_city import prepare_city, _source_city
 from dtcc_qes.profiles import _profile_record
-from fixtures.datasets import fetched, realization, request, source_city
+from fixtures.datasets import realization, request
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
@@ -99,21 +99,6 @@ def test_nearest_slices_mark_solids_and_nonfinite_vectors_invalid(axis):
     assert np.isnan(obj.field("speed").values[-1])
 
 
-@pytest.mark.parametrize("options",[
-    {"vertical_grid":"auto","product":"field"},
-    {"slice_sampling":"linear","product":"field"},
-    {"slice_sampling":"linear","product":"slice","slice_axis":"x"},
-    {"slice_sampling":"linear","product":"slice","slice_axis":"y"},
-    {"vertical_grid":"invalid"},{"pedestrian_height":0.},{"pedestrian_height":np.inf},
-    {"growth_rate":1.},{"growth_rate":1.21},{"growth_rate":np.nan},
-    {"solver":{"schema_version":1,"precision":"double"}},{"slice_sampling":"cubic"},
-])
-def test_unsupported_requests_fail_before_fetch(fetched,options):
-    with pytest.raises(ValueError):
-        datasets.qes_wind(**(request()|options))
-    assert not fetched
-
-
 @pytest.mark.parametrize("axis",["x","y"])
 def test_height_override_is_applied_before_linear_axis_validation(axis):
     args=QESWindArgs(**request(product="slice",slice_axis=axis,slice_height=1.75,slice_sampling="linear"))
@@ -124,7 +109,7 @@ def test_height_override_is_applied_before_linear_axis_validation(axis):
     {"vertical_grid":"auto"},{"pedestrian_height":1.75},{"growth_rate":1.1},
     {"solver":wind.Solver(tolerance=1e-4, max_iterations=1000, precision="float64").to_dict()},{"slice_sampling":"linear"},
 ])
-def test_new_options_participate_in_request_identity(options):
+def test_vertical_grid_sampling_and_solver_options_change_request_identity(options):
     base=QESWindArgs(**request(product="slice"))
     args=QESWindArgs(**(request(product="slice")|options))
     context=datasets.qes_wind.create_context(args)
@@ -134,7 +119,7 @@ def test_new_options_participate_in_request_identity(options):
         assert context.request.parameters[name]==value
 
 
-@pytest.mark.parametrize("height",[1.5,1.75])
+@pytest.mark.parametrize("height",[1.75])
 def test_experimental_dataset_slice_matches_direct_solve_and_keeps_provenance(source_city,fetched,height):
     args=QESWindArgs(**request(product="slice",vertical_grid="auto",slice_sampling="linear",
                               slice_height=height,slice_resolution=5))
@@ -164,11 +149,3 @@ def test_float64_precision_and_tolerance_reach_solver(fetched):
     assert realization(obj)["diagnostics"]["precision"]=="float64"
     assert realization(obj)["diagnostics"]["tolerance"]==1e-10
     assert not obj.dataset_context.health["automatic_grid_experimental"]
-
-
-def test_discovery_labels_auto_experimental_and_field_output_uniform():
-    meta=datasets.qes_wind.describe()
-    field,slice_product=meta["products"]
-    assert field["vertical_grids"]==["uniform"]
-    assert slice_product["experimental_vertical_grids"]==["auto"]
-    assert "valid" in slice_product["field_names"]

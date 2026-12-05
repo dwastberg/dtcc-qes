@@ -1,14 +1,15 @@
 """Profile reference evaluator, owned native tables and public integration."""
 from dataclasses import replace
-from dataclasses import FrozenInstanceError, asdict
+from dataclasses import FrozenInstanceError
 import json
 import numpy as np
 import pytest
-from dtcc_qes import wind, _qes, comfort
+from dtcc_qes import wind, _qes
 from dtcc_qes.profiles import profile_from_dict, evaluate, _profile_record
 from dtcc_qes.datasets import QESWindArgs, QESWindDataset, _field_slice
 from fixtures.cities import city_case
 from fixtures.cases import FLAT, ONE_BUILDING
+from fixtures.specs import reference_parameterizations
 from runner_cases import prepared
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
@@ -112,23 +113,6 @@ def test_empty_fields_match_reference_zero_divergence_and_grid(p,nonuniform,prec
     json.dumps(result.metadata,allow_nan=False)
 
 
-@pytest.mark.parametrize("direction",[0.,33.123456789,359.9999999])
-def test_explicit_log_bitwise_legacy(direction):
-    city,_,grid,_=city_case(ONE_BUILDING)
-    p=wind.LogProfile(4.321987654,direction,11.12345678,.123456789)
-    actual=wind.run(city,profile=p,**grid)
-    expected=wind.run(city, **grid, profile=wind.LogProfile(p.speed, p.direction, reference_height=p.reference_height, roughness_length=p.roughness_length))
-    np.testing.assert_array_equal(actual.velocity,expected.velocity)
-
-
-@pytest.mark.parametrize("kw",[dict(speed=5),dict(direction=270)])
-def test_mixed_arguments(kw):
-    city,_,grid,_=city_case(FLAT)
-    with pytest.raises(ValueError,match="mutually exclusive"): wind.run(city,profile=measured(),**kw,**grid)
-    with pytest.raises(TypeError,match="roughness_length"):
-        wind.run(city,profile=wind.LogProfile(5,270),roughness_length=.1,**grid)
-
-
 def test_tail_counts_coverage_before_native_and_roughness(monkeypatch):
     city,_,grid,_=city_case(FLAT)
     p=wind.MeasuredProfile([2,10],[2,5],direction=270,reference_height=10)
@@ -159,16 +143,13 @@ def test_turbulence_and_turning_buildings_supported(p,mixing_length,caplog):
         assert "roof-level" in caplog.text
 
 
-def test_calm_at_roof_and_zero_reference():
+def test_calm_reference_height_gives_zero_reference_speed_and_nan_speedup():
     city,_,grid,_=city_case(ONE_BUILDING)
     p=wind.MeasuredProfile([1,12,40],[0,0,5],direction=270,reference_height=10)
     result=wind.run(city,profile=p,**grid)
     assert result.reference_speed==0 and np.isfinite(result.velocity).all()
     assert result.metadata["profile"]["reference"]["direction"] is None
     assert np.isnan(result.speedup).all()
-    args=QESWindArgs(bounds=list(grid["bounds"]),profile=p.to_dict(),product="slice")
-    assert np.isnan(_field_slice(result,args).field("speedup").values).all()
-    with pytest.raises(ValueError,match="positive"): comfort.assess([1],[270],[[[1]]],[270],0)
 
 
 @pytest.mark.parametrize("case",[FLAT,ONE_BUILDING])
@@ -347,7 +328,9 @@ def test_public_preparation_evaluates_one_physical_layer_table(monkeypatch):
     city, _, grid, _ = city_case(FLAT)
     for operation in (wind.run, wind.preview_grid):
         bulk_queries.clear()
-        result = operation(city, profile=profile, **grid)
+        # Without wake fields: their inflow-turbulence fit (friction_velocity) evaluates the profile on its own
+        # heights after the solve, which is not the layer table.
+        result = operation(city, profile=profile, **grid, parameterizations=reference_parameterizations())
         assert len(bulk_queries) == 1
         np.testing.assert_array_equal(bulk_queries[0], result.z)
 
@@ -371,3 +354,33 @@ def test_dataset_slice_uses_declared_reference_without_float32_rounding(profile)
     reference = sliced.metadata_payload["speedup_reference"]["speed"]
     assert reference == profile.speed == result.reference_speed
     np.testing.assert_array_equal(sliced.field("speedup").values, sliced.field("speed").values / reference)
+
+
+# --- Rotating a profile to another direction (used by the comfort product)
+
+ROTATED_PROFILES=[wind.LogProfile(5,350),wind.UniformProfile(5,350),wind.PowerLawProfile(5,350,10,.2),
+    wind.MeasuredProfile([1,10,100],[2,5,7],direction=350,reference_height=10,below="log"),
+    wind.MeasuredProfile([1,10,100],[2,5,7],directions=[10,350,330],reference_height=10,below="log"),
+    wind.MeasuredProfile([1,10,100],u=[1,3,5],v=[2,-4,-1],reference_height=10,below="log")]
+
+
+@pytest.mark.parametrize("profile",ROTATED_PROFILES)
+@pytest.mark.parametrize("direction",[0,360,-20,105])
+def test_rigid_rotation_and_roundtrip(profile,direction):
+    z=np.array([1,3,10,50,100])
+    original=profile.evaluate(z)
+    rotated=profile.with_direction(direction)
+    assert rotated.reference["direction"]==pytest.approx(direction%360,abs=1e-12)
+    np.testing.assert_allclose(np.linalg.norm(rotated.evaluate(z),axis=1),np.linalg.norm(original,axis=1),rtol=2e-15)
+    np.testing.assert_allclose(rotated.with_direction(profile.reference["direction"]).evaluate(z),original,atol=6e-15)
+    assert rotated.roughness_length==profile.roughness_length
+    assert rotated.to_dict()==wind.profile_from_dict(rotated.to_dict()).to_dict()
+    a,b=original,rotated.evaluate(z)
+    np.testing.assert_allclose(a@a.T,b@b.T,rtol=3e-15,atol=1e-14)
+
+
+@pytest.mark.parametrize("profile",[wind.LogProfile(0,270),wind.UniformProfile(0,270),
+    wind.PowerLawProfile(0,270,10,.2),wind.MeasuredProfile([1,10],[2,0],direction=270,reference_height=10)])
+def test_calm_rotation_rejected(profile):
+    with pytest.raises(ValueError,match="calm"):
+        profile.with_direction(30)

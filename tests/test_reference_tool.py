@@ -1,4 +1,4 @@
-
+"""tools/make_reference.py: building, exporting and attesting the standalone QES reference archives."""
 from fixtures.support import load_tool
 import json
 import subprocess

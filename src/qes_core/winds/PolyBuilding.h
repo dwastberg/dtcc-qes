@@ -90,9 +90,17 @@ protected:
   ///@}
 
   std::vector<float> upwind_rel_dir; /**< :document this: */
+  std::vector<int> edge_exposed_from_k_; /**< Min k >= 1 where edge is unconditionally exposed (INT_MAX = run exact DDA) */
 
 public:
   void prepareParameterFaces(WINDSGeneralData *WGD);
+  void computeCellBounds(WINDSGeneralData *WGD);
+  void rasterizeCellFlags(WINDSGeneralData *WGD, int building_number);
+  void precomputeEdgeExposure(const WINDSGeneralData *WGD, const std::vector<int> &max_solid_k);
+  bool upwindCavityBounds(const WINDSGeneralData *WGD, int &i0, int &i1, int &j0, int &j1) const;
+  bool edgeAlwaysExposed(std::size_t edge, int k, int nz) const {
+    return edge < edge_exposed_from_k_.size() && k >= edge_exposed_from_k_[edge] && k < nz - 1;
+  }
   bool faceExposed(const WINDSGeneralData *WGD, std::size_t edge, double x, double y, int k) const;
 
   void resetConditionState() override
@@ -102,6 +110,11 @@ public:
     rooftop_flag = 0;
     incident_u = incident_v = 0;
     incident_dir = 0;
+  }
+
+  std::unique_ptr<Building> clone() const override
+  {
+    return std::make_unique<PolyBuilding>(*this);
   }
 
   virtual ~PolyBuilding()

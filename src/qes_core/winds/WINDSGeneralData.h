@@ -32,6 +32,7 @@
 
 #pragma once
 
+#include "DistrictBackground.h"
 #include <map>
 #include <set>
 #include <array>
@@ -67,18 +68,27 @@ class WINDSGeneralData
 private:
   void validateInflow(const InflowCondition &) const;
   std::vector<std::unique_ptr<Building>> ownedBuildings_;
+  std::shared_ptr<std::vector<int>> ibuilding_flag_storage_;
+  std::shared_ptr<std::vector<int>> icellflag_initial_storage_;
+  bool is_worker_ = false;
+  struct WorkerTag {};
+  WINDSGeneralData(const WINDSGeneralData &src, WorkerTag);
 
 public:
   /** Geometry-only model: allocated fields on the domain, no buildings or profile (test fixtures). */
   explicit WINDSGeneralData(qes::Domain domain_in);
   /**
    * Prepares the wind model on flat ground. Builds one stair-step building per
-   * footprint, which the model owns, and sets the solver coefficients.
+   * footprint, which the model owns, and optionally materializes solver coefficients.
    *
    * @param site_z0 inflow roughness length (m), used for the ground
+   * @param materialize_coefficients when false, skips e..n and output face u/v/w allocation
    */
   WINDSGeneralData(qes::Domain domain_in, const std::vector<BuildingFootprint> &buildings,
-                   const BuildingParameterizations &parameterizations, float site_z0);
+                   const BuildingParameterizations &parameterizations, float site_z0,
+                   bool materialize_coefficients = true);
+
+  static std::unique_ptr<WINDSGeneralData> cloneForWorker(const WINDSGeneralData &src);
 
   virtual ~WINDSGeneralData() = default;
   WINDSGeneralData(const WINDSGeneralData &) = delete;
@@ -117,6 +127,8 @@ public:
 
   void resetICellFlag();
   void ensureMixingLengthStorage();
+  std::vector<int> &mutableBuildingFlags() { return *ibuilding_flag_storage_; }
+  bool isWorker() const noexcept { return is_worker_; }
 
   float cavity_factor = 1.0; /**< :document this: */
   float wake_factor = 0.0; /**< :document this: */
@@ -127,12 +139,7 @@ public:
 
   BuildingParameterizations parameterizations; /**< Empirical models applied per solve */
 
-  ///@{
-  /** :Values of z0 for u and v components: */
-  std::vector<float> z0_domain_u, z0_domain_v;
-  ///@}
-
-  std::vector<int> ibuilding_flag; /**< :Building number flag: */
+  const std::vector<int> &ibuilding_flag; /**< :Building number flag (immutable after prepare): */
   std::vector<int> building_id; /**< :Building ID: */
   std::vector<Building *> allBuildingsV; /**< :Vector contains all of the building elements: */
 
@@ -147,7 +154,7 @@ public:
   std::vector<int> icellflag;
   /**< Cell index flag (0 = Building, 1 = Fluid, 2 = Terrain, 3 = Upwind cavity,
                         4 = Cavity, 5 = Farwake, 6 = Street canyon, 9 = Sidewall, 10 = Rooftop) */
-  std::vector<int> icellflag_initial;
+  const std::vector<int> &icellflag_initial;
 
   std::vector<float> terrain; /**< :document this: */
   std::vector<int> terrain_face_id; /**< Sensor function (inputWindProfile) */
@@ -158,6 +165,8 @@ public:
   ///@{
   /** Declaration of initial wind components (u0,v0,w0) */
   std::vector<float> u0, v0, w0;
+  district_background::Field district; /**< density fields of the district background; empty when off */
+  std::vector<float> canyonWidthU, canyonWidthV; /**< canyon width s of the last canyon write per face; only with canyon_end_fade */
   // maintain a separate QESWindData for u0,v0,w0
   ///@}
 
@@ -188,6 +197,9 @@ public:
 
 protected:
 
-  void allocateMemory();
+  void allocateMemory(bool materialize_coefficients = true);
+
+private:
+  std::vector<std::vector<int>> rooftopWaves_;
 };
 

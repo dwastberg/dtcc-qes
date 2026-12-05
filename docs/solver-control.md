@@ -63,6 +63,30 @@ positive reference speed; calm `"fixed"` solves record no estimate. The
 estimate bounds the corrected faces over the whole fluid volume; it is
 numerical evidence only, not physical accuracy.
 
+With `method="mgcg"` an iteration is one preconditioned conjugate-gradient
+step, and every rule records `result.solver["stop_estimate"]`. Its one history entry is the largest
+face-velocity change of the last step and the rounding floor above; an `exact_solution` has none.
+For the multiplier rule, the record's `tolerance` is still `velocity_tolerance`.
+
+- **Velocity rule.** It stops when the energy-norm reduction is at most
+  0.1·`velocity_tolerance` and the last step changed no face by more than
+  0.25·`velocity_tolerance`·U_ref.
+- **Arithmetic floor.** Every rule stops when the CG residual is at most
+  8·ε·‖b‖ (`precision_floor`, `floor_trigger="residual"`). The remaining steps
+  could change A·λ by no more than that, which is below the rounding of A·λ;
+  continuing only adds rounding noise. This applies to `"fixed"` too, so fixed
+  work can end early, labelled `precision_floor`.
+- **Converged.** At the floor, `"velocity"` counts as converged. The other rules
+  report converged only when the last multiplier change is within `tolerance`.
+  A float32 tolerance below the floor therefore ends unconverged. In float32 that floor is a
+  multiplier change of a few ε·max|λ|. It is about 1e-5 for one building at 2 m and about 1e-4 for a
+  48-building block at 2 m, so the default 1e-4 can end unconverged on large grids.
+- **Exact solution.** A divergence-free inflow, such as log inflow over flat
+  ground, needs no iteration: it reports `exact_solution`, zero iterations and
+  converged under every rule.
+- **Breakdown.** A non-finite or non-positive CG inner product raises; it is
+  never reported as a stop.
+
 ## Outcomes and failure policy
 
 `result.solver` stores `spec`, the verbatim native `record` (None for legacy),

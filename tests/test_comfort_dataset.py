@@ -12,8 +12,6 @@ from dtcc_core.model import Bounds, FieldSlice
 from dtcc_qes import comfort, wind
 from dtcc_qes._comfort_weather import adapt_climate, resolve_period
 from dtcc_qes.comfort_dataset import QESWindComfortArgs, _buffered_city, _vertical_grid
-from fixtures.datasets import source_city, fetched
-from fixtures.weather import weather
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
@@ -154,7 +152,7 @@ def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criteri
     monkeypatch.setattr(wind, "_prepared_model", prepare)
     obj = datasets.qes_wind_comfort(**args(criterion=criterion, max_cells=50_000_000, gust_gradient=gradient).model_dump())
     assert isinstance(obj, FieldSlice)
-    assert len(created) == (2 if gradient == "fixed_8m" else 1)
+    assert len(created) == 1
     assert all(model.closed for model in created)
     assert len(fetched) == 1
     assert fetched[0]["bounds"] == [-40.,-40.,70.,64.]
@@ -247,7 +245,9 @@ def test_buffer_stabilises_with_small_height_changes(source_city, monkeypatch):
 
 
 def test_resource_guard_aborts_before_native_storage(weather, fetched, monkeypatch):
+    from dtcc_qes import _qes
     monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
+    monkeypatch.setattr(_qes, "WindRunner", lambda: pytest.fail("allocated native fields"))
     with pytest.raises(ValueError, match="cells|cell"):
         datasets.qes_wind_comfort(**args(max_cells=10).model_dump())
 
@@ -261,6 +261,7 @@ def test_unknown_quality_cannot_turn_missing_hours_into_calm(weather):
     assert np.isnan(climate.speeds[0])
 
 
+# nen8100 runs mean speeds only; city_of_london also solves turbulence for its gust criterion.
 @pytest.mark.parametrize("criterion", ["nen8100", "city_of_london"])
 def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatch, caplog, criterion):
     from dataclasses import replace
@@ -296,3 +297,58 @@ def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatc
     assert "Wind solve did not converge after 1 iterations" in caplog.text
     assert result.field("valid").values.any()
     json.dumps(context.model_dump(mode="json"), allow_nan=False)
+
+
+def test_fixed_8m_local_fields_equal_a_local_run_and_worker_count_is_bit_identical(weather, fetched, monkeypatch):
+    monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "1")
+    local_only = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="local"))
+    fixed_w1 = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="fixed_8m"))
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "4")
+    fixed_w4 = datasets.qes_wind_comfort.build(args(criterion="lawson_2019", gust_gradient="fixed_8m"))
+
+    np.testing.assert_array_equal(fixed_w1.field("comfort_local").values, local_only.field("comfort").values)
+    np.testing.assert_array_equal(fixed_w1.field("safety_local").values, local_only.field("safety").values)
+    for name in fixed_w1.field_names:
+        np.testing.assert_array_equal(fixed_w4.field(name).values, fixed_w1.field(name).values)
+
+
+
+GiB = 1024 ** 3
+DEMO_CELLS = 570 * 570 * 105  # 1.53 GiB per worker at 48 B/cell
+
+
+@pytest.mark.parametrize("memory, expected", [
+    ((48 * GiB, None), (4, 3)),         # 12 GiB budget; four workers limited by CPU
+    ((48 * GiB, 8 * GiB), (3, 4)),      # 4 GiB budget; half of available memory binds
+    ((6 * GiB, None), (1, 14)),         # 1.5 GiB budget: no room for a clone
+    ((64 * GiB, 2 * GiB), (1, 14)),     # low available memory falls to the floor
+    ((None, None), (1, 14)),            # unknown memory: original fixed 1.5 GiB budget
+])
+def test_worker_plan_scales_with_memory(monkeypatch, memory, expected):
+    from dtcc_qes import comfort_dataset as cd
+    monkeypatch.delenv("DTCC_QES_COMFORT_WORKERS", raising=False)
+    monkeypatch.delenv("DTCC_QES_COMFORT_THREADS", raising=False)
+    monkeypatch.setattr(cd._qes, "_openmp_max_threads", lambda: 14)
+    monkeypatch.setattr(cd, "_system_memory", lambda: memory)
+    assert cd._comfort_worker_plan(DEMO_CELLS, 16) == expected
+
+
+def test_worker_plan_floor_and_overrides(monkeypatch):
+    from dtcc_qes import comfort_dataset as cd
+    monkeypatch.setattr(cd._qes, "_openmp_max_threads", lambda: 14)
+    monkeypatch.setattr(cd, "_system_memory", lambda: (1 * GiB, 1 * GiB))
+    monkeypatch.delenv("DTCC_QES_COMFORT_WORKERS", raising=False)
+    monkeypatch.delenv("DTCC_QES_COMFORT_THREADS", raising=False)
+    # The floor keeps small grids parallel even on a small machine, as before.
+    assert cd._comfort_worker_plan(1_000_000, 16) == (4, 3)
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", "2")
+    monkeypatch.setenv("DTCC_QES_COMFORT_THREADS", "5")
+    assert cd._comfort_worker_plan(DEMO_CELLS, 16) == (2, 5)
+
+
+def test_system_memory_reports_positive_or_unknown():
+    from dtcc_qes import comfort_dataset as cd
+    physical, available = cd._system_memory()
+    assert physical is None or physical > 0
+    assert available is None or (available > 0 and (physical is None or available <= physical))

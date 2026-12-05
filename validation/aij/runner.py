@@ -21,15 +21,17 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from . import ROOT, CASE_A_XLS, CASE_B_XLS, CASE_C_XLS, CASE_D_XLS, CASE_E_XLS, case_ab, case_c, case_d, case_e, cityutil, grids, inflow, \
-    sampling, tables
+from . import (
+    ROOT, CASE_A_XLS, CASE_B_XLS, CASE_C_XLS, CASE_D_DXF, CASE_D_XLS, CASE_E_DXF, CASE_E_XLS,
+    case_ab, case_c, case_d, case_e, cityutil, grids, inflow, sampling, tables,
+)
 from .runspec import FINE_TOP, MAX_ASPECT, RunSpec
 
 RECORD_SCHEMA = "aij-run-v2"
 REPO = ROOT.parent
 # Modules whose code changes a run's output; report and metrics code is deliberately excluded.
 RUN_MODULES = ("case_ab", "case_c", "case_d", "case_e", "cityutil", "conventions", "dxf", "grids", "inflow", "prisms",
-               "runner", "runspec", "sampling", "sampling_geometry", "tables")
+               "runner", "runspec", "sampling", "tables")
 XLS = {"A": CASE_A_XLS, "B": CASE_B_XLS, "C": CASE_C_XLS, "D": CASE_D_XLS, "E": CASE_E_XLS}
 # Cases A and B: heights [m] of the centreline (y = 0) speeds kept in the record, for the reattachment
 # lengths (the lowest wake points of the vertical sections), and the spacing of those samples.
@@ -51,11 +53,12 @@ def _sha256_files(paths) -> str:
 
 @lru_cache(maxsize=1)
 def fingerprint() -> str:
-    """Hash execution sources and the loaded extension, including editable installs."""
+    """Hash reference inputs, execution sources and the loaded extension."""
     import dtcc_qes
     from dtcc_qes import _qes
     package = Path(dtcc_qes.__file__).parent
     paths = [ROOT / "aij" / f"{name}.py" for name in RUN_MODULES]
+    paths.extend([*XLS.values(), CASE_D_DXF, CASE_E_DXF])
     paths += sorted(package.glob("*.py"))
     # Editable Python sources and the imported native extension can live in
     # different directories. Hash the actual imported module exactly once.
@@ -109,10 +112,15 @@ def inputs(spec: RunSpec) -> dict:
     polygons, heights = [p for _, p, _ in rows], np.array([h for _, _, h in rows])
     data, probes = _tables(spec.case)
     options = {}
-    if spec.inflow in ("measured", "canopy"):
+    if spec.inflow in ("measured", "canopy", "canopy_exp", "district"):
         options.update(interpolation=spec.interpolation, roughness_length=spec.ground_roughness)
     if spec.inflow == "canopy":
         options.update(canopy_roughness=spec.canopy_roughness, blending_height=spec.blending_height)
+    if spec.inflow == "district":
+        options.update(canopy_roughness=spec.canopy_roughness, blending_height=spec.blending_height,
+                       district_weight=spec.district_weight)
+    if spec.inflow == "canopy_exp":
+        options.update(canopy_attenuation=spec.canopy_attenuation, blending_height=spec.blending_height)
     profile = inflow.profile(data, spec.inflow, spec.direction, **options)
     # K is normalised by the approach flow; it differs from the run's inflow only for "canopy".
     normaliser = inflow.approach_profile(data, spec.inflow, spec.direction, **options)
@@ -143,8 +151,10 @@ def inputs(spec: RunSpec) -> dict:
         run=dict(resolution=spec.resolution, bounds=grids.horizontal_bounds(spec.case, polygons, spec.padding,
                                                                             spec.downstream),
                  vertical_grid=wind.VerticalGrid.from_faces(faces), solver=wind.Solver(**solver),
-                 turbulence=(wind.Turbulence(**inflow.turbulence_options(data)) if spec.turbulence_inflow
-                             else wind.Turbulence() if spec.turbulence else None),
+                 turbulence=(wind.Turbulence(**inflow.turbulence_options(data),
+                                             horizontal_gradient=spec.horizontal_gradient) if spec.turbulence_inflow
+                             else wind.Turbulence(horizontal_gradient=spec.horizontal_gradient) if spec.turbulence
+                             else None),
                  parameterizations=spec.parameterization_spec(),
                  footprints=None if spec.min_detail is None else wind.Footprints(
                      min_detail=spec.min_detail, exposed_faces=True, fallback="error"),
@@ -245,7 +255,7 @@ def _history(record, reference_speed) -> dict:
     return dict(iterations=iterations, K=k, truncated=bool(record.get("history_truncated")))
 
 
-def run(spec: RunSpec, *, geometry_diagnostics=False) -> tuple[dict, dict]:
+def run(spec: RunSpec) -> tuple[dict, dict]:
     """Solve ``spec``; return the JSON record and the probe-height plane arrays."""
     from dtcc_qes import _qes, wind
     started = time.perf_counter()
@@ -276,6 +286,7 @@ def run(spec: RunSpec, *, geometry_diagnostics=False) -> tuple[dict, dict]:
         native=native_identity(),
         provenance=dict(git=git_state(), versions=metadata["versions"], environment=result.solver["environment"],
                         solver_policy_revision=_qes.solver_policy_revision, model=metadata["model"],
+                        turbulence_numerics=metadata.get("turbulence", {}).get("numerics_version"),
                         city_digest=city_digest(args["city"]),
                         xls_sha256=cityutil.sha256(XLS[spec.case]),
                         omp_num_threads=os.environ.get("OMP_NUM_THREADS"), host=platform.node()),
@@ -289,9 +300,6 @@ def run(spec: RunSpec, *, geometry_diagnostics=False) -> tuple[dict, dict]:
         footprints=None if footprints is None else dict(counts=footprints["counts"], fallbacks=footprints["fallbacks"]),
         ignored_city_objects=metadata["ignored_city_objects"],
         probes=probe)
-    if geometry_diagnostics:
-        from .sampling_geometry import summarize_result
-        record['geometry_support']=summarize_result(result,cityutil.footprints(args['city']),probes.xyz)
     if spec.monitor:
         record["history"] = _history(result.solver["record"], uref)
     if "stop_estimate" in result.solver:
@@ -344,7 +352,9 @@ def write(record: dict, arrays: dict, directory: Path) -> Path:
 
 def load(directory: Path, key: str) -> dict | None:
     path = Path(directory) / f"{key}.json"
-    return read_record(json.loads(path.read_text())) if path.exists() else None
+    if path.is_file() and path.with_suffix(".npz").is_file():
+        return read_record(json.loads(path.read_text()))
+    return None
 
 
 def read_record(record):

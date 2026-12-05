@@ -3,6 +3,10 @@ from pathlib import Path
 
 import pytest
 
+# Shared pytest fixtures, available to every test module without importing them.
+from fixtures.datasets import fetched, source_city  # noqa: F401
+from fixtures.weather import weather  # noqa: F401
+
 # Qualification evidence ships in git, not in the sdist (pyproject sdist.exclude).
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "data"
 

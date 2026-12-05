@@ -138,6 +138,10 @@ float solver_relaxation(const SolverOptions &options, bool adaptive, int short_s
 
 void validate_stop_rule(const SolverOptions &options, bool adaptive, double reference_speed)
 {
+  if (options.method != "sor" && options.method != "mgcg")
+    throw std::invalid_argument("Solver method must be 'sor' or 'mgcg'");
+  if (adaptive && options.method != "sor")
+    throw std::invalid_argument("Adaptive pedestrian control requires method='sor'");
   const auto &stop = options.stop_rule;
   if (stop != "multiplier_change" && stop != "velocity" && stop != "fixed")
     throw std::invalid_argument("Solver stop rule must be 'multiplier_change', 'velocity' or 'fixed'");
@@ -222,6 +226,15 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
   if (!(model.wake_blend >= 0.0 && model.wake_blend <= 0.5))
     throw std::invalid_argument("wake_blend must be between 0 and 0.5");
   parameterizations.wakeBlend = model.wake_blend;
+  if (!(model.edge_diffusion >= 0.0 && model.edge_diffusion <= 0.5))
+    throw std::invalid_argument("edge_diffusion must be between 0 and 0.5");
+  if (!(model.edge_diffusion_floor >= 0.0 && model.edge_diffusion_floor <= 1.0))
+    throw std::invalid_argument("edge_diffusion_floor must be between 0 and 1");
+  parameterizations.edgeDiffusion = model.edge_diffusion;
+  parameterizations.edgeDiffusionFloor = model.edge_diffusion_floor;
+  parameterizations.edgeDiffusionKeepFarWake = model.edge_diffusion_keep_far_wake;
+  parameterizations.canyonEndFade = model.canyon_end_fade;
+  parameterizations.districtBackground = model.district_background;
   parameterizations.exposedFaces = model.exposed_faces;
   parameterizations.canonicalFaces = !arrays.ring_offsets.empty();
 
@@ -251,6 +264,7 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
   // Use QES's actual float32 accumulation for the roof guard, rather than a
   // double-precision estimate of the top cell centre.
   const float top_centre = 0.5f * (faces_z[grid.nz - 1] + faces_z[grid.nz]);
+  std::size_t r_idx = 0;
   for (std::size_t b = 0; b < count; ++b) {
     const auto begin = arrays.offsets[b], end = arrays.offsets[b + 1];
     if (begin < 0 || end < begin || static_cast<std::uint64_t>(end) > vertex_count || end - begin < 4)
@@ -264,18 +278,30 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
     // QES's vertical building scan requires a physical cell centre above roofs.
     if (height >= top_centre)
       throw std::invalid_argument("Building needs clearance below the top physical cell centre");
+    while (r_idx < ring_offsets.size() && ring_offsets[r_idx] < begin) ++r_idx;
     std::vector<std::size_t> local_offsets;
-    for (auto offset: ring_offsets) if (offset>=begin && offset<=end)
-      local_offsets.push_back(static_cast<std::size_t>(offset-begin));
+    std::size_t r_cur = r_idx;
+    while (r_cur < ring_offsets.size() && ring_offsets[r_cur] <= end) {
+      local_offsets.push_back(static_cast<std::size_t>(ring_offsets[r_cur] - begin));
+      ++r_cur;
+    }
+    if (r_cur > r_idx) r_idx = r_cur - 1;
     std::vector<polyVert> ring;
     ring.reserve(static_cast<std::size_t>(end - begin));
+    std::size_t local_ring = 0;
     for (auto v = begin; v < end; ++v) {
+      const std::size_t lv = static_cast<std::size_t>(v - begin);
+      bool at_ring_start = false;
+      if (local_ring < local_offsets.size() && local_offsets[local_ring] == lv) {
+        at_ring_start = true;
+        ++local_ring;
+      }
       const float x = narrow(arrays.vertices[2 * v], "Vertex x");
       const float y = narrow(arrays.vertices[2 * v + 1], "Vertex y");
       // Leave cells around the footprint for QES's stencil and centroid reads.
       if (x < 2 * spacing || y < 2 * spacing || x >= (grid.nx - 2) * spacing || y >= (grid.ny - 2) * spacing)
         throw std::invalid_argument("Building footprint needs at least two cells of domain clearance");
-      if (!ring.empty() && !std::binary_search(ring_offsets.begin(),ring_offsets.end(),v)
+      if (!ring.empty() && !at_ring_start
           && x == ring.back().x_poly && y == ring.back().y_poly)
         throw std::invalid_argument("Footprint has an edge that collapses in float32");
       ring.emplace_back(x, y);

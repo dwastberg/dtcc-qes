@@ -24,17 +24,15 @@ jobs:
         run: brew install libomp
       - name: Build and install
         run: uv sync --frozen --group dev -Ccmake.define.DTCC_QES_OPENMP=${{ matrix.openmp }}
-      - name: Package tests
-        run: uv run --frozen --no-sync pytest -W error -m "not archive"
       - name: Native tests
         run: |
           cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DDTCC_QES_BUILD_TESTS=ON \
             -DDTCC_QES_OPENMP=${{ matrix.openmp }} -DPython_EXECUTABLE="$PWD/.venv/bin/python"
           cmake --build build/native -j 4
-          # wake_blend's "profiles" check fails on main (centreline deviation of the
-          # experimental 0.072 blend); the other checks of that test still run below.
-          ctest --test-dir build/native --output-on-failure -E '^wake_blend$'
-          ./build/native/check_wake_blend | grep -E '^(PASS|FAIL)' | grep -v '^FAIL profiles' | grep -q '^FAIL' && exit 1 || true
+          ctest --test-dir build/native --output-on-failure
+      # After the native build: test_monitor.py compares the native monitor with the public sampler.
+      - name: Package tests
+        run: uv run --frozen --no-sync pytest -W error -m "not archive"
 
   package:
     runs-on: ubuntu-latest

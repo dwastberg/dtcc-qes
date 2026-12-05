@@ -1,3 +1,4 @@
+"""wind.check_geometry: raster witnesses of the prepared geometry (connectivity, alignment, canonical prisms)."""
 from dataclasses import replace
 from types import SimpleNamespace
 import time
@@ -116,13 +117,16 @@ def test_line_supercover_counts_face_contacts():
     assert (3,3) in cells and (4,3) in cells
 
 
-def test_footprints_path_and_zero_width_corner_contact():
+def test_check_geometry_accepts_the_footprints_the_run_used():
     city,condition,options,solver = city_case(ONE_BUILDING)
     options['resolution'] = 1.
     settings = wind.Footprints()
     result = wind.run(city,**condition,**options,**solver,footprints=settings)
     report = wind.check_geometry(city,result,footprints=settings).to_dict()
     assert report['status'] == 'no_issue_in_examined_scope'
+
+
+def test_a_zero_width_corner_contact_separates_the_interiors():
     # Two closed prisms touch at a corner, dividing the domain into interiors.
     row = examine([shapely.box(0,0,6,6),shapely.box(6,6,12,12)],
                   routes=[[[2,9],[9,2]]])

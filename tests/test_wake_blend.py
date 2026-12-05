@@ -2,18 +2,8 @@
 import numpy as np
 import pytest
 from dtcc_qes import _qes, wind
-from fixtures.geometry import tower_city
-from fixtures.specs import pedestrian_solver
+from fixtures.specs import reference_parameterizations
 from fixtures.wake import SINGLE, single
-
-
-def test_round_trip_and_default():
-    assert wind.Parameterizations().wake_blend == _qes.ModelSettings().wake_blend == 0.
-    spec = wind.Parameterizations(wake_blend=.072)
-    assert wind.Parameterizations.from_dict(spec.to_dict()) == spec
-    old = spec.to_dict()
-    del old["wake_blend"]
-    assert wind.Parameterizations.from_dict(old).wake_blend == 0.
 
 
 @pytest.mark.parametrize("value", [-.01, .51, float("nan"), float("inf"), "x", True])
@@ -35,20 +25,6 @@ def test_requires_code_two(code):
                                   base_heights=np.empty(0), ids=np.empty(0, np.int64))
 
 
-def test_default_identity():
-    baseline = wind.run(single(), speed=5, direction=270, **SINGLE)
-    explicit = wind.run(single(), speed=5, direction=270, **SINGLE,
-                        parameterizations=wind.Parameterizations(wake_blend=0))
-    np.testing.assert_array_equal(explicit.velocity, baseline.velocity)
-    np.testing.assert_array_equal(explicit.cell_flags, baseline.cell_flags)
-
-
-def test_outside_policy():
-    preview = wind.preview_grid(tower_city(), speed=5, direction=270, bounds=(0, 0, 0, 160, 160, 64),
-                                solver=pedestrian_solver(), parameterizations=wind.Parameterizations(wake_blend=.072))
-    assert "unqualified_model_settings" in preview.eligibility["exclusions"]
-
-
 def test_final_field_lateral_gradient_converges():
     grid = wind.VerticalGrid.from_faces([*range(25), *range(26, 61, 2)])
     peaks = {}
@@ -57,7 +33,7 @@ def test_final_field_lateral_gradient_converges():
         for blend in (0., .072):
             result = wind.run(single(), speed=5, direction=270, resolution=spacing, bounds=SINGLE["bounds"],
                               solver=wind.Solver(stop="velocity"), vertical_grid=grid,
-                              parameterizations=wind.Parameterizations(wake_blend=blend))
+                              parameterizations=reference_parameterizations(wake_blend=blend))
             assert result.diagnostics.converged
             model = result.metadata["model"]
             assert model["wake_blend"] == model["parameterizations"]["wake_blend"] == pytest.approx(blend)

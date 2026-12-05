@@ -138,7 +138,8 @@ class Solver:
     reference speed, with a grid-dependent SOR factor and a cap of 20,000
     sweeps. ``stop`` chooses the rule: ``"velocity"`` (the default), ``"multiplier_change"`` (the former default: ``tolerance`` on
     the Lagrange multiplier change) or ``"fixed"`` (exactly ``max_iterations``
-    sweeps, recording the estimate). ``relaxation`` is a number, None (1.78) or
+    sweeps, recording the estimate; ``method="mgcg"`` ends earlier on an exact
+    solution or at the arithmetic floor, see docs/solver-control.md). ``relaxation`` is a number, None (1.78) or
     ``"grid"``: 2 - 16/N for N cells across the shorter horizontal side of the
     domain, clipped to [1.78, 1.98]; the value used is
     ``result.solver["relaxation"]``. ``max_iterations`` caps every rule.
@@ -168,10 +169,11 @@ class Solver:
     relaxation: float | Literal["grid"] | None = _RULE_DEFAULT
     stop: Literal["multiplier_change", "velocity", "fixed"] = _RULE_DEFAULT
     velocity_tolerance: float = 1e-3
+    method: Literal["sor", "mgcg"] = "sor"
 
     # The rule options before stage 2. to_dict omits them at these values, from_dict
     # fills them in when missing, and the policy accepts only these.
-    _OPTIONAL_DEFAULTS = dict(relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3)
+    _OPTIONAL_DEFAULTS = dict(relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3, method="sor")
 
     def _resolve_rule_defaults(self):
         """Fill the settings left out: the velocity rule outside the policy (D4, D6, D7).
@@ -194,6 +196,8 @@ class Solver:
         self._resolve_rule_defaults()
         if not isinstance(self.precision, str) or self.precision not in ("float32", "float64"):
             raise ValueError("precision must be 'float32' or 'float64'")
+        if not isinstance(self.method, str) or self.method not in ("sor", "mgcg"):
+            raise ValueError("method must be 'sor' or 'mgcg'")
         if self.relaxation is not None and not (isinstance(self.relaxation, str) and self.relaxation == "grid"):
             if isinstance(self.relaxation, str):
                 raise ValueError("relaxation must be a number, 'grid' or None")
@@ -228,6 +232,8 @@ class Solver:
             if self.checkpoint_interval != 25 or self.residual_interval != 0:
                 raise ValueError("Legacy solver requires checkpoint_interval=25 and residual_interval=0")
             return
+        if self.method != "sor":
+            raise ValueError("method='mgcg' is supported only without bounded/adaptive monitor control")
         if self.max_solve_seconds is None or self.monitor is None:
             raise ValueError("Bounded/adaptive solver requires both max_solve_seconds and monitor")
         object.__setattr__(self, "max_solve_seconds",

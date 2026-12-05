@@ -19,11 +19,11 @@ add_library(qeswindscore STATIC
   qes/Domain.cpp
   winds/LocalMixingDefault.cpp winds/LocalMixingSerial.cpp
   winds/PolyBuilding.cpp
-  solver/solver.cpp solver/cpu_float32.cpp solver/cpu_float64.cpp
+  solver/solver.cpp solver/cpu_float32.cpp solver/cpu_float64.cpp solver/multigrid.cpp
   winds/TURBGeneralData.cpp winds/TURBWall.cpp winds/TURBWallBuilding.cpp winds/TURBWallTerrain.cpp
   winds/LogProfile.cpp winds/LayerProfile.cpp
   winds/WINDSGeneralData.cpp winds/Wall.cpp winds/UpwindCavity.cpp
-  winds/PolygonWake.cpp winds/PolygonBlendedWake.cpp winds/SpreadingWake.cpp winds/BlendedWake.cpp winds/TallBuildingZone.cpp winds/StreetCanyon.cpp winds/StreetCanyonModified.cpp winds/Sidewall.cpp
+  winds/PolygonWake.cpp winds/PolygonBlendedWake.cpp winds/SpreadingWake.cpp winds/EdgeDiffusion.cpp winds/CanyonEndFade.cpp winds/DistrictBackground.cpp winds/BlendedWake.cpp winds/TallBuildingZone.cpp winds/StreetCanyon.cpp winds/StreetCanyonModified.cpp winds/Sidewall.cpp
   winds/Rooftop.cpp)
 target_link_libraries(qeswindscore PUBLIC qesutil)
 target_include_directories(qeswindscore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/winds")
@@ -37,5 +37,5 @@ add_library(dtcc_qes_internal INTERFACE)
 target_include_directories(dtcc_qes_internal INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/dtcc")
 target_link_libraries(dtcc_qes_internal INTERFACE dtcc_qes_api qeswindscore)
 add_library(qesbridge OBJECT dtcc/build_info.cpp dtcc/model_inputs.cpp dtcc/divergence.cpp dtcc/monitor.cpp dtcc/solver_control.cpp dtcc/pedestrian_policy.cpp
-  dtcc/log_sink.cpp dtcc/wind_runner.cpp dtcc/turbulence.cpp)
+  dtcc/log_sink.cpp dtcc/wind_runner.cpp dtcc/turbulence.cpp dtcc/postprocess.cpp)
 target_link_libraries(qesbridge PRIVATE dtcc_qes_internal)

@@ -43,7 +43,16 @@ TURBWallBuilding::TURBWallBuilding(WINDSGeneralData *WGD, TURBGeneralData *TGD)
 }
 
 
-void TURBWallBuilding::setWallsVelocityDeriv(WINDSGeneralData *WGD, TURBGeneralData *TGD)
+void TURBWallBuilding::setWallsVelocityDeriv(WINDSGeneralData *WGD, TURBGeneralData *TGD) const
 {
   comp_velocity_deriv_finitediff_stairstep(WGD, TGD);
+}
+
+void TURBWallBuilding::setWallsVelocityDerivLayer(const WINDSGeneralData *WGD, int k_native,
+                                                  float *Gxy, float *Gxz, float *Gyx,
+                                                  float *Gyz, float *Gzx, float *Gzy,
+                                                  bool apply_horizontal, bool apply_vertical) const
+{
+  comp_velocity_deriv_layer(WGD, k_native, Gxy, Gxz, Gyx, Gyz, Gzx, Gzy,
+                            apply_horizontal, apply_vertical, /*skip_below=*/false);
 }

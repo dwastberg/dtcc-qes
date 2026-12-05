@@ -331,8 +331,7 @@ def test_dataset_rejects_nested_buildings_before_cleaning(source_city, monkeypat
 
 
 @pytest.mark.parametrize("grid", ["uniform", "auto"])
-def test_stepped_dataset_combines_profiles_controls_and_final_grid(source_city, fetched, grid):
-    from dataclasses import asdict
+def test_dataset_grid_reaches_the_profile_reference_height_and_matches_preview_and_direct_solve(source_city, fetched, grid):
     from dtcc_qes.datasets import _field_slice
 
     source_city.replace_buildings(

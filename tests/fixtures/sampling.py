@@ -1,35 +1,27 @@
-"""Height sampling checks independent of the urban flow parameterizations."""
+"""A small manufactured WindResult on a nonuniform grid, independent of the flow parameterizations."""
 
 from fixtures.results import wind_result
 
-from dataclasses import replace
 
 
-import gzip
 
 
-import json
 
 
-from pathlib import Path
 
 
-import os
 
 
-import subprocess
 
 
-import tracemalloc
 
 
 import numpy as np
 
 
-import pytest
 
 
-from dtcc_qes import _qes, wind
+from dtcc_qes import wind
 
 
 def manufactured():

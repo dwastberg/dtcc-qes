@@ -58,10 +58,14 @@ class TURBWallTerrain : public TURBWall
 public:
   TURBWallTerrain(WINDSGeneralData *, TURBGeneralData *);
 
-  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) override;
+  void setWallsVelocityDeriv(WINDSGeneralData *, TURBGeneralData *) const override;
+  void setWallsVelocityDerivLayer(const WINDSGeneralData *, int k_native,
+                                  float *Gxy, float *Gxz, float *Gyx,
+                                  float *Gyz, float *Gzx, float *Gzy,
+                                  bool apply_horizontal, bool apply_vertical) const override;
 
 protected:
-  void comp_ground_velocity_deriv(WINDSGeneralData *, TURBGeneralData *);
+  void comp_ground_velocity_deriv(WINDSGeneralData *, TURBGeneralData *) const;
 
 private:
   const int icellflag_terrain = 2;
