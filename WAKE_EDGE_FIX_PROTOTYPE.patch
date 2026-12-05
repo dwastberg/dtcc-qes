@@ -1,0 +1,413 @@
+diff --git a/src/qes_core/CMakeLists.txt b/src/qes_core/CMakeLists.txt
+index 10cf54a..044b26d 100644
+--- a/src/qes_core/CMakeLists.txt
++++ b/src/qes_core/CMakeLists.txt
+@@ -23,7 +23,7 @@ add_library(qeswindscore STATIC
+   winds/TURBGeneralData.cpp winds/TURBWall.cpp winds/TURBWallBuilding.cpp winds/TURBWallTerrain.cpp
+   winds/LogProfile.cpp winds/LayerProfile.cpp
+   winds/WINDSGeneralData.cpp winds/Wall.cpp winds/UpwindCavity.cpp
+-  winds/PolygonWake.cpp winds/PolygonBlendedWake.cpp winds/SpreadingWake.cpp winds/BlendedWake.cpp winds/TallBuildingZone.cpp winds/StreetCanyon.cpp winds/StreetCanyonModified.cpp winds/Sidewall.cpp
++  winds/PolygonWake.cpp winds/PolygonBlendedWake.cpp winds/SpreadingWake.cpp winds/ShearLayerDiffusion.cpp winds/BlendedWake.cpp winds/TallBuildingZone.cpp winds/StreetCanyon.cpp winds/StreetCanyonModified.cpp winds/Sidewall.cpp
+   winds/Rooftop.cpp)
+ target_link_libraries(qeswindscore PUBLIC qesutil)
+ target_include_directories(qeswindscore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/winds")
+diff --git a/src/qes_core/winds/FixedSpan.h b/src/qes_core/winds/FixedSpan.h
+index af8b536..3669db3 100644
+--- a/src/qes_core/winds/FixedSpan.h
++++ b/src/qes_core/winds/FixedSpan.h
+@@ -26,4 +26,31 @@ bool derivative(double spacing, int room, Valid valid, Velocity velocity,
+     gradient[c] = ((1-fraction)*(right[c]-left[c]) + fraction*(far_right[c]-far_left[c])) / width;
+   return true;
+ }
++
++// Prototype (QES_PROTO_ONESIDED): where the centred span is blocked, a one-sided
++// difference into the fluid over the longest clear run, capped at `width` and never
++// shorter than width/2. Averages both sides when both qualify.
++template<class Valid, class Velocity>
++bool one_sided(double spacing, int room_lo, int room_hi, Valid valid, Velocity velocity,
++               std::array<float, 3>& gradient)
++{
++  const int nmax = static_cast<int>(std::floor(width / spacing + 1e-9));
++  const int nmin = static_cast<int>(std::ceil((width / 2) / spacing - 1e-9));
++  if (nmin < 1) return false;
++  auto run = [&](int sign, int room) {
++    int n = 0;
++    while (n < nmax && n < room && valid(sign * (n + 1))) ++n;
++    return n;
++  };
++  const int np = run(1, room_hi), nm = run(-1, room_lo);
++  const bool okp = np >= nmin, okm = nm >= nmin;
++  if (!okp && !okm) return false;
++  const auto c0 = velocity(0);
++  std::array<double, 3> acc{0, 0, 0};
++  int count = 0;
++  if (okp) { const auto v = velocity(np); for (int c = 0; c < 3; ++c) acc[c] += (v[c] - c0[c]) / (np * spacing); ++count; }
++  if (okm) { const auto v = velocity(-nm); for (int c = 0; c < 3; ++c) acc[c] += (c0[c] - v[c]) / (nm * spacing); ++count; }
++  for (int c = 0; c < 3; ++c) gradient[c] = static_cast<float>(acc[c] / count);
++  return true;
++}
+ }
+diff --git a/src/qes_core/winds/ShearLayerDiffusion.cpp b/src/qes_core/winds/ShearLayerDiffusion.cpp
+new file mode 100644
+index 0000000..ccd0fc8
+--- /dev/null
++++ b/src/qes_core/winds/ShearLayerDiffusion.cpp
+@@ -0,0 +1,216 @@
++// Prototype only: shear-layer diffusion of the composed parameterized perturbation.
++//
++// After every zone is written, the horizontal perturbation D = u0 - u_background of each
++// layer is spread by a Gaussian of width sigma = c * s, applied across and then along the
++// wind. s is the downwind distance from the nearest obstacle inside the upstream cone
++// |eta| <= tan(alpha) * xi + h/2 with tan(alpha) = 2c (the +-2 sigma reach of a shear
++// layer that started there), capped at smax. Spreading stops at solids (no-flux, kernel
++// renormalized over reachable fluid donors). sigma < 0.3 dx leaves the face unchanged.
++#include "ShearLayerDiffusion.h"
++#include "WINDSGeneralData.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cstdlib>
++#include <limits>
++#include <cstdio>
++
++namespace qes_proto {
++
++double sldCoefficient()
++{
++  const char *v = std::getenv("QES_PROTO_SLD");
++  return v ? std::atof(v) : 0.0;
++}
++
++double shearLayerDiffusion(WINDSGeneralData &W, const std::vector<float> &bu,
++                           const std::vector<float> &bv, double c, double smax)
++{
++  const auto started = std::chrono::steady_clock::now();
++  if (c <= 0) return 0.0;
++  const auto &d = W.domain;
++  const int nx = d.nx(), ny = d.ny(), nz = d.nz();
++  const int cx = nx - 1, cy = ny - 1;
++  const double dx = d.dx(), dy = d.dy();
++  const double ex = std::cos(W.profileDirection), ey = std::sin(W.profileDirection);
++  const double qx = -ey, qy = ex;
++  const double h = 0.5 * std::min(dx, dy);
++  const double tana = 2.0 * c;
++  const char *floor_env = std::getenv("QES_PROTO_SLD_FLOOR");
++  const double floor_dx = floor_env ? std::atof(floor_env) : 0.0;
++  const double hx = h / tana;                  // row spacing: one column of lateral spread per row
++  const double Lx = cx * dx, Ly = cy * dy, xc = 0.5 * Lx, yc = 0.5 * Ly;
++  const double R = 0.5 * std::hypot(Lx, Ly) + 2 * h;
++  const int T = int(std::ceil(2 * R / h)) + 1;
++  const int Nr = int(std::ceil(2 * R / hx)) + 2;
++  const int sub = int(std::ceil(hx / h));
++
++  std::vector<float> S(size_t(Nr) * T), sig(size_t(cx) * cy);
++  std::vector<float> du(size_t(nx) * ny), dv(size_t(nx) * ny), tu(size_t(nx) * ny), tv(size_t(nx) * ny);
++  std::vector<unsigned char> okU(size_t(nx) * ny), okV(size_t(nx) * ny);
++
++  for (int k = 1; k <= nz - 2; ++k) {
++    bool any = false;
++    for (int j = 0; j < ny && !any; ++j)
++      for (int i = 0; i < nx; ++i) {
++        const long f = d.face(i, j, k);
++        if (W.u0[f] != bu[f] || W.v0[f] != bv[f]) { any = true; break; }
++      }
++    if (!any) continue;
++
++    auto solidCell = [&](int i, int j) {
++      if (i < 0 || j < 0 || i >= cx || j >= cy) return false;
++      const int fl = W.icellflag[d.cell(i, j, k)];
++      return fl == 0 || fl == 2;
++    };
++    auto solidXY = [&](double x, double y) {
++      if (x < 0 || y < 0 || x >= Lx || y >= Ly) return false;
++      return solidCell(int(x / dx), int(y / dy));
++    };
++    auto solidLat = [&](double xi, double eta) {
++      return solidXY(xc + xi * ex + eta * qx, yc + xi * ey + eta * qy);
++    };
++
++    // Cone fetch on the wind-aligned lattice, upstream (sx=+1) and downstream (sx=-1);
++    // sigma uses the nearer of the two.
++    std::fill(sig.begin(), sig.end(), std::numeric_limits<float>::infinity());
++    for (const double sx : {1.0, -1.0}) {
++    // Cone fetch on the wind-aligned lattice, row by row downstream.
++    for (int t = 0; t < T; ++t) S[t] = float(smax);
++    for (int n = 1; n < Nr; ++n) {
++      const double xi0 = -R + (n - 1) * hx;
++#pragma omp parallel for schedule(static)
++      for (int t = 0; t < T; ++t) {
++        const double eta = -R + t * h;
++        double last = 0; bool found = false;
++        for (int m = 1; m <= sub; ++m) {
++          const double xi = xi0 + std::min(m * h, hx);
++          if (solidLat(sx * xi, eta)) { last = xi; found = true; }
++        }
++        const double xin = xi0 + hx;
++        float s;
++        if (found) s = float(xin - last);
++        else {
++          float up = S[size_t(n - 1) * T + t];
++          if (t > 0) up = std::min(up, S[size_t(n - 1) * T + t - 1]);
++          if (t + 1 < T) up = std::min(up, S[size_t(n - 1) * T + t + 1]);
++          s = float(std::min(smax, hx + double(up)));
++        }
++        S[size_t(n) * T + t] = s;
++      }
++    }
++
++#pragma omp parallel for schedule(static)
++    for (int j = 0; j < cy; ++j)
++      for (int i = 0; i < cx; ++i) {
++        if (solidCell(i, j)) { sig[i + size_t(j) * cx] = 0; continue; }
++        const double x = (i + 0.5) * dx - xc, y = (j + 0.5) * dy - yc;
++        const double xi = sx * (x * ex + y * ey), eta = x * qx + y * qy;
++        const int n = std::clamp(int(std::floor((xi + R) / hx)), 0, Nr - 1);
++        const int t = std::clamp(int(std::lround((eta + R) / h)), 0, T - 1);
++        const double xin = -R + n * hx;
++        double last = 0; bool found = false;
++        for (double z = xin + h; z < xi; z += h)
++          if (solidLat(sx * z, eta)) { last = z; found = true; }
++        double s;
++        if (found) s = xi - last;
++        else {
++          float up = S[size_t(n) * T + t];
++          if (t > 0) up = std::min(up, S[size_t(n) * T + t - 1]);
++          if (t + 1 < T) up = std::min(up, S[size_t(n) * T + t + 1]);
++          s = (xi - xin) + up;
++        }
++        sig[i + size_t(j) * cx] = std::min(sig[i + size_t(j) * cx], float(c * std::min(s, smax)));
++      }
++    }
++
++    if (const char *dump = std::getenv("QES_PROTO_DUMP"); dump && k == std::atoi(std::getenv("QES_PROTO_DUMP_K") ? std::getenv("QES_PROTO_DUMP_K") : "2")) {
++      if (FILE *fp = std::fopen(dump, "wb")) { int dims[2] = {cx, cy}; std::fwrite(dims, sizeof(int), 2, fp); std::fwrite(sig.data(), sizeof(float), sig.size(), fp); std::fclose(fp); }
++    }
++    // Perturbations and donor validity on the staggered faces of this layer.
++    for (int j = 0; j < ny; ++j)
++      for (int i = 0; i < nx; ++i) {
++        const size_t p = i + size_t(j) * nx;
++        const long f = d.face(i, j, k);
++        du[p] = W.u0[f] - bu[f];
++        dv[p] = W.v0[f] - bv[f];
++        okU[p] = i >= 1 && i <= cx - 1 && j < cy && !solidCell(i - 1, j) && !solidCell(i, j);
++        okV[p] = j >= 1 && j <= cy - 1 && i < cx && !solidCell(i, j - 1) && !solidCell(i, j);
++      }
++
++    // Bilinear sample of a face field at (x, y); false if no valid donor.
++    auto sample = [&](const std::vector<float> &a, const std::vector<unsigned char> &ok, bool isU,
++                      double x, double y, double &out) {
++      const double fi = isU ? x / dx : x / dx - 0.5;
++      const double fj = isU ? y / dy - 0.5 : y / dy;
++      const int i0 = int(std::floor(fi)), j0 = int(std::floor(fj));
++      const double ax = fi - i0, ay = fj - j0;
++      double acc = 0, wsum = 0;
++      for (int b = 0; b < 2; ++b)
++        for (int a2 = 0; a2 < 2; ++a2) {
++          const int ii = i0 + a2, jj = j0 + b;
++          if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
++          const size_t p = ii + size_t(jj) * nx;
++          if (!ok[p]) continue;
++          const double w = (a2 ? ax : 1 - ax) * (b ? ay : 1 - ay);
++          acc += w * a[p]; wsum += w;
++        }
++      if (wsum <= 1e-9) return false;
++      out = acc / wsum;
++      return true;
++    };
++
++    // One directional Gaussian pass (dirx, diry) from src into dst.
++    auto pass = [&](const std::vector<float> &src, std::vector<float> &dst, const std::vector<unsigned char> &ok,
++                    bool isU, double dirx, double diry) {
++#pragma omp parallel for schedule(dynamic, 8)
++      for (int j = 0; j < ny; ++j)
++        for (int i = 0; i < nx; ++i) {
++          const size_t p = i + size_t(j) * nx;
++          dst[p] = src[p];
++          if (!ok[p]) continue;
++          const float s1 = isU ? sig[(i - 1) + size_t(j) * cx] : sig[i + size_t(j - 1) * cx];
++          const float s2 = sig[i + size_t(j) * cx];
++          const double sigma = std::max(double(std::min(s1, s2)), floor_dx * dx);
++          if (sigma < 0.3 * dx) continue;
++          const double x = isU ? i * dx : (i + 0.5) * dx;
++          const double y = isU ? (j + 0.5) * dy : j * dy;
++          const double step = std::max(h, sigma / 4);
++          const int nmax = int(std::ceil(3 * sigma / step));
++          double acc = src[p], wsum = 1;
++          for (int side = -1; side <= 1; side += 2) {
++            double prev = 0;
++            for (int m = 1; m <= nmax; ++m) {
++              const double off = m * step;
++              bool blocked = false;
++              for (double z = prev + h; z <= off + 1e-9; z += h)
++                if (solidXY(x + side * z * dirx, y + side * z * diry)) { blocked = true; break; }
++              if (blocked) break;
++              prev = off;
++              double v;
++              if (!sample(src, ok, isU, x + side * off * dirx, y + side * off * diry, v)) break;
++              const double w = std::exp(-0.5 * (off / sigma) * (off / sigma));
++              acc += w * v; wsum += w;
++            }
++          }
++          dst[p] = float(acc / wsum);
++        }
++    };
++
++    pass(du, tu, okU, true, qx, qy);
++    pass(tu, du, okU, true, ex, ey);
++    pass(dv, tv, okV, false, qx, qy);
++    pass(tv, dv, okV, false, ex, ey);
++
++    for (int j = 0; j < ny; ++j)
++      for (int i = 0; i < nx; ++i) {
++        const size_t p = i + size_t(j) * nx;
++        const long f = d.face(i, j, k);
++        if (okU[p]) W.u0[f] = bu[f] + du[p];
++        if (okV[p]) W.v0[f] = bv[f] + dv[p];
++      }
++  }
++  return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
++}
++}
+diff --git a/src/qes_core/winds/ShearLayerDiffusion.h b/src/qes_core/winds/ShearLayerDiffusion.h
+new file mode 100644
+index 0000000..c271446
+--- /dev/null
++++ b/src/qes_core/winds/ShearLayerDiffusion.h
+@@ -0,0 +1,10 @@
++// Prototype only: shear-layer diffusion of the composed parameterized perturbation.
++#pragma once
++#include <vector>
++class WINDSGeneralData;
++namespace qes_proto {
++// c <= 0 disables. Returns seconds spent.
++double shearLayerDiffusion(WINDSGeneralData &W, const std::vector<float> &base_u,
++                           const std::vector<float> &base_v, double c, double smax);
++double sldCoefficient();   // QES_PROTO_SLD, 0 when unset
++}
+diff --git a/src/qes_core/winds/TURBGeneralData.cpp b/src/qes_core/winds/TURBGeneralData.cpp
+index fe34f2f..de9a458 100644
+--- a/src/qes_core/winds/TURBGeneralData.cpp
++++ b/src/qes_core/winds/TURBGeneralData.cpp
+@@ -42,6 +42,7 @@
+ #include "util/QESException.h"
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <limits>
+ #include <sstream>
+ 
+@@ -479,6 +480,40 @@ void TURBGeneralData::derivativeVelocity()
+   for (const auto &wall : *wallVec) {
+     wall->setWallsVelocityDeriv(m_WGD, this);
+   }
++  static const bool proto_one_sided = std::getenv("QES_PROTO_ONESIDED") != nullptr;
++  if (fixed_span_on && proto_one_sided) {
++#pragma omp parallel for schedule(static)
++    for (std::size_t idx = 0; idx < n_fluid; ++idx) {
++      const int cellID = fluid_ids[idx];
++      const int k = cellID / cell_plane;
++      const int rem = cellID - k * cell_plane;
++      const int j = rem / cx;
++      const int i = rem - j * cx;
++      const int f = i + j * nx + k * face_plane;
++      for (int axis = 0; axis < 2; ++axis) {
++        const bool along_x = axis == 0;
++        const int room = along_x ? std::min(i - 1, nx - 3 - i) : std::min(j - 1, ny - 3 - j);
++        const int lo = along_x ? i - 1 : j - 1, hi = along_x ? nx - 3 - i : ny - 3 - j;
++        const int cell_stride = along_x ? 1 : cx;
++        const int face_stride = along_x ? 1 : nx;
++        auto valid = [&](int offset) {
++          const int fl = cell_flags[cellID + offset * cell_stride];
++          return fl != 0 && fl != 2;
++        };
++        auto velocity = [&](int offset) {
++          const int fo = f + offset * face_stride;
++          return std::array<double, 3>{.5 * (u[fo] + u[fo + 1]), .5 * (v[fo] + v[fo + nx]), .5 * (w[fo] + w[fo + face_plane])};
++        };
++        std::array<float, 3> g;
++        if (fixed_span::derivative(along_x ? dx : dy, room, valid, velocity, g)) continue;
++        if (fixed_span::one_sided(along_x ? dx : dy, lo, hi, valid, velocity, g)) {
++          (along_x ? gxx : gxy)[cellID] = g[0];
++          (along_x ? gyx : gyy)[cellID] = g[1];
++          (along_x ? gzx : gzy)[cellID] = g[2];
++        }
++      }
++    }
++  }
+ }
+ 
+ float TURBGeneralData::ambientTkeAt(float height) const
+@@ -1062,6 +1097,39 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out,
+       wall->setWallsVelocityDerivLayer(m_WGD, k_native, gxy_p, nullptr, gyx_p, nullptr, gzx_p, gzy_p,
+                                        /*apply_horizontal=*/true, /*apply_vertical=*/false);
+     }
++    static const bool proto_one_sided = std::getenv("QES_PROTO_ONESIDED") != nullptr;
++    if (use_fixed_span && proto_one_sided) {
++#pragma omp parallel for schedule(static)
++      for (std::size_t idx = 0; idx < n_layer; ++idx) {
++        const int cellID = layer_ids[idx];
++        const int col = cellID - cell_lo;
++        const int j = col / cx;
++        const int i = col - j * cx;
++        const int f = i + j * nx + k_native * face_plane;
++        for (int axis = 0; axis < 2; ++axis) {
++          const bool along_x = axis == 0;
++          const int room = along_x ? std::min(i - 1, nx - 3 - i) : std::min(j - 1, ny - 3 - j);
++          const int lo = along_x ? i - 1 : j - 1, hi = along_x ? nx - 3 - i : ny - 3 - j;
++          const int cell_stride = along_x ? 1 : cx;
++          const int face_stride = along_x ? 1 : nx;
++          auto valid = [&](int offset) {
++            const int fl = cell_flags[cellID + offset * cell_stride];
++            return fl != 0 && fl != 2;
++          };
++          auto velocity = [&](int offset) {
++            const int fo = f + offset * face_stride;
++            return std::array<double, 3>{.5 * (u[fo] + u[fo + 1]), .5 * (v[fo] + v[fo + nx]), .5 * (w[fo] + w[fo + face_plane])};
++          };
++          std::array<float, 3> g;
++          if (fixed_span::derivative(along_x ? dx : dy, room, valid, velocity, g)) continue;
++          if (fixed_span::one_sided(along_x ? dx : dy, lo, hi, valid, velocity, g)) {
++            (along_x ? gxx_p : gxy_p)[col] = g[0];
++            (along_x ? gyx_p : gyy_p)[col] = g[1];
++            (along_x ? gzx_p : gzy_p)[col] = g[2];
++          }
++        }
++      }
++    }
+ 
+     float *stress_out = out.stress;
+     float *tke_out = out.tke;
+diff --git a/src/qes_core/winds/WINDSGeneralData.cpp b/src/qes_core/winds/WINDSGeneralData.cpp
+index 05307bc..b5295ef 100644
+--- a/src/qes_core/winds/WINDSGeneralData.cpp
++++ b/src/qes_core/winds/WINDSGeneralData.cpp
+@@ -38,6 +38,7 @@
+ #include "WINDSGeneralData.h"
+ #include "LogProfile.h"
+ #include "LayerProfile.h"
++#include "ShearLayerDiffusion.h"
+ #include "PolyBuilding.h"
+ 
+ #include <algorithm>
+@@ -293,6 +294,9 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
+     const std::function<void(const char *,int)> &building_observer)
+ {
+   parameterizations.validateWakeDependencies();
++  const double proto_sld = qes_proto::sldCoefficient();
++  std::vector<float> proto_bu, proto_bv;
++  if (proto_sld > 0) { proto_bu = u0; proto_bv = v0; }
+   // The undisturbed inflow per layer, before any zone is written (the tall-building zone scales it).
+   std::vector<float> inflow_u, inflow_v;
+   if (parameterizations.tallBuildingsFlag != 0) {
+@@ -394,6 +398,10 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
+ 
+   if (stage) stage("rooftop");
+   wall->setVelocityZero(this);
++  if (proto_sld > 0) {
++    const double secs = qes_proto::shearLayerDiffusion(*this, proto_bu, proto_bv, proto_sld, 150.0);
++    qes::log::info() << "[QES-PROTO]\t shear-layer diffusion c=" << proto_sld << " " << secs << " s\n";
++  }
+   if (stage) stage("solid_mask");
+   tallBuildingWeight.clear();
+   if (parameterizations.tallBuildingsFlag != 0) {

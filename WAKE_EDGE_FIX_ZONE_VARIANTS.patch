@@ -1,0 +1,106 @@
+--- a/src/qes_core/winds/EdgeDiffusion.cpp
++++ b/src/qes_core/winds/EdgeDiffusion.cpp
+@@ -10,6 +10,7 @@
+ #include <chrono>
+ #include <cmath>
+ #include <limits>
++#include <cstdlib>
+ #include <utility>
+ 
+ namespace edge_diffusion {
+@@ -20,7 +21,7 @@
+ // reach across (+q, -q) and along (+e, -e) the wind before a solid or the domain edge.
+ struct Faces
+ {
+-  std::vector<unsigned char> ok;
++  std::vector<unsigned char> ok, frozen_across;  // DIAGNOSTIC frozen_across: V2a
+   std::vector<float> sigma;
+   std::array<std::vector<float>, 4> reach;
+ };
+@@ -30,6 +31,8 @@
+ struct Band
+ {
+   std::vector<unsigned char> solid;  // cells
++  std::vector<unsigned char> farwake;  // DIAGNOSTIC: cells flagged 5
++  int zone_mode = 0;                   // DIAGNOSTIC: 0 none, 1 V2a, 2 V2b
+   double ex = 0, ey = 0;
+   bool valid = false;
+   Faces u, v;
+@@ -163,6 +166,24 @@
+   void build(Band &b) const
+   {
+     const auto sigma = cell_sigma(b);
++    // DIAGNOSTIC V2b: chamfer distance (m) from far-wake cells to the nearest non-far-wake fluid cell.
++    std::vector<float> edge(std::size_t(cx) * cy, infinite);
++    if (b.zone_mode == 2) {
++      const float a = float(std::min(dx, dy)), diag = float(std::hypot(dx, dy));
++      for (int j = 0; j < cy; ++j)
++        for (int i = 0; i < cx; ++i) {
++          const std::size_t c = i + std::size_t(j) * cx;
++          if (!b.farwake[c] && !b.solid[c]) edge[c] = 0;
++        }
++      for (int pass = 0; pass < 2; ++pass)
++        for (int jj = 0; jj < cy; ++jj)
++          for (int ii = 0; ii < cx; ++ii) {
++            const int i = pass ? cx - 1 - ii : ii, j = pass ? cy - 1 - jj : jj, s = pass ? 1 : -1;
++            float &e = edge[i + std::size_t(j) * cx];
++            const auto at = [&](int x, int y) { return inside(x, y) ? edge[x + std::size_t(y) * cx] : infinite; };
++            e = std::min({e, at(i + s, j) + a, at(i, j + s) + a, at(i + s, j + s) + diag, at(i - s, j + s) + diag});
++          }
++    }
+     const double qx = -b.ey, qy = b.ex;
+     const std::array<std::array<double, 2>, 4> directions{{{qx, qy}, {-qx, -qy}, {b.ex, b.ey}, {-b.ex, -b.ey}}};
+     const double lowest = floor_cells * std::min(dx, dy), skip = min_sigma_cells * std::min(dx, dy);
+@@ -170,6 +191,7 @@
+       Faces &f = is_u ? b.u : b.v;
+       const std::size_t n = std::size_t(nx) * ny;
+       f.ok.assign(n, 0);
++      f.frozen_across.assign(n, 0);
+       f.sigma.assign(n, 0);
+       for (auto &r : f.reach) r.assign(n, 0);
+ #pragma omp parallel for schedule(dynamic, 8)
+@@ -180,8 +202,12 @@
+                                : (j >= 1 && j <= cy - 1 && i < cx && !solid(b, i, j - 1) && !solid(b, i, j));
+           if (!ok) continue;
+           f.ok[p] = 1;
++          const std::size_t c1 = is_u ? (i - 1) + std::size_t(j) * cx : i + std::size_t(j - 1) * cx;
++          const std::size_t c2 = i + std::size_t(j) * cx;
++          f.frozen_across[p] = b.zone_mode == 1 && b.farwake[c1] && b.farwake[c2];
+           const float s1 = is_u ? sigma[(i - 1) + std::size_t(j) * cx] : sigma[i + std::size_t(j - 1) * cx];
+-          const double s = std::max(double(std::min(s1, sigma[i + std::size_t(j) * cx])), lowest);
++          double s = std::max(double(std::min(s1, sigma[i + std::size_t(j) * cx])), lowest);
++          if (b.zone_mode == 2) s = std::min(s, 0.5 * double(std::min(b.farwake[c1] ? edge[c1] : infinite, b.farwake[c2] ? edge[c2] : infinite)));
+           if (s < skip) continue;
+           f.sigma[p] = float(s);
+           // Look past the farthest sample, so that an unobstructed run is never taken for a wall.
+@@ -223,7 +249,7 @@
+         const std::size_t p = i + std::size_t(j) * nx;
+         dst[p] = src[p];
+         const double sigma = f.sigma[p];
+-        if (!f.ok[p] || sigma <= 0) continue;
++        if (!f.ok[p] || sigma <= 0 || (axis == 0 && f.frozen_across[p])) continue;
+         const double x = is_u ? i * dx : (i + 0.5) * dx, y = is_u ? (j + 0.5) * dy : j * dy;
+         const auto [step, samples] = stencil(sigma);
+         double sum = src[p], weight = 1;
+@@ -307,13 +333,20 @@
+       ex = inflow.layer_u[k] / speed, ey = inflow.layer_v[k] / speed;
+     }
+     next.solid.resize(std::size_t(cx) * cy);
++    next.farwake.resize(std::size_t(cx) * cy);
++    const char *zone_env = std::getenv("QES_ED_ZONE");
++    next.zone_mode = zone_env ? std::atoi(zone_env) : 0;
+     for (int j = 0; j < cy; ++j)
+       for (int i = 0; i < cx; ++i) {
+         const int flag = wind.icellflag[d.cell(i, j, k)];
+         next.solid[i + std::size_t(j) * cx] = flag == 0 || flag == 2;
++        next.farwake[i + std::size_t(j) * cx] = next.zone_mode != 0 && flag == 5;
+       }
+-    if (!band.valid || band.solid != next.solid || band.ex != ex || band.ey != ey) {
++    if (!band.valid || band.solid != next.solid || band.farwake != next.farwake || band.zone_mode != next.zone_mode
++        || band.ex != ex || band.ey != ey) {
+       std::swap(band.solid, next.solid);
++      std::swap(band.farwake, next.farwake);
++      band.zone_mode = next.zone_mode;
+       band.ex = ex, band.ey = ey;
+       layer.build(band);
+       ++bands;
