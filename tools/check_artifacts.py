@@ -87,7 +87,8 @@ SDIST_TOP = {"src", "tests", "tools", "demo", "docs", "README.md", "CHANGELOG.md
              "pyproject.toml", "CMakeLists.txt", "uv.lock", "PKG-INFO"}
 PUBLIC_TOOLS = {"README.md", "check_artifacts.py", "check_native_symbols.py", "compare_native_builds.py",
                 "make_native_fixture.py", "make_physics_reference.py", "make_reference.py", "wheel_runtime_smoke.py"}
-PUBLIC_DOCS = {"angle-fade.md", "building-contacts.md", "SAMPLING_DIAGNOSTICS.md", "solver-control.md",
+PUBLIC_DOCS = {"angle-fade.md", "building-contacts.md", "district-background.md", "edge-diffusion.md",
+               "SAMPLING_DIAGNOSTICS.md", "solver-control.md",
                "solver-control-requalification.md", "spreading-wake.md", "tall-buildings.md", "upstream-license-report.md",
                "validation.md", "wind-comfort.md", "wind-comfort-dataset.md", "wind-profiles.md"}
 REQUIRED = ("LICENSE", "NOTICE", "README.md", "CHANGELOG.md", "pyproject.toml", "uv.lock", "CMakeLists.txt",
