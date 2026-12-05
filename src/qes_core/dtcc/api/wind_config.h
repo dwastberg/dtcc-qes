@@ -29,12 +29,13 @@ struct ModelSettings {
   double wall_roughness = 0.001;
   int rooftop_flag = 1, upwind_cavity_flag = 2, street_canyon_flag = 1;
   int street_intersection_flag = 0, wake_flag = 2, high_rise_flag = 0, sidewall_flag = 1;
-  int tall_buildings_flag = 0; // 1: root-sum-of-squares shelter and the tall-building zone; needs wake_flag 3
+  int tall_buildings_flag = 0; // 1: the tall-building zone (wake_flag 2 or 3); with wake_flag 3 also root-sum-of-squares shelter
   double angle_fade = 0.0; // degrees; 0 keeps the 10 degree switch of the sidewall and upwind cavity
   double wake_blend = 0.0; // Code-2 lateral Gaussian spread (sigma per metre of fetch).
   double edge_diffusion = 0.0; // Shear-layer spread of the composed perturbation (sigma per metre of fetch).
   double edge_diffusion_floor = 0.0; // Lower bound on that sigma, in cells.
   bool edge_diffusion_keep_far_wake = false;
+  bool district_background = false; // Slow the initial field inside dense districts (lambda_f band).
   bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width. // No across-wind spread inside the code-2 far wake (flag 5).
 };
 
@@ -120,7 +121,8 @@ struct TurbulenceData {
 };
 
 struct WakeFields {
-  // Spreading wake (wake code 3), physical (z,y,x) cells like velocity.
+  // Spreading wake (wake code 3), physical (z,y,x) cells like velocity. With wake code 2 and the
+  // tall-building zone, deficit is 0 (the far wake is in the mean flow) and tke is the zone's turbulence.
   std::vector<float> deficit; // D, averaged from the four horizontal faces
   std::vector<float> tke;     // k_w = 0.08 max_b U_H,b^2 G_b (m^2/s^2), averaged from the two u faces
 };

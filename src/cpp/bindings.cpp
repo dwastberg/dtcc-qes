@@ -362,6 +362,7 @@ NB_MODULE(_qes, m)
     .def_rw("edge_diffusion_floor", &ModelSettings::edge_diffusion_floor)
     .def_rw("edge_diffusion_keep_far_wake", &ModelSettings::edge_diffusion_keep_far_wake)
     .def_rw("canyon_end_fade", &ModelSettings::canyon_end_fade)
+    .def_rw("district_background", &ModelSettings::district_background)
     .def_rw("angle_fade", &ModelSettings::angle_fade)
     .def_rw("exposed_faces", &ModelSettings::exposed_faces);
   nb::enum_<ProfileKind>(m, "ProfileKind")

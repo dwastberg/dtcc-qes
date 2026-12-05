@@ -36,12 +36,13 @@ struct BuildingParameterizations
   int wakeFlag = 2; /**< 0 none, 1 Rockle, 2 modified Rockle, 3 modified Rockle cavity with the spreading far wake */
   int highRiseFlag = 0; /**< 0 off, 1 on */
   int sidewallFlag = 1; /**< 0 off, 1 on */
-  int tallBuildingsFlag = 0; /**< 0 off, 1 root-sum-of-squares shelter and the tall-building zone (needs wakeFlag 3) */
+  int tallBuildingsFlag = 0; /**< 0 off, 1 the tall-building zone (wakeFlag 2 or 3); with wakeFlag 3 also root-sum-of-squares shelter */
   float angleFade = 0; /**< half-width (degrees) of the ramp replacing the 10 degree switch of the sidewall and upwind cavity; 0 keeps the switch */
 
   double wakeBlend = 0; /**< shear-layer growth for the code-2 wake */
   double edgeDiffusion = 0; /**< shear-layer growth (sigma per metre of fetch) of the composed perturbation; 0 off */
   double edgeDiffusionFloor = 0; /**< lower bound on the edge-diffusion sigma, in cells */
+  bool districtBackground = false; /**< slow the background inside dense districts (DistrictBackground.h) */
   bool canyonEndFade = false; /**< fade the street canyon at its open ends over its own half-width (needs street canyon 1) */
   bool edgeDiffusionKeepFarWake = false; /**< no across-wind edge diffusion between two far-wake (flag 5) cells */
 
@@ -67,8 +68,8 @@ struct BuildingParameterizations
       throw std::invalid_argument("edge_diffusion_keep_far_wake requires edge_diffusion");
     if (edgeDiffusion > 0 && (wakeFlag == 3 || wakeBlend > 0))
       throw std::invalid_argument("edge_diffusion cannot be combined with wake=3 or wake_blend");
-    if (tallBuildingsFlag != 0 && wakeFlag != 3)
-      throw std::invalid_argument("tall_buildings_flag requires wake_flag 3");
+    if (tallBuildingsFlag != 0 && wakeFlag != 2 && wakeFlag != 3)
+      throw std::invalid_argument("tall_buildings_flag requires wake_flag 2 or 3");
   }
 };
 

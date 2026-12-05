@@ -1,6 +1,6 @@
 # Tall buildings: shelter rule and tall-building zone
 
-`wind.Parameterizations(wake=3, tall_buildings=1)`. Experimental and opt-in; needs the spreading wake (`wake=3`). The default `0` keeps `wake=3` bit for bit. The option is outside `pedestrian-v1`.
+With the default `wake=2`, `wind.Parameterizations()` resolves to `tall_buildings=1`: the zone is part of the default model package (see "Default model package" in [validation](validation.md)). With `wake=3` it stays experimental and opt-in (`wind.Parameterizations(wake=3, tall_buildings=1)`). `tall_buildings=0` keeps either wake code bit for bit. The option is outside `pedestrian-v1`.
 
 **It is a model of the scalar speed** that an omnidirectional anemometer reads, `result.scalar_speed()`. The direction of the mean flow near a tall building is not reliable with it (see the limits below).
 
@@ -49,6 +49,39 @@ Cases A and B (isolated buildings) are bit-identical. The result is stable under
 6. **Sectors use the building centroid.** For a long slab the corner position is approximate.
 7. **The shelter rule saturates.** In dense arrays the deficit reaches 1.0 in places.
 8. **Any eligible building gets a zone**, also an existing one. In Case E before construction one probe changes by 0.39 while the mean levels do not move.
+
+## With the code-2 wake (`wake=2`)
+
+Only the tall-building zone applies: code 2 has no deficit field, so there is no shelter rule (its far
+wakes already sit in the mean flow, multiplied per building). Two differences from `wake=3`:
+
+- Faces next to a cavity cell (flag 4) are skipped, the code-2 counterpart of the spreading wake's
+  cavity mask.
+- The result carries wake fields with a zero deficit and the zone's turbulence as k_w
+  (`metadata["wake"]["model"] = "code2-tall-building-zone"`), so `result.scalar_speed()` is
+  √(|u|² + 2 (k_inflow + k_w)). Without the option a `wake=2` result has no wake fields.
+
+AIJ cases, 2 m fast screen (control `wake=2`; gates declared in `CASE_D_PLAN.md`, section 8):
+
+| Measure | `wake=2` | With `tall_buildings=1` |
+|---|---|---|
+| Case D thermistor K: hit rate / R / bias | 0.237 / 0.426 / −0.163 | 0.288 / 0.520 / −0.093 |
+| Case D within 75 m of the tower, bias of √(\|U\|² + 2k) at 0° / 22.5° / 45° | +0.021 / −0.154 / −0.198 | +0.068 / −0.043 / −0.082 |
+| Case D windiest 10 %: mean relative bias / share >20 % too slow | −0.416 / 0.80 | −0.272 / 0.50 |
+| Case E after construction, K: R / bias | 0.524 / +0.045 | 0.603 / +0.065 |
+| Case E after, probes inside an active zone, √(\|U\|² + 2k): R / bias | 0.593 / +0.123 | 0.704 / +0.207 |
+| Case E before construction | | unchanged within 0.01 |
+
+Cases A and B are bit-identical. The zone closes Case D's near-tower deficit at oblique winds and raises
+the correlation in D and E, but it overshoots where the code-2 field is already too fast: Case D at 0°
+(and the mean-vector split-fibre row there) and Case E after construction. The zone scales the
+undisturbed inflow, so the open-street over-speed of the mass-consistent field adds to it. It fails
+the declared Case D 0° and Case E-after criteria on its own.
+
+In the default package it runs with the district background, which slows the dense district it would
+otherwise overshoot, and takes its reference from the undisturbed approach flow, captured before the
+background is applied. The package passes the revised gates on the full campaign (`docs/validation.md`).
+An isolated building has no neighbours and is not eligible, so Cases A and B are unchanged by it.
 
 ## Test
 

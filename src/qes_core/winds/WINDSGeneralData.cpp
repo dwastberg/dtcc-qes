@@ -471,8 +471,6 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
     const std::function<void(const char *,int)> &building_observer)
 {
   parameterizations.validateWakeDependencies();
-  edge_diffusion::Inflow edge_inflow;
-  if (parameterizations.edgeDiffusion > 0) edge_inflow = edge_diffusion::capture(*this);
   // The undisturbed inflow per layer, before any zone is written (the tall-building zone scales it).
   std::vector<float> inflow_u, inflow_v;
   if (parameterizations.tallBuildingsFlag != 0) {
@@ -483,6 +481,17 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
       inflow_v[k] = v0[domain.face(0, 0, k)];
     }
   }
+  // The district background is part of the background, not of any zone: applied first, so that every
+  // zone and the edge diffusion's inflow see the local background. The tall-building zone keeps the
+  // undisturbed approach flow as its reference (inflow_u/v above, captured before the district).
+  district = district_background::Field{};
+  if (parameterizations.districtBackground) {
+    district = district_background::build(*this);
+    district_background::apply(*this, district);
+    if (stage) stage("district_background");
+  }
+  edge_diffusion::Inflow edge_inflow;
+  if (parameterizations.edgeDiffusion > 0) edge_inflow = edge_diffusion::capture(*this);
   for (auto *building : allBuildingsV) {
     building->resetConditionState();
     const auto face = domain.face(building->i_building_cent, building->j_building_cent, building->k_end);

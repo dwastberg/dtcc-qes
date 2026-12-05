@@ -45,6 +45,17 @@ WakeFields wake_fields(const WINDSGeneralData &data)
   return out;
 }
 
+// Wake code 2 with the tall-building zone: no deficit field (the far wake is in the mean flow); the zone's
+// turbulence is added after the solve, as for wake code 3.
+WakeFields zone_only_wake_fields(const WINDSGeneralData &data)
+{
+  const auto &d = data.domain;
+  WakeFields out;
+  out.deficit.assign(std::size_t(d.nx() - 1) * (d.ny() - 1) * (d.nz() - 2), 0.f);
+  out.tke.assign(out.deficit.size(), 0.f);
+  return out;
+}
+
 // Tall-building option: the turbulent share of the zone, k = W (1 - g^2) / (2 g^2) |U|^2 with the solved mean
 // flow U, the zone weight W and the mean-flow share g. Added to the wake turbulence, so that the scalar
 // speed sqrt(|U|^2 + 2k) carries the full target while the mean flow carries the share g.
@@ -515,6 +526,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     trace_recorder->frame(name,building);
   }}:std::function<void(const char *,int)>{});
   if (!data.wakeDeficitU.empty()) result.wake = wake_fields(data);
+  else if (!data.tallBuildingWeight.empty()) result.wake = zone_only_wake_fields(data);
   std::vector<float>().swap(data.wakeDeficitU);
   std::vector<float>().swap(data.wakeDeficitV);
   std::vector<float>().swap(data.wakeRoofSpeed2U);

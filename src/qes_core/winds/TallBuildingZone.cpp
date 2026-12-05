@@ -12,7 +12,8 @@
 // - Reach: from the walls, cosine decay. Height: full weight near the ground, none above half the height.
 // - Sector: the angle theta from the upwind direction about the centroid. The ratio runs from the vortex
 //   value at 0 to the corner value at 90 degrees; the zone fades out between 90 and 150 degrees, so the
-//   near wake is not touched. Faces a cavity wrote are skipped.
+//   near wake is not touched. Faces a cavity wrote are skipped (wake code 3: the cavity mask; wake code 2:
+//   faces next to a cavity cell, flag 4).
 // - Direction: reversed on the upwind axis, tangential around the building beside it.
 #include "WINDSGeneralData.h"
 #include "PolyBuilding.h"
@@ -222,10 +223,13 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
       const auto flag = icellflag[domain.cell(i, j, k)];
       return flag == 0 || flag == 2;
     };
+    auto cavity = [&](int i, int j, int k) { return icellflag[domain.cell(i, j, k)] == 4; };
 #pragma omp parallel for schedule(static) if (k_limit > 2)
     for (int k = 1; k < k_limit; k++) {
       const double z = domain.z[k];
       const double vertical = z <= full_height * H ? 1.0 : smoothstep((top_height * H - z) / ((top_height - full_height) * H));
+      // The reference is the undisturbed approach flow at this height, also inside a dense district: the
+      // published ratios are relative to it, and the corner streams bring down air from above the canopy.
       const double speed = std::hypot(inflow_u[k], inflow_v[k]);
       for (int j = j0; j <= j1; j++) {
         const std::size_t row = std::size_t(j - j0) * ni;
@@ -237,13 +241,15 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
           const long f = f_row + i;
           const bool cell_solid = solid(i, j, k);
           if (cell_solid) continue;
-          if (su.w > 0.0 && !solid(i - 1, j, k) && !(has_wake && (wakeCavity[f] & 1))) {
+          const bool code2_cavity_u = !has_wake && (cavity(i, j, k) || cavity(i - 1, j, k));
+          const bool code2_cavity_v = !has_wake && (cavity(i, j, k) || cavity(i, j - 1, k));
+          if (su.w > 0.0 && !solid(i - 1, j, k) && !(has_wake && (wakeCavity[f] & 1)) && !code2_cavity_u) {
             const double w = vertical * su.w;
             u0[f] += float(w * (su.target * speed - u0[f]));
             tallBuildingWeight[f] = std::max(tallBuildingWeight[f], float(w));
             if (has_wake) wakeDeficitU[f] *= float(1.0 - w);
           }
-          if (sv.w > 0.0 && !solid(i, j - 1, k) && !(has_wake && (wakeCavity[f] & 2))) {
+          if (sv.w > 0.0 && !solid(i, j - 1, k) && !(has_wake && (wakeCavity[f] & 2)) && !code2_cavity_v) {
             const double w = vertical * sv.w;
             v0[f] += float(w * (sv.target * speed - v0[f]));
             if (has_wake) wakeDeficitV[f] *= float(1.0 - w);

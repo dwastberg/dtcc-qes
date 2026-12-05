@@ -234,6 +234,7 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
   parameterizations.edgeDiffusionFloor = model.edge_diffusion_floor;
   parameterizations.edgeDiffusionKeepFarWake = model.edge_diffusion_keep_far_wake;
   parameterizations.canyonEndFade = model.canyon_end_fade;
+  parameterizations.districtBackground = model.district_background;
   parameterizations.exposedFaces = model.exposed_faces;
   parameterizations.canonicalFaces = !arrays.ring_offsets.empty();
 
