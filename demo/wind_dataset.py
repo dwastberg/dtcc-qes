@@ -4,21 +4,23 @@ from time import perf_counter
 from dtcc_core import datasets
 import dtcc_qes  # Registers the QES dataset.
 
+BOUNDS =  (319845, 6397785, 320095, 6398035)
+RESOLUTION =1.0  # Horizontal cell spacing in metres.
+MAX_CELLS = 50_000_000  # Cell limit for the full buffered simulation domain.
+WIND_SPEED = 5.0
+WIND_DIRECTION = 225
+
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bounds",nargs=4,type=float,default=[319720,6397660,320720,6398660])
-    parser.add_argument("--resolution",type=float,default=1.)
-    parser.add_argument("--no-show",action="store_true")
-    args=parser.parse_args(argv)
+
     start=perf_counter()
-    result=datasets.qes_wind(bounds=args.bounds,speed=5.,direction=225,resolution=args.resolution,
+    result=datasets.qes_wind(bounds=BOUNDS,speed=WIND_SPEED,direction=WIND_DIRECTION,resolution=RESOLUTION,
         product="slice",slice_height=1.75)
+
     print(f"{perf_counter()-start:.3f} seconds")
     print(result)
-    if not args.no_show:
-        result.plot(field_name="speedup",presentation=False)
-    return result
+    result.plot()
+
 
 
 if __name__=="__main__":
