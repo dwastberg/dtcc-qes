@@ -57,6 +57,13 @@ PHASES = {
         "production": (),
         "bound": (("canyon_search", "street_axis_v1"), ("along_street_profile", "mw_cap_v1")),
     }),
+    # Phase 5c (declared 2026-12-20): the signed tangent with the phase 5b bound.
+    "5c": dict(out=HERE / "output" / "phase5c-gate", arms={
+        "production": (),
+        "signed_bound": (("along_street_projection", "signed"), ("canyon_search", "street_axis_v1"),
+                         ("along_street_profile", "mw_cap_v1")),
+        "signed": (("along_street_projection", "signed"),),
+    }),
 }
 OUT = PHASES[PHASE]["out"]
 RUNS = OUT / "runs"

@@ -460,8 +460,11 @@ def noise(checks, metric):
 
 def analyse(args):
     floor = getattr(args, "minimum_effect", MINIMUM_EFFECT)
+    qes_file = getattr(args, "qes_file", "qes.npz")  # the variants' planes in each case folder
+    pairs = getattr(args, "pairs", PAIRS)
     base = json.loads((ROOT / "output" / "case.json").read_text())
     out = args.reference
+    destination = getattr(args, "output", None) or out
     reference_rows, score_rows, verdict_rows, profile_rows = [], [], [], []
     streets = {}
     for name, case in cases(base).items():
@@ -484,7 +487,7 @@ def analyse(args):
                 row.update(case=name, check="mesh", usable=usable(row), role=role(case, row["region"]))
                 checks.setdefault((row["region"], row["height_m"]), []).append(row)
                 reference_rows.append(row)
-        qes_path = folder / "qes.npz"
+        qes_path = folder / qes_file
         if not qes_path.is_file():
             print("No QES variants for", name, flush=True)
             continue
@@ -503,7 +506,7 @@ def analyse(args):
                 profile_rows += profile_table(name, rc.mesh_label(size), "dtcc-sim", sim["profile"])
         for model, profile in profiles.items():
             profile_rows += profile_table(name, "", model, profile)
-        for candidate, baseline in PAIRS:
+        for candidate, baseline in pairs:
             for region in lay["regions"]:
                 for height in lay["heights"].tolist():
                     for metric, better in METRICS.items():
@@ -543,7 +546,7 @@ def analyse(args):
                 row.update(case=rc.case_name("street", angle), check="mirror", mesh=rc.mesh_label(size),
                            usable=row.get("median_deg", np.inf) <= MIRROR_DIRECTION)
                 reference_rows.append(row)
-    out.mkdir(parents=True, exist_ok=True)
+    destination.mkdir(parents=True, exist_ok=True)
     for filename, rows in (
         ("reference-checks.csv", reference_rows),
         ("scores.csv", score_rows),
@@ -552,8 +555,8 @@ def analyse(args):
         ("reversal.csv", reversal_heights(profile_rows) if profile_rows else []),
     ):
         if rows:
-            write_csv(out / filename, rows)
-    summarise(out, reference_rows, verdict_rows)
+            write_csv(destination / filename, rows)
+    summarise(destination, reference_rows, verdict_rows, pairs)
 
 
 def write_csv(path, rows):
@@ -564,7 +567,7 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def summarise(out, reference_rows, verdict_rows):
+def summarise(out, reference_rows, verdict_rows, pairs=PAIRS):
     lines = ["# dtcc-sim reference check", ""]
     mesh = [r for r in reference_rows if r["check"] == "mesh"]
     if mesh:
@@ -583,7 +586,7 @@ def summarise(out, reference_rows, verdict_rows):
                   "Counted over usable region–height–metric cells. Robust: same sign on every mesh, larger "
                   "than dtcc-sim's own mesh change and at least the minimum effect.", "",
                   "| Candidate | Baseline | Better | Worse | Unresolved |", "|---|---|---:|---:|---:|"]
-        for candidate, baseline in PAIRS:
+        for candidate, baseline in pairs:
             rows = [r for r in verdict_rows if (r["candidate"], r["baseline"]) == (candidate, baseline)]
             count = {o: sum(r["outcome"] == o for r in rows) for o in ("better", "worse", "unresolved")}
             lines.append(f"| {candidate} | {baseline} | {count['better']} | {count['worse']} | {count['unresolved']} |")

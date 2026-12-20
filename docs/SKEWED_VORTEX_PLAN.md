@@ -462,7 +462,58 @@ See [SKEWED_VORTEX_PHASE5B_IMPLEMENTATION.md](SKEWED_VORTEX_PHASE5B_IMPLEMENTATI
 
 See [SKEWED_VORTEX_PHASE5B_RESULTS.md](SKEWED_VORTEX_PHASE5B_RESULTS.md).
 
+## Phase 5c: the signed tangent with the bound
+
+### Declared 2026-12-20, before any run
+
+**Why.** The dtcc-sim rerun ([DTCC_SIM_RERUN_RESULTS.md](DTCC_SIM_RERUN_RESULTS.md)) shows:
+
+- the signed tangent fixes the reversed along-street flow in the canyons production finds;
+- the phase 5b bound caps the along-street over-speed in the streets production does not treat, without turning the flow.
+
+The bound's first pass keeps the user's `along_street_projection`, so the two can run together. This combination was chosen after seeing the AIJ results of phases 3, 5 and 5b and the dtcc-sim rerun. None of those cases is held out for it.
+
+**Settings.** `along_street_projection="signed"`, `canyon_search="street_axis_v1"`, `along_street_profile="mw_cap_v1"`, `canyon_vortex="legacy"`. There is no new code and no new constant.
+
+**Mechanism checks, before any score:**
+
+- With the wind normal to the street (idealized street, 270°) the combination is bit-identical to `signed` alone. The bound finds nothing to cap there.
+- With the wind along the street (180°) it is bit-identical to the bound alone. No legacy canyon exists there, so the signed tangent has nothing to act on.
+
+**Arms.** All runs use the converged settings, at 2 m and 1 m.
+
+**AIJ arms** (the phase 3 campaign, with the gates as they stand now: |bias| per direction with the pooled view referred, and the operator check):
+
+- production (control);
+- **signed + bound** (the candidate);
+- signed alone (attribution only; phase 3 judged it on an older build and the old gate).
+
+**dtcc-sim:**
+
+- the 8 cases of the rerun, for direction, as development;
+- the 10 held-out cases once they have been run.
+
+**Decision.** Signed + bound is a default candidate only if all of these hold:
+
+1. AIJ shows no harm on A–E under the current gate.
+2. The development benefit passes at both spacings. Operator-dependent and bias-view-dependent verdicts are referred.
+3. The direction on the 8 dtcc-sim cases has no robust loss against production in more than 5 % of the resolved cells.
+4. The 10 held-out dtcc-sim cases show no robust direction loss.
+5. Michelstadt shows no harm.
+
+Items 4 and 5 are open until their data exists. Without them, the combination can be offered only as opt-in. No constant is chosen or revised on these results.
+
+**Result 2026-12-20: not a default candidate.**
+- Item 1 passes: no AIJ harm.
+- Item 2 fails: development Δq −0.002 at 2 m, −0.006 at 1 m.
+- Item 3 passes: dtcc-sim 264 better, 2 worse.
+- Items 4 and 5 are open.
+
+It stays opt-in. See [SKEWED_VORTEX_PHASE5C_RESULTS.md](SKEWED_VORTEX_PHASE5C_RESULTS.md).
+
 ## Changes from revision 3 (2026-12-19)
+
+- Added phase 5c (2026-12-20): the signed tangent with the phase 5b bound, declared before any run.
 
 - Added phase 5b (2026-12-20): the along-street profile as an upper bound on the existing field, with CEDVAL-LES Michelstadt as the primary held-out source. Declared before implementation.
 
