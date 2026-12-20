@@ -68,3 +68,49 @@ def test_instrument_view_reads_thermistor_rows_only(monkeypatch, measured):
     assert np.allclose(thermistor.simulated, 0.25) and thermistor.name.endswith("_instrument")
     vector = comparison(np.zeros_like(measured), measured, instrument="split_fibre", name="X-split_fibre")
     assert gates.instrument_view(vector) is vector
+
+
+def test_operator_check_flags_a_verdict_made_by_the_floor(monkeypatch):
+    monkeypatch.setattr(compare, "thermistor_operator", lambda: dict(floor=0.0625))
+    # Sheltered probes: low measured readings, near the floor's own reading sqrt(0.0625) = 0.25.
+    measured = np.random.default_rng(5).uniform(0.2, 0.32, (300, 3))
+    # Control: zero mean speed (all hits through the floor), too little turbulence (misses on sqrt(|U|^2 + 2k)).
+    base = {"D-thermistor-K": comparison(np.zeros_like(measured), measured, name="D-thermistor-K"),
+            "D-thermistor-K_scalar": comparison(0.5 * measured, measured, quantity="K_scalar", name="D-thermistor-K_scalar")}
+    # Candidate: the measured readings exactly, as mean speed and as sqrt(|U|^2 + 2k).
+    candidate = {"D-thermistor-K": comparison(measured, measured, name="D-thermistor-K"),
+                 "D-thermistor-K_scalar": comparison(measured, measured, quantity="K_scalar", name="D-thermistor-K_scalar")}
+    check = gates.operator_check(base, candidate, ["D-thermistor-K"], resamples=200)
+    assert ("D-thermistor-K", "q") in [(name, score) for name, score, _, _ in check.flips]
+    assert not check.benefit["floor"]["passes"] and check.benefit["turbulence"]["passes"]
+    assert check.dependent
+    same = gates.operator_check(base, base, ["D-thermistor-K"], resamples=200)
+    assert not same.flips and not same.dependent
+
+
+def test_operator_check_needs_the_turbulence_row(measured):
+    rows = {"D-thermistor-K": comparison(measured, measured, name="D-thermistor-K")}
+    with pytest.raises(ValueError):
+        gates.operator_check(rows, rows, [])
+
+
+def test_bias_is_judged_per_direction(measured):
+    """Fixing an over-prediction in one direction that cancelled an under-prediction in another lowers |bias|
+    per direction and raises the pooled |bias|: the per-direction view gates, the pooled view is referred."""
+    offsets = np.array([+0.15, 0.0, -0.15])
+    base = comparison(measured + offsets, measured)
+    fixed = comparison(measured + np.array([0.0, 0.0, -0.15]), measured)
+    changes = gates.paired_changes(base, fixed, ("abs_bias", "pooled_abs_bias"))
+    assert changes["abs_bias"].point == pytest.approx(-0.05, abs=1e-9) and not changes["abs_bias"].harm
+    assert changes["pooled_abs_bias"].point == pytest.approx(0.05, abs=1e-9) and changes["pooled_abs_bias"].harm
+    check = gates.bias_view_check([("X", base, fixed)])
+    assert check.dependent and check.flips[0][0] == "X"
+    assert not gates.bias_view_check([("X", base, base)]).dependent
+
+
+def test_bias_per_direction_equals_pooled_with_one_direction(measured):
+    base = comparison(measured[:, :1], measured[:, :1])
+    worse = comparison(measured[:, :1] + 0.1, measured[:, :1])
+    changes = gates.paired_changes(base, worse, ("abs_bias", "pooled_abs_bias"))
+    assert changes["abs_bias"].point == pytest.approx(changes["pooled_abs_bias"].point)
+    assert changes["abs_bias"].harm and changes["pooled_abs_bias"].harm

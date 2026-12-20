@@ -36,6 +36,14 @@ A change to the model is compared with a control on the same probes (`validation
   practical margin (q or R 0.03, |bias| 0.02, tail underprediction 0.03, slow share 0.05); a score whose
   interval is wider than its margin is reported, not gated;
 - thermistor rows are judged as a thermistor reads them, √(|U|² + floor), with the mean speed reported;
+- **operator check** (declared 2026-12-19): the floor is a mean over 33 points and, at sheltered probes, turns
+  near-zero mean speeds into hits. Every thermistor verdict (harm per score, and the benefit) is also taken on
+  √(|U|² + 2k) with the model's own k. Where the two disagree the verdict is *operator-dependent*: the floor
+  verdict stays the gated one, and the decision is referred with both views (`gates.operator_check`);
+- **bias per direction** (declared 2026-12-20): |bias| is the mean over directions of |mean bias| in each
+  direction, so an over-prediction in one direction cannot hide an under-prediction in another. The pooled
+  |mean bias| is kept as a second view; where the two disagree on a harm or on the benefit the verdict is
+  *bias-view-dependent* and referred with both views (`gates.bias_view_check`). Earlier verdicts stand;
 - the held-out cases A, B and C must show no harm; the development cases D and E must show no harm and,
   for a new default, a mean gain in q over D and both states of E whose interval lies above zero.
 
