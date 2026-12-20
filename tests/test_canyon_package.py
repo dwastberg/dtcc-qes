@@ -324,3 +324,20 @@ def test_bound_slows_the_street_parallel_to_the_wind_and_keeps_the_flags():
     assert v_production.mean() > 0 and v_bound.mean() > 0
     assert v_bound.mean() < 0.95 * v_production.mean()
     np.testing.assert_allclose(v_bound, v_phase5, rtol=0, atol=0.01)
+
+
+SIGNED_BOUND = wind.Parameterizations(along_street_projection="signed", canyon_search="street_axis_v1",
+                                      along_street_profile="mw_cap_v1")
+
+
+@pytest.mark.parametrize("direction, alone", [
+    (270.0, wind.Parameterizations(along_street_projection="signed")),  # the bound finds nothing to cap
+    (180.0, BOUND),  # no legacy canyon for the signed tangent to act on
+])
+def test_signed_bound_reduces_to_one_part(direction, alone):
+    """Phase 5c: with the wind normal to the street the combination is the signed tangent alone, with the
+    wind along it the bound alone."""
+    combined = street_from(direction, SIGNED_BOUND)
+    single_part = street_from(direction, alone)
+    assert np.array_equal(np.asarray(combined.cell_flags), np.asarray(single_part.cell_flags))
+    assert np.array_equal(np.asarray(combined.velocity), np.asarray(single_part.velocity))
