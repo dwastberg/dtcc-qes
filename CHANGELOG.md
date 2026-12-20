@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca662991`
+Native identity `b788f119d4116c566e2bc9db6a57c934f4f3244ecabb1084c9c8b63157b440d4`
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
@@ -62,6 +62,32 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   (bias −0.15 → −0.04 at 22.5°, −0.20 → −0.08 at 45°) and lifts D's hit rate 0.24 → 0.29 and R 0.43 → 0.52; it
   overshoots at 0° and in Case E after construction, where the field is already too fast, and fails those
   predeclared criteria (`docs/tall-buildings.md`). Experimental and opt-in. The native identity changes.
+- **Experimental street-canyon selections `canyon_search` and `along_street_profile`** (both default `"legacy"`;
+  no change to default results). `canyon_search="street_axis_v1"` searches for the facing wall along each
+  face's own outward normal instead of along the wind, from every face at most 90 degrees from the wind, as far
+  as the wake length for wind normal to that face: streets oblique or parallel to the wind get the canyon model,
+  where the legacy search found none. Faces normal to the wind keep the legacy search exactly. It implies the
+  signed along-street tangent. `along_street_profile="mw_v1"` writes the along-street speed with the profile of
+  Wang (2012) as parameterized by Maison et al. (2022a), with the published constants and the street's
+  geometric height and width: it slows the flow in streets within 45 degrees of the wind and is the log profile
+  otherwise. Same restrictions as below, plus flat ground; they make an adaptive run
+  `unqualified_model_settings`. The AIJ gate failed (harm on held-out Case C; docs/SKEWED_VORTEX_PHASE5_RESULTS.md),
+  so they stay opt-in. `along_street_profile="mw_cap_v1"` (requires `canyon_search="street_axis_v1"`) keeps the
+  default canyon stage and then uses the street-axis search only to cap the along-street part of the existing
+  field at that profile, on faces the default canyons did not write: it never raises a face's speed and writes
+  no vertical velocity or cell flag. It failed the AIJ gate as declared, and also fails the 2 m benefit under
+  the per-direction bias gate (docs/SKEWED_VORTEX_PHASE5B_RESULTS.md); it stays opt-in pending a held-out set.
+- **Experimental street-canyon selections `canyon_vortex` and `along_street_projection`** (both default
+  `"legacy"`; no change to default results). `along_street_projection="signed"` writes the along-street wind
+  as f (U.t) t; QES's `abs()` made it always point against the wind's along-street component.
+  `canyon_vortex="closed_loop_v1"` replaces the cross-street vortex by a closed, divergence-free circulation
+  added after every other building model (stream function amplitude 0.25, profile eta(1 - eta^2), the 1x
+  slope limit); `result.metadata["canyon_circulation"]` reports its loops and its local conservation check.
+  Both are rejected with `canyon_end_fade`, `wake=3` and `wake_blend`, and they make an adaptive run
+  `unqualified_model_settings`. The integrated build reproduces the prototype bit for bit on the idealized
+  street, the demo and the phase 0 reference cases. The AIJ gate found no harm and no benefit
+  (docs/SKEWED_VORTEX_PHASE3_RESULTS.md), so they stay opt-in; `closed_loop_v1` is meant to be used only
+  with `signed`.
 - **Experimental `Parameterizations(canyon_end_fade=True)`.** The street-canyon zone is faded towards the field it
   replaced where it ends in open air, with the canyon vortex's own profile over half the canyon width, instead of
   stepping from roof-level vortex speed straight back to the neighbouring wake. Opt-in; the default is bitwise

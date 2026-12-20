@@ -476,6 +476,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.data->canyon_incident_u.clear();state.data->canyon_incident_v.clear();
       state.data->canyon_fallback_reasons.clear();
       state.data->resetCanyonCounters();
+      state.data->canyonCirculationEdges.clear();
       std::vector<float>().swap(state.data->wakeDeficitU);
       std::vector<float>().swap(state.data->wakeDeficitV);
       std::vector<float>().swap(state.data->wakeRoofSpeed2U);
@@ -536,12 +537,19 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   if(trace_recorder)trace_recorder->frame("inflow");
   stage_progress("inflow");
   progress_phase("parameterization");
+  data.canyonCirculationEdges.clear();
   data.applyParametrizations([&](const char *name) {
     capture(name);stage_progress(name);
     if(trace_recorder)trace_recorder->frame(name);
   },trace_recorder?std::function<void(const char *,int)>{[&](const char *name,int building) {
     trace_recorder->frame(name,building);
   }}:std::function<void(const char *,int)>{});
+  // After every building model, so that no later stage overwrites one face of a closed loop.
+  if (data.parameterizations.canyonVortex == 1) {
+    result.canyon_circulation = canyon_circulation::apply(data, *state.poisson);
+    capture("canyon_circulation");
+    if (trace_recorder) trace_recorder->frame("canyon_circulation");
+  }
   const solver::LayerRange centered_layers = extract_layer >= 0
     ? solver::LayerRange{extract_layer, extract_layer + 1}
     : solver::LayerRange{0, data.domain.nz() - 2};

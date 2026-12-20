@@ -17,7 +17,13 @@ _FLAG_MAXIMA = dict(rooftop=2, upwind_cavity=3, street_canyon=1, wake=3, high_ri
 _PACKAGE = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
 _OFF = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=False, district_background=False)
 # What a payload without these fields meant when it was written: these settings did not exist or were off.
-_ABSENT = dict(_OFF, canyon_end_fade=False, edge_diffusion_floor=0.0)
+_ABSENT = dict(_OFF, canyon_end_fade=False, edge_diffusion_floor=0.0, canyon_vortex="legacy",
+               along_street_projection="legacy", canyon_search="legacy", along_street_profile="legacy")
+# Named selections and their native codes.
+_CANYON_VORTEX = ("legacy", "closed_loop_v1")
+_ALONG_STREET = ("legacy", "signed")
+_CANYON_SEARCH = ("legacy", "street_axis_v1")
+_ALONG_PROFILE = ("legacy", "mw_v1", "mw_cap_v1")
 
 
 @dataclass(frozen=True)
@@ -77,6 +83,39 @@ class Parameterizations:
     Without it the field steps from the canyon vortex straight back to the
     neighbouring wake. Cell flags are unchanged. See ``docs/edge-diffusion.md``.
 
+    ``canyon_search`` and ``along_street_profile`` (experimental, both default ``"legacy"``; same
+    requirements as the two settings below, and flat ground). ``canyon_search="street_axis_v1"`` searches
+    for the facing wall along each face's own outward normal, from every face at most 90 degrees from
+    the wind (streets parallel to the wind included), as far as the wake length for wind normal to that
+    face; the street width is measured normal to the face and the along-street wind is signed as with
+    ``along_street_projection="signed"``. ``along_street_profile="mw_v1"`` writes the along-street speed
+    with the profile of Wang (2012) as parameterized by Maison et al. (2022a), which slows the flow in
+    streets within 45 degrees of the wind and is the log profile otherwise.
+    ``along_street_profile="mw_cap_v1"`` (requires ``canyon_search="street_axis_v1"``) keeps production's
+    canyon stage and then uses the street-axis search only to cap the along-street part of the existing
+    field at that profile, on faces production's canyons did not write; it never raises a speed and
+    writes no vertical velocity or cell flag. See ``docs/SKEWED_VORTEX_PLAN.md`` (phases 5 and 5b) and
+    ``docs/ALONG_STREET_PROFILE_PLAN.md``.
+
+    ``canyon_vortex`` and ``along_street_projection`` (experimental, both default ``"legacy"``)
+    change the street-canyon zone (``street_canyon=1``) inside the canyons its search finds.
+    ``along_street_projection="signed"`` writes the along-street wind as f (U.t) t for the street
+    tangent t, the reference wind U and the log-profile height factor f. QES takes the magnitude of
+    a quantity that is always -|sin|, so ``"legacy"`` always points the along-street wind against
+    U.t. ``canyon_vortex="closed_loop_v1"`` replaces the cross-street vortex by a closed,
+    divergence-free circulation, added after every other building model: on each face the search
+    writes, a stream function psi = 0.25 U min(H, s) max(0, 4r(1 - r)) eta(1 - eta^2) for the
+    signed cross-street reference speed U, roof reference height H, canyon width s, fractional
+    position r across the street and edge height eta = z/H. The horizontal increment reverses at
+    eta = 1/sqrt(3). psi is limited to the profile's own largest slopes (4 M g / s across, 2 M / H in
+    height, M = 0.25 |U| min(H, s), the 1x bound), so the circulation ends no faster at the end of
+    a canyon than at its walls or roof. Both scale with the inflow speed. Neither changes the
+    cell flags. Neither can be combined with ``canyon_end_fade``, ``wake=3`` or ``wake_blend``,
+    and the circulation needs flat ground. ``closed_loop_v1`` is validated only together with
+    ``signed``. The constants and their provenance are in ``docs/SKEWED_VORTEX_PLAN.md`` and
+    ``dtcc-sim-comparison/SMOOTH_VORTEX.md``; ``result.metadata["canyon_circulation"]`` reports the
+    loops, the limited loops, the peak increments and the local conservation check.
+
     ``district_background`` (default on with ``wake=2``) slows the initial wind inside
     dense districts, where no building zone reaches: per neighbourhood (200 m)
     the frontal area index lambda_f for the wind direction sets a weight that
@@ -121,6 +160,10 @@ class Parameterizations:
     edge_diffusion_keep_far_wake: bool | None = None
     canyon_end_fade: bool = False
     district_background: bool | None = None
+    canyon_vortex: str = "legacy"
+    along_street_projection: str = "legacy"
+    canyon_search: str = "legacy"
+    along_street_profile: str = "legacy"
 
     def __post_init__(self):
         self._resolve_package()
@@ -159,6 +202,32 @@ class Parameterizations:
             raise ValueError("canyon_end_fade must be a bool")
         if self.canyon_end_fade and self.street_canyon != 1:
             raise ValueError("canyon_end_fade requires street_canyon=1")
+        if self.canyon_vortex not in _CANYON_VORTEX:
+            raise ValueError("canyon_vortex must be legacy or closed_loop_v1")
+        if self.along_street_projection not in _ALONG_STREET:
+            raise ValueError("along_street_projection must be legacy or signed")
+        if self.canyon_vortex != "legacy" or self.along_street_projection != "legacy":
+            # Same messages as the native ParameterizationFlags (WindModelInputs.h).
+            if self.street_canyon != 1:
+                raise ValueError("canyon_vortex and along_street_projection require street_canyon=1")
+            if self.canyon_end_fade:
+                raise ValueError("canyon_vortex and along_street_projection cannot be combined with canyon_end_fade")
+            if self.wake == 3 or blend > 0:
+                raise ValueError("canyon_vortex and along_street_projection cannot be combined with wake=3 or wake_blend")
+        if self.canyon_search not in _CANYON_SEARCH:
+            raise ValueError("canyon_search must be legacy or street_axis_v1")
+        if self.along_street_profile not in _ALONG_PROFILE:
+            raise ValueError("along_street_profile must be legacy, mw_v1 or mw_cap_v1")
+        if self.along_street_profile == "mw_cap_v1" and self.canyon_search != "street_axis_v1":
+            raise ValueError("along_street_profile=mw_cap_v1 requires canyon_search=street_axis_v1")
+        if self.canyon_search != "legacy" or self.along_street_profile != "legacy":
+            # Same messages as the native ParameterizationFlags (WindModelInputs.h).
+            if self.street_canyon != 1:
+                raise ValueError("canyon_search and along_street_profile require street_canyon=1")
+            if self.canyon_end_fade:
+                raise ValueError("canyon_search and along_street_profile cannot be combined with canyon_end_fade")
+            if self.wake == 3 or blend > 0:
+                raise ValueError("canyon_search and along_street_profile cannot be combined with wake=3 or wake_blend")
         if type(self.district_background) is not bool:
             raise ValueError("district_background must be a bool")
         if self.tall_buildings and self.wake not in (2, 3):
@@ -200,6 +269,10 @@ class Parameterizations:
         model.edge_diffusion_keep_far_wake = self.edge_diffusion_keep_far_wake
         model.canyon_end_fade = self.canyon_end_fade
         model.district_background = self.district_background
+        model.canyon_vortex = _CANYON_VORTEX.index(self.canyon_vortex)
+        model.along_street_projection = _ALONG_STREET.index(self.along_street_projection)
+        model.canyon_search = _CANYON_SEARCH.index(self.canyon_search)
+        model.along_street_profile = _ALONG_PROFILE.index(self.along_street_profile)
 
     @classmethod
     def _from_model(cls, model):
@@ -209,4 +282,8 @@ class Parameterizations:
                    edge_diffusion=model.edge_diffusion, edge_diffusion_floor=model.edge_diffusion_floor,
                    edge_diffusion_keep_far_wake=bool(model.edge_diffusion_keep_far_wake),
                    canyon_end_fade=bool(model.canyon_end_fade),
-                   district_background=bool(model.district_background))
+                   district_background=bool(model.district_background),
+                   canyon_vortex=_CANYON_VORTEX[model.canyon_vortex],
+                   along_street_projection=_ALONG_STREET[model.along_street_projection],
+                   canyon_search=_CANYON_SEARCH[model.canyon_search],
+                   along_street_profile=_ALONG_PROFILE[model.along_street_profile])

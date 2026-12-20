@@ -34,6 +34,7 @@
  */
 
 #include "PolyBuilding.h"
+#include <algorithm>
 
 // These take care of the circular reference
 #include "WINDSGeneralData.h"
@@ -60,34 +61,72 @@ void PolyBuilding::polygonWake(WINDSGeneralData *WGD, int building_id)
     applyWake(WGD, building_id, wake);
 }
 
-void PolyBuilding::wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag)
-{
-  L_over_H = length_eff / wake_height;// Length over height
-  W_over_H = width_eff / wake_height;// Width over height
-  H_over_L = wake_height / length_eff;
+namespace {
+struct WakeLength {
+  float L_over_H, W_over_H, H_over_L, Lr;
+};
 
-  if (H_over_L >= 2.0 && WGD->parameterizations.highRiseFlag == 1) {
+// Clamped aspect ratios and cavity length (Fackrell 1984; tall form when tall_flag is set).
+WakeLength fackrellLength(float length_eff, float width_eff, float wake_height, int high_rise_flag, int &tall_flag)
+{
+  WakeLength w;
+  w.L_over_H = length_eff / wake_height;// Length over height
+  w.W_over_H = width_eff / wake_height;// Width over height
+  w.H_over_L = wake_height / length_eff;
+
+  if (w.H_over_L >= 2.0 && high_rise_flag == 1) {
     tall_flag = 1;
   }
 
   // Checking bounds of length over height and width over height
-  if (L_over_H > 3.0) {
-    L_over_H = 3.0;
+  if (w.L_over_H > 3.0) {
+    w.L_over_H = 3.0;
   }
-  if (L_over_H < 0.3) {
-    L_over_H = 0.3;
+  if (w.L_over_H < 0.3) {
+    w.L_over_H = 0.3;
   }
-  if (W_over_H > 10.0) {
-    W_over_H = 10.0;
+  if (w.W_over_H > 10.0) {
+    w.W_over_H = 10.0;
   }
 
   // If the building is not tall enough
   if (tall_flag == 0) {
     // Calculating length of the downwind wake based on Fackrell (1984) formulation
-    Lr = 1.8 * wake_height * W_over_H / (pow(L_over_H, 0.3) * (1 + 0.24 * W_over_H));
+    w.Lr = 1.8 * wake_height * w.W_over_H / (pow(w.L_over_H, 0.3) * (1 + 0.24 * w.W_over_H));
   } else {// New tall building parameterization
-    Lr = 2.34 * wake_height * W_over_H / (pow(L_over_H, -1.37) * (-0.27 + 1.86 * W_over_H));
+    w.Lr = 2.34 * wake_height * w.W_over_H / (pow(w.L_over_H, -1.37) * (-0.27 + 1.86 * w.W_over_H));
   }
+  return w;
+}
+}// namespace
+
+void PolyBuilding::wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag)
+{
+  const WakeLength w = fackrellLength(length_eff, width_eff, wake_height, WGD->parameterizations.highRiseFlag, tall_flag);
+  L_over_H = w.L_over_H;
+  W_over_H = w.W_over_H;
+  H_over_L = w.H_over_L;
+  Lr = w.Lr;
+}
+
+float PolyBuilding::normalWakeLength(WINDSGeneralData *WGD, float cos_n, float sin_n) const
+{
+  // The footprint in the frame of the normal, measured as prepareWake measures it in the wind frame.
+  float x_min = 0, x_max = 0, y_min = 0, y_max = 0;
+  for (size_t id = 0; id < polygonVertices.size() - 1; id++) {
+    if (!isFace(id)) continue;
+    const float vx = polygonVertices[id].x_poly - building_cent_x;
+    const float vy = polygonVertices[id].y_poly - building_cent_y;
+    const float x = vx * cos_n + vy * sin_n;
+    const float y = -vx * sin_n + vy * cos_n;
+    x_min = std::min(x_min, x);
+    x_max = std::max(x_max, x);
+    y_min = std::min(y_min, y);
+    y_max = std::max(y_max, y);
+  }
+  int tall_flag = 0;
+  return fackrellLength(polygon_area / (y_max - y_min), polygon_area / (x_max - x_min), height_eff,
+                        WGD->parameterizations.highRiseFlag, tall_flag).Lr;
 }
 
 void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)

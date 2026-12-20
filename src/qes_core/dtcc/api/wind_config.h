@@ -10,6 +10,7 @@
 #include "control_types.h"
 #include "profile_types.h"
 #include "canyon_validation_types.h"
+#include "canyon_types.h"
 #include "read_only_trace_types.h"
 
 namespace dtcc_qes {
@@ -36,7 +37,11 @@ struct ModelSettings {
   double edge_diffusion_floor = 0.0; // Lower bound on that sigma, in cells.
   bool edge_diffusion_keep_far_wake = false;
   bool district_background = false; // Slow the initial field inside dense districts (lambda_f band).
-  bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width. // No across-wind spread inside the code-2 far wake (flag 5).
+  bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width.
+  int canyon_vortex = 0; // 0 legacy, 1 closed_loop_v1 (CanyonCirculation.h).
+  int along_street_projection = 0; // 0 legacy, 1 signed.
+  int canyon_search = 0; // 0 legacy, 1 street_axis_v1.
+  int along_street_profile = 0; // 0 legacy, 1 mw_v1, 2 mw_cap_v1.
 };
 
 struct WindCondition {
@@ -154,5 +159,6 @@ struct WindData {
   std::optional<double> relaxation; // The resolved factor; only grid_relaxation solves.
   ControlTimings timings; // Always measured, including legacy solves.
   std::optional<WakeFields> wake; // Wake code 3 only.
+  std::optional<CanyonCirculationStats> canyon_circulation; // canyon_vortex=closed_loop_v1 only.
 };
 }

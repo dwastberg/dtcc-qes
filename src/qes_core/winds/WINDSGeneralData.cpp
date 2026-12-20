@@ -34,6 +34,8 @@
  */
 
 
+#include "CanyonCirculation.h"
+#include <stdexcept>
 #include "util/QESLog.h"
 #include "WINDSGeneralData.h"
 #include "LogProfile.h"
@@ -570,7 +572,29 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
     before_canyon_u = u0, before_canyon_v = v0;
     canyonWidthU.assign(u0.size(), 0.f), canyonWidthV.assign(v0.size(), 0.f);
   }
-  if (parameterizations.streetCanyonFlag == 1) {
+  if ((parameterizations.canyonSearch != 0 || parameterizations.alongStreetProfile != 0)
+      && !canyon_circulation::flat_ground(*this))
+    throw std::invalid_argument("canyon_search and along_street_profile require flat ground");
+  if (parameterizations.streetCanyonFlag == 1 && parameterizations.alongStreetProfile == 2) {
+    // along_street_profile=mw_cap_v1: pass 1 is production's canyon stage, pass 2 only caps.
+    qes::log::info() << "[QES-WINDS]\t Applying street canyon parameterization (capped along-street profile)...\n";
+    canyonWrittenU.assign(u0.size(), 0), canyonWrittenV.assign(v0.size(), 0);
+    canyonPass = 1;
+    for (size_t i = 0; i < allBuildingsV.size(); i++) {
+      allBuildingsV[building_id[i]]->streetCanyon(this);
+      if (building_observer) building_observer("canyon",building_id[i]);
+    }
+    canyonSnapshotU = u0, canyonSnapshotV = v0;
+    canyonPass = 2;
+    for (size_t i = 0; i < allBuildingsV.size(); i++)
+      allBuildingsV[building_id[i]]->streetCanyon(this);
+    canyonPass = 0;
+    for (const auto &[face, entry] : canyonBoundU) u0[face] = entry.second;
+    for (const auto &[face, entry] : canyonBoundV) v0[face] = entry.second;
+    canyonBoundU.clear(), canyonBoundV.clear();
+    std::vector<char>().swap(canyonWrittenU), std::vector<char>().swap(canyonWrittenV);
+    std::vector<float>().swap(canyonSnapshotU), std::vector<float>().swap(canyonSnapshotV);
+  } else if (parameterizations.streetCanyonFlag == 1) {
     qes::log::info() << "[QES-WINDS]\t Applying street canyon parameterization...\n";
     for (size_t i = 0; i < allBuildingsV.size(); i++) {
       allBuildingsV[building_id[i]]->streetCanyon(this);

@@ -33,6 +33,7 @@
 #pragma once
 
 #include "DistrictBackground.h"
+#include "CanyonCirculation.h"
 #include <map>
 #include <set>
 #include <array>
@@ -166,7 +167,17 @@ public:
   /** Declaration of initial wind components (u0,v0,w0) */
   std::vector<float> u0, v0, w0;
   district_background::Field district; /**< density fields of the district background; empty when off */
+  /** Stream function collected by the closed_loop_v1 canyon search for the current condition;
+   *  consumed by canyon_circulation::apply, cleared by WindRunner's solve scope on every exit. */
+  canyon_circulation::Edges canyonCirculationEdges;
   std::vector<float> canyonWidthU, canyonWidthV; /**< canyon width s of the last canyon write per face; only with canyon_end_fade */
+  /** along_street_profile=mw_cap_v1 runs the canyon stage twice: pass 1 the legacy search and profile,
+   *  marking the faces it writes; pass 2 the street_axis_v1 search, which caps the along-street part of
+   *  the pass-1 field (snapshot) on unmarked faces. Candidates keep the smallest |a'| per face. */
+  int canyonPass = 0;
+  std::vector<char> canyonWrittenU, canyonWrittenV;
+  std::vector<float> canyonSnapshotU, canyonSnapshotV;
+  std::map<long, std::pair<float, float>> canyonBoundU, canyonBoundV; /**< face -> (|a'|, new value) */
   // maintain a separate QESWindData for u0,v0,w0
   ///@}
 

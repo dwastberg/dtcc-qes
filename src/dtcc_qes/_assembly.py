@@ -33,7 +33,8 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     model_names = ("wall_roughness", "rooftop_flag", "upwind_cavity_flag", "street_canyon_flag",
                    "street_intersection_flag", "wake_flag", "high_rise_flag", "sidewall_flag", "angle_fade", "wake_blend",
                    "edge_diffusion", "edge_diffusion_floor", "edge_diffusion_keep_far_wake",
-                   "canyon_end_fade", "district_background",
+                   "canyon_end_fade", "canyon_vortex", "along_street_projection", "canyon_search",
+                   "along_street_profile", "district_background",
                    "tall_buildings_flag")
     metadata = dict(
         divergence_diagnostic=dict(unit="s^-1", norm="volume-weighted RMS and maximum",
@@ -88,6 +89,8 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
         metadata["solver"]["relaxation"] = native["relaxation"]
     if _calm_stop(solver, prepared.domain["profile"]):
         metadata["solver"]["calm_stop"] = "multiplier_change"
+    if "canyon_circulation" in native:
+        metadata["canyon_circulation"] = dict(native["canyon_circulation"])
     metadata["timings"] = _timing_report(record,native.get("timings"))
     if turbulence_spec is not None:
         fields = native["turbulence"]
