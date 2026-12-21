@@ -25,7 +25,7 @@ _CANYON_VORTEX = ("legacy", "closed_loop_v1")
 _ALONG_STREET = ("legacy", "signed")
 _CANYON_SEARCH = ("legacy", "street_axis_v1")
 _ALONG_PROFILE = ("legacy", "mw_v1", "mw_cap_v1")
-_LEE_CAVITY = ("legacy", "reflected_v1")
+_LEE_CAVITY = ("legacy", "reflected_v1", "reflected_gated_v1")
 
 
 @dataclass(frozen=True)
@@ -124,7 +124,9 @@ class Parameterizations:
     -(U.n) n + (U.t) t for the face's outward normal n and tangent t: the recirculation across the
     face is kept, and the flow along the face continues in the wind's own sense. The speed, the
     extent and the cell flags of the cavity are unchanged, and with the wind normal to a face the two
-    are identical. See ``OBLIQUE_CAVITY_PLAN.md``.
+    are identical. ``"reflected_gated_v1"`` reflects only on lee faces turned more than 22.5 degrees from
+    the wind (plus 0.01 degrees, so a face on the boundary is legacy) and keeps the legacy cavity on the
+    rest, where the reflected direction did not match dtcc-sim. See ``OBLIQUE_CAVITY_PLAN.md``.
 
     ``district_background`` (default on with ``wake=2``) slows the initial wind inside
     dense districts, where no building zone reaches: per neighbourhood (200 m)
@@ -240,7 +242,7 @@ class Parameterizations:
             if self.wake == 3 or blend > 0:
                 raise ValueError("canyon_search and along_street_profile cannot be combined with wake=3 or wake_blend")
         if self.lee_cavity not in _LEE_CAVITY:
-            raise ValueError("lee_cavity must be legacy or reflected_v1")
+            raise ValueError("lee_cavity must be legacy, reflected_v1 or reflected_gated_v1")
         if self.lee_cavity != "legacy" and (self.wake != 2 or blend > 0):
             # Same message as the native ParameterizationFlags (WindModelInputs.h).
             raise ValueError("lee_cavity requires wake=2 without wake_blend")

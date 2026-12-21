@@ -42,7 +42,7 @@ struct ModelSettings {
   int along_street_projection = 0; // 0 legacy, 1 signed.
   int canyon_search = 0; // 0 legacy, 1 street_axis_v1.
   int along_street_profile = 0; // 0 legacy, 1 mw_v1, 2 mw_cap_v1.
-  int lee_cavity = 0; // 0 legacy (reversed wind), 1 reflected_v1 (wind reflected in the lee face).
+  int lee_cavity = 0; // 0 legacy (reversed wind), 1 reflected_v1 (wind reflected in the lee face), 2 reflected_gated_v1 (reflected only on faces > 22.5 deg from the wind).
 };
 
 struct WindCondition {

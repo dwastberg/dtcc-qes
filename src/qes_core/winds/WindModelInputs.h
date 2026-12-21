@@ -48,7 +48,7 @@ struct BuildingParameterizations
   int canyonVortex = 0; /**< 0 legacy cross vortex, 1 closed_loop_v1 (CanyonCirculation.h) */
   int alongStreetProjection = 0; /**< 0 legacy (QES sign), 1 signed f(U.t)t */
   int canyonSearch = 0; /**< 0 legacy (along the wind, reach Lr), 1 street_axis_v1 (along each face normal, reach Lr at normal incidence; implies the signed projection) */
-  int leeCavity = 0; /**< 0 legacy reversed wind, 1 reflected_v1: -(U.n)n + (U.t)t in the code-2 cavity (PolygonWake.cpp) */
+  int leeCavity = 0; /**< 0 legacy reversed wind, 1 reflected_v1: -(U.n)n + (U.t)t in the code-2 cavity (PolygonWake.cpp), 2 reflected_gated_v1: reflected_v1 only on faces more than 22.5 degrees from the wind */
   int alongStreetProfile = 0; /**< 0 legacy log profile, 1 mw_v1 (Wang 2012 / Maison et al. 2022a, AlongStreetProfile.h), 2 mw_cap_v1 (mw_v1 as an upper bound) */
 
   void validateWakeDependencies() const
@@ -103,8 +103,8 @@ struct BuildingParameterizations
       if (wakeFlag == 3 || wakeBlend > 0)
         throw std::invalid_argument("canyon_search and along_street_profile cannot be combined with wake=3 or wake_blend");
     }
-    if (leeCavity < 0 || leeCavity > 1)
-      throw std::invalid_argument("lee_cavity must be legacy or reflected_v1");
+    if (leeCavity < 0 || leeCavity > 2)
+      throw std::invalid_argument("lee_cavity must be legacy, reflected_v1 or reflected_gated_v1");
     if (leeCavity != 0 && (wakeFlag != 2 || wakeBlend > 0))
       // Same message as Parameterizations (parameterizations.py).
       throw std::invalid_argument("lee_cavity requires wake=2 without wake_blend");

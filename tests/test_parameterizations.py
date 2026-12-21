@@ -32,6 +32,7 @@ OPT_INS = {
     "canyon_search": (dict(canyon_search="street_axis_v1"), ("canyon_search",)),
     "along_street_profile": (dict(along_street_profile="mw_v1"), ("along_street_profile",)),
     "lee_cavity": (dict(lee_cavity="reflected_v1"), ("lee_cavity",)),
+    "lee_cavity_gated": (dict(lee_cavity="reflected_gated_v1"), ("lee_cavity",)),
 }
 
 

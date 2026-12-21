@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `ca93ef4e0a4e7eb6a9c4a1bb32e2cbc6f91733fd967ca303324c68551fd84a25`
+Native identity `786a7016011bacdb94d2cf7f6ff3e78c97735cc090b98b404edb63f28655b334`
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
@@ -70,6 +70,11 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   It requires `wake=2` without `wake_blend` and makes an adaptive run `unqualified_model_settings`. With
   `lee_cavity="legacy"` the 509-case native comparison matrix is bitwise identical on the serial and OpenMP
   backends. Opt-in until it has been scored against dtcc-sim and AIJ (OBLIQUE_CAVITY_PLAN.md).
+  `lee_cavity="reflected_gated_v1"` applies the reflection only to lee faces turned more than 22.5 degrees
+  (plus 0.01) from the wind and keeps the legacy cavity on the rest: at weakly oblique faces the
+  dtcc-sim development cases do not show the reflected flow. A face at exactly 22.5 degrees, as a
+  grid-aligned face meets one of the 16 directions, keeps the legacy cavity. `legacy` and `reflected_v1` are
+  bitwise unchanged by it.
 - **Experimental street-canyon selections `canyon_search` and `along_street_profile`** (both default `"legacy"`;
   no change to default results). `canyon_search="street_axis_v1"` searches for the facing wall along each
   face's own outward normal instead of along the wind, from every face at most 90 degrees from the wind, as far

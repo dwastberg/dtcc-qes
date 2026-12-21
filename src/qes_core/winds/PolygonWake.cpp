@@ -39,6 +39,13 @@
 // These take care of the circular reference
 #include "WINDSGeneralData.h"
 
+namespace {
+// lee_cavity=reflected_gated_v1 (OBLIQUE_CAVITY_PLAN.md rev 3, section 3): the declared weak-obliquity boundary
+// of the plan's strata, and the tolerance that keeps a face on the boundary legacy. Not parameters.
+constexpr double kLeeCavityGateDeg = 22.5;
+constexpr double kLeeCavityGateTolDeg = 0.01;
+constexpr double kLeeCavityGateRad = (kLeeCavityGateDeg + kLeeCavityGateTolDeg) * M_PI / 180.0;
+}// namespace
 
 /**
  *
@@ -500,7 +507,12 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
         // outward normal, the reflection is [[-cos 2a, -sin 2a], [-sin 2a, cos 2a]] U. Same speed as -U, and
         // equal to it for a face normal to the wind. A face within the perpendicular tolerance (0.01 degrees,
         // prepareWake) keeps the legacy expression, so a rounding-size tangent is not turned.
-        const bool reflect = WGD->parameterizations.leeCavity == 1 && !is_perp;
+        // lee_cavity=reflected_gated_v1 (plan rev 3) reflects only faces turned more than 22.5 degrees from the
+        // wind, |upwind_rel_dir|, plus 0.01 degrees so that a face on the boundary (a grid-aligned face under the
+        // 16 directions) keeps the legacy expression whatever the rounding.
+        const int lee_cavity = WGD->parameterizations.leeCavity;
+        const bool reflect = (lee_cavity == 1 && !is_perp)
+                             || (lee_cavity == 2 && std::abs(static_cast<double>(upwind_rel_dir[id])) > kLeeCavityGateRad);
         const double alpha2 = 2.0 * (static_cast<double>(upwind_dir) + upwind_rel_dir[id]);
         const double cavity_u = reflect ? -std::cos(alpha2) * u0_h - std::sin(alpha2) * v0_h : 0.0;
         const double cavity_v = reflect ? -std::sin(alpha2) * u0_h + std::cos(alpha2) * v0_h : 0.0;
