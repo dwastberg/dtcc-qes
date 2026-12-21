@@ -116,7 +116,7 @@ Stats apply(WINDSGeneralData &wind, const dtcc_qes::solver::PoissonOperator &op)
   if (edges.empty())
     return stats;
   if (!flat_ground(wind))
-    throw std::invalid_argument("canyon_vortex and along_street_projection require flat ground");
+    throw std::invalid_argument("canyon_vortex=closed_loop_v1 requires flat ground");
   const auto &d = wind.domain;
   const long nx = d.nx(), ny = d.ny(), plane = nx * ny;
   const double dx = d.dx(), dy = d.dy();

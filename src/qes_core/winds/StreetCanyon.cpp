@@ -247,7 +247,7 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
           // Geometry of the matched facing wall for along_street_profile=mw_v1: the distance from the
           // start of this search line to the facing face, along that face's normal, and the lower roof.
           float facing_width = -1.f, facing_height = -1.f;
-          if(observe)event("search_begin",{double(id),double(y_id),double(k),Lr,x_wall,yc,double(top_flag)});
+          if(observe)event("search_begin",{double(id),double(y_id),double(k),reach,x_wall,yc,double(top_flag)});
 
           // (LoopX1) Loop through x locations along perpendicular direction of each face
           for (auto x_id = 1; x_id <= 2 * ceil(reach / dxy); x_id++) {
@@ -583,9 +583,9 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
             const float cross_v = cross_vel_mag * sin_cross;
             const float inv_s = 1.0f / s;
             if(observe)event("qualified",{double(id),double(y_id),double(k),s,double(x_id_min),double(x_id_max),double(k_ref),double(reverse_flag),velocity_mag,canyon_dir,cross_dir,along_dir,along_vel_mag,cross_speed});
-            // Bound pass: on a horizontal face the pass-1 field (snapshot) is split into a part along the
-            // street axis t and the rest; |a| is capped at the profile speed B = along_vel_mag and the rest
-            // kept. The transverse component is the mean of the four neighbouring faces. Faces written by
+            // Bound pass: on a horizontal face the pass-1 field (u0/v0, which pass 2 never writes) is split
+            // into a part along the street axis t and the rest; |a| is capped at the profile speed
+            // B = along_vel_mag and the rest kept. The transverse component is the mean of the four neighbouring faces. Faces written by
             // pass 1 are left alone; of several candidates for one face the smallest |a'| is kept.
             const auto bound = [&](long face, int axis, float own, float other, int x_id_obs, int fi, int fj) {
               const bool legacy = (axis == 0 ? WGD->canyonWrittenU : WGD->canyonWrittenV)[face];
@@ -624,10 +624,10 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               x_pos = x_u - x_wall_u;
               if (bound_pass && x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i_u, j, k);
-                const auto &V = WGD->canyonSnapshotV;
+                const auto &V = WGD->v0;
                 const float v_mean = 0.25f * (V[WGD->domain.face(i_u - 1, j, k)] + V[WGD->domain.face(i_u, j, k)]
                                               + V[WGD->domain.face(i_u - 1, j + 1, k)] + V[WGD->domain.face(i_u, j + 1, k)]);
-                bound(icell_face, 0, WGD->canyonSnapshotU[icell_face], v_mean, x_id, i_u, j);
+                bound(icell_face, 0, WGD->u0[icell_face], v_mean, x_id, i_u, j);
               } else if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i_u, j, k);
                 if (mark_writes) WGD->canyonWrittenU[icell_face] = 1;
@@ -655,10 +655,10 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               x_pos = x_v - x_wall_v;
               if (bound_pass && x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i, j_v, k);
-                const auto &U = WGD->canyonSnapshotU;
+                const auto &U = WGD->u0;
                 const float u_mean = 0.25f * (U[WGD->domain.face(i, j_v - 1, k)] + U[WGD->domain.face(i + 1, j_v - 1, k)]
                                               + U[WGD->domain.face(i, j_v, k)] + U[WGD->domain.face(i + 1, j_v, k)]);
-                bound(icell_face, 1, WGD->canyonSnapshotV[icell_face], u_mean, x_id, i, j_v);
+                bound(icell_face, 1, WGD->v0[icell_face], u_mean, x_id, i, j_v);
               } else if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i, j_v, k);
                 if (mark_writes) WGD->canyonWrittenV[icell_face] = 1;

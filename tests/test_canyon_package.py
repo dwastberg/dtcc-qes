@@ -326,6 +326,38 @@ def test_bound_slows_the_street_parallel_to_the_wind_and_keeps_the_flags():
     np.testing.assert_allclose(v_bound, v_phase5, rtol=0, atol=0.01)
 
 
+def test_bound_failure_does_not_leak_into_the_next_condition():
+    """A solve that fails inside the bound pass (here the canyon decision trace runs out mid-pass) must
+    leave no capped candidates behind: the next condition on the same runner equals a fresh runner's."""
+    from dtcc_qes import _qes
+    from fixtures.condition_state import configuration, prepare as prepare_runner
+
+    config = configuration(canyon_search=1, along_street_profile=2)  # a street along y between blocks 0 and 1
+    monitor = wind.MonitorSpec((0, 100, 0, 80), heights=(), receptors=(wind.Receptor("p", 11, 21, 3),),
+                               global_mass=True, turbulence=True, history_limit=20)
+    control = wind.Solver(max_solve_seconds=10, checkpoint_interval=3, monitor=monitor)._native((0, 0, 0), None)
+    options = _qes.SolverOptions()
+    options.precision, options.max_iterations, options.tolerance = "float64", 12, 1e-12
+
+    def condition(direction):
+        value = _qes.WindCondition()
+        value.direction = direction
+        return value
+
+    runner = prepare_runner(config, 0)
+    traced = runner._solve_trace(condition(180.0), options, control=control, cells=[[5, 10, 1]],
+                                 canyon_buildings=[0, 1, 2], maximum_decisions=100000)
+    events = list(traced["trace"]["canyon_events"])
+    assert "bound" in events
+    limit = (events.index("bound") + len(events)) // 2  # well inside the bound pass
+    with pytest.raises(ValueError, match="Canyon decision trace limit reached"):
+        runner._solve_trace(condition(180.0), options, control=control, cells=[[5, 10, 1]],
+                            canyon_buildings=[0, 1, 2], maximum_decisions=limit)
+    after = runner.solve(condition(270.0), options, control=control)
+    fresh = prepare_runner(config, 0).solve(condition(270.0), options, control=control)
+    np.testing.assert_array_equal(after["velocity"], fresh["velocity"])
+
+
 SIGNED_BOUND = wind.Parameterizations(along_street_projection="signed", canyon_search="street_axis_v1",
                                       along_street_profile="mw_cap_v1")
 
