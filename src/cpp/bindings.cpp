@@ -380,6 +380,7 @@ NB_MODULE(_qes, m)
     .def_rw("along_street_projection", &ModelSettings::along_street_projection)
     .def_rw("canyon_search", &ModelSettings::canyon_search)
     .def_rw("along_street_profile", &ModelSettings::along_street_profile)
+    .def_rw("lee_cavity", &ModelSettings::lee_cavity)
     .def_rw("district_background", &ModelSettings::district_background)
     .def_rw("angle_fade", &ModelSettings::angle_fade)
     .def_rw("exposed_faces", &ModelSettings::exposed_faces);

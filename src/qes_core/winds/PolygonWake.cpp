@@ -495,6 +495,15 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
         const float yi_id = yi[id];
         const float yi_next = yi[id + 1];
         const float Lr_id = Lr_node[id];
+        // lee_cavity=reflected_v1 (OBLIQUE_CAVITY_PLAN.md): the cavity carries the incident wind reflected in
+        // this face, U - 2 (U.n) n = -(U.n) n + (U.t) t, instead of -U. With alpha the world angle of the face's
+        // outward normal, the reflection is [[-cos 2a, -sin 2a], [-sin 2a, cos 2a]] U. Same speed as -U, and
+        // equal to it for a face normal to the wind. A face within the perpendicular tolerance (0.01 degrees,
+        // prepareWake) keeps the legacy expression, so a rounding-size tangent is not turned.
+        const bool reflect = WGD->parameterizations.leeCavity == 1 && !is_perp;
+        const double alpha2 = 2.0 * (static_cast<double>(upwind_dir) + upwind_rel_dir[id]);
+        const double cavity_u = reflect ? -std::cos(alpha2) * u0_h - std::sin(alpha2) * v0_h : 0.0;
+        const double cavity_v = reflect ? -std::sin(alpha2) * u0_h + std::cos(alpha2) * v0_h : 0.0;
 
         const int y_id_max = 2 * static_cast<int>(std::ceil(std::abs(yi_id - yi_next) * inv_dxy));
         for (int y_id = 0; y_id <= y_id_max; y_id++) {
@@ -636,14 +645,17 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
                     } else {
                       if (spreading) WGD->wakeCavity[icell_face] |= 1;
                       const double t_cav = 1.0 - xu / (cavity_factor * dn_u);
-                      WGD->u0[icell_face] = static_cast<float>(-u0_h * MIN_S(t_cav * t_cav, 1.0)
+                      // Legacy expression kept literally (bitwise identical); the tall-form w reads it in both settings.
+                      const float legacy_u = static_cast<float>(-u0_h * MIN_S(t_cav * t_cav, 1.0)
                                             * MIN_S(std::sqrt(1.0 - std::abs(yu * inv_y_norm)), 1.0));
+                      WGD->u0[icell_face] = reflect ? static_cast<float>(cavity_u * MIN_S(t_cav * t_cav, 1.0)
+                                            * MIN_S(std::sqrt(1.0 - std::abs(yu * inv_y_norm)), 1.0)) : legacy_u;
                       if (tall_flag == 1 && xu <= (dn_u * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = static_cast<float>(-z_w_factor * WGD->u0[icell_face]);
+                        WGD->w0[icell_face] = static_cast<float>(-z_w_factor * legacy_u);
                       } else if (tall_flag == 1 && xu > (dn_u * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = static_cast<float>(z_w_factor * WGD->u0[icell_face]);
+                        WGD->w0[icell_face] = static_cast<float>(z_w_factor * legacy_u);
                       } else if (tall_flag == 1 && z_build < z_s) {
-                        WGD->w0[icell_face] = static_cast<float>(-2.0 * z_w_factor * WGD->u0[icell_face]);
+                        WGD->w0[icell_face] = static_cast<float>(-2.0 * z_w_factor * legacy_u);
                       } else {
                         WGD->w0[icell_face] = 0.0f;
                       }
@@ -700,14 +712,16 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
                     } else {
                       if (spreading) WGD->wakeCavity[icell_face] |= 2;
                       const double t_cav = 1.0 - xv / (cavity_factor * dn_v);
-                      WGD->v0[icell_face] = static_cast<float>(-v0_h * MIN_S(t_cav * t_cav, 1.0)
+                      const float legacy_v = static_cast<float>(-v0_h * MIN_S(t_cav * t_cav, 1.0)
                                             * MIN_S(std::sqrt(1.0 - std::abs(yv * inv_y_norm)), 1.0));
+                      WGD->v0[icell_face] = reflect ? static_cast<float>(cavity_v * MIN_S(t_cav * t_cav, 1.0)
+                                            * MIN_S(std::sqrt(1.0 - std::abs(yv * inv_y_norm)), 1.0)) : legacy_v;
                       if (tall_flag == 1 && xv <= (dn_v * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-z_w_factor * legacy_v), WGD->w0[icell_face]);
                       } else if (tall_flag == 1 && xv > (dn_v * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = MIN_S(static_cast<float>(z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                        WGD->w0[icell_face] = MIN_S(static_cast<float>(z_w_factor * legacy_v), WGD->w0[icell_face]);
                       } else if (tall_flag == 1 && z_build < z_s) {
-                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-2.0 * z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-2.0 * z_w_factor * legacy_v), WGD->w0[icell_face]);
                       } else {
                         WGD->w0[icell_face] = 0.0f;
                       }

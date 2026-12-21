@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `1a918c644337a1b28ffb05673e1392ca1ddda5b5d520d36f444e71961abb5f66`
+Native identity `ca93ef4e0a4e7eb6a9c4a1bb32e2cbc6f91733fd967ca303324c68551fd84a25`
 (AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
 energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
 
@@ -62,6 +62,14 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   (bias −0.15 → −0.04 at 22.5°, −0.20 → −0.08 at 45°) and lifts D's hit rate 0.24 → 0.29 and R 0.43 → 0.52; it
   overshoots at 0° and in Case E after construction, where the field is already too fast, and fails those
   predeclared criteria (`docs/tall-buildings.md`). Experimental and opt-in. The native identity changes.
+- **Experimental `Parameterizations(lee_cavity="reflected_v1")`** (default `"legacy"`; no change to default
+  results). The lee cavity of each face carries the incident wind reflected in that face, -(U.n) n + (U.t) t,
+  instead of the reversed wind -U: the flow still returns toward the face but keeps the incident wind's
+  along-face component, as in the oblique-wind cavity of Snyder (2005). Speed, extent, vertical velocity and
+  cell flags are unchanged, and a face normal to the wind (within 0.01 degrees) keeps the legacy value exactly.
+  It requires `wake=2` without `wake_blend` and makes an adaptive run `unqualified_model_settings`. With
+  `lee_cavity="legacy"` the 509-case native comparison matrix is bitwise identical on the serial and OpenMP
+  backends. Opt-in until it has been scored against dtcc-sim and AIJ (OBLIQUE_CAVITY_PLAN.md).
 - **Experimental street-canyon selections `canyon_search` and `along_street_profile`** (both default `"legacy"`;
   no change to default results). `canyon_search="street_axis_v1"` searches for the facing wall along each
   face's own outward normal instead of along the wind, from every face at most 90 degrees from the wind, as far

@@ -31,6 +31,7 @@ OPT_INS = {
     "along_street_projection": (dict(along_street_projection="signed"), ("along_street_projection",)),
     "canyon_search": (dict(canyon_search="street_axis_v1"), ("canyon_search",)),
     "along_street_profile": (dict(along_street_profile="mw_v1"), ("along_street_profile",)),
+    "lee_cavity": (dict(lee_cavity="reflected_v1"), ("lee_cavity",)),
 }
 
 
@@ -41,7 +42,7 @@ def test_package_resolves_on_wake_code_2_only_and_native_defaults_are_the_refere
                    wall_roughness=0.001, angle_fade=0.0, tall_buildings=0, wake_blend=0.0, edge_diffusion=0.0,
                    edge_diffusion_floor=0.0, edge_diffusion_keep_far_wake=False, canyon_end_fade=False,
                    district_background=False, canyon_vortex="legacy", along_street_projection="legacy",
-                   canyon_search="legacy", along_street_profile="legacy")
+                   canyon_search="legacy", along_street_profile="legacy", lee_cavity="legacy")
     assert reference_parameterizations().to_dict() == earlier
     package = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
     assert wind.Parameterizations().to_dict() == earlier | package

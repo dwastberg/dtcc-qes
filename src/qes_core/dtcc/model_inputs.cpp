@@ -238,6 +238,7 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
   parameterizations.alongStreetProjection = model.along_street_projection;
   parameterizations.canyonSearch = model.canyon_search;
   parameterizations.alongStreetProfile = model.along_street_profile;
+  parameterizations.leeCavity = model.lee_cavity;
   parameterizations.districtBackground = model.district_background;
   parameterizations.exposedFaces = model.exposed_faces;
   parameterizations.canonicalFaces = !arrays.ring_offsets.empty();

@@ -186,7 +186,9 @@ def _native_consolidation_metadata(left,right,identity_pair):
 # Opt-in parameterization settings added after a baseline; absent equals the default 0.0.
 _ADDED_DEFAULT_SETTINGS = {"wake_blend": 0.0, "edge_diffusion": 0.0, "edge_diffusion_floor": 0.0,
                            "edge_diffusion_keep_far_wake": False, "canyon_end_fade": False,
-                           "district_background": False}
+                           "district_background": False,
+                           # The model metadata records the native code (0), the parameterizations the name.
+                           "lee_cavity": (0, "legacy")}
 
 
 def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,
@@ -205,7 +207,8 @@ def compare_results(a, b, *, backend_pair=False, allow_added_contraction=False,
                                                          "/metadata/model/parameterizations/scalars")):
                 left, right = json.loads(str(u)), json.loads(str(v))
                 added = [name for name, default in _ADDED_DEFAULT_SETTINGS.items()
-                         if name not in left and type(right.get(name)) is type(default) and right[name] == default]
+                         if name not in left and any(type(right.get(name)) is type(value) and right[name] == value
+                                                     for value in (default if isinstance(default, tuple) else (default,)))]
                 if added:
                     for name in added:
                         right.pop(name)
@@ -502,7 +505,8 @@ def main():
     ap.add_argument("--serial-red-black-migration", action="store_true", help="S2 only: require serial to match the unchanged OpenMP oracle and the exact expected serial change set")
     ap.add_argument("--allow-added-wake-blend", "--allow-added-defaults", dest="allow_added_wake_blend", action="store_true",
                     help="allow only newly added parameterization settings at their defaults (wake_blend, "
-                         "edge_diffusion, edge_diffusion_floor 0.0; edge_diffusion_keep_far_wake false) "
+                         "edge_diffusion, edge_diffusion_floor 0.0; edge_diffusion_keep_far_wake false; "
+                         "lee_cavity legacy) "
                          "in revision comparisons")
     ap.add_argument("--allow-added-contraction", action="store_true", help="S0 only: allow the new fp_contract provenance field against the old baseline")
     ap.add_argument("--native-consolidation",action="store_true",help="Phase 9 only: declared legacy timings and build-qualification metadata additions")

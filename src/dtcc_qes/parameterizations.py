@@ -18,12 +18,14 @@ _PACKAGE = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_
 _OFF = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=False, district_background=False)
 # What a payload without these fields meant when it was written: these settings did not exist or were off.
 _ABSENT = dict(_OFF, canyon_end_fade=False, edge_diffusion_floor=0.0, canyon_vortex="legacy",
-               along_street_projection="legacy", canyon_search="legacy", along_street_profile="legacy")
+               along_street_projection="legacy", canyon_search="legacy", along_street_profile="legacy",
+               lee_cavity="legacy")
 # Named selections and their native codes.
 _CANYON_VORTEX = ("legacy", "closed_loop_v1")
 _ALONG_STREET = ("legacy", "signed")
 _CANYON_SEARCH = ("legacy", "street_axis_v1")
 _ALONG_PROFILE = ("legacy", "mw_v1", "mw_cap_v1")
+_LEE_CAVITY = ("legacy", "reflected_v1")
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,14 @@ class Parameterizations:
     ``dtcc-sim-comparison/SMOOTH_VORTEX.md``; ``result.metadata["canyon_circulation"]`` reports the
     loops, the limited loops, the peak increments and the local conservation check.
 
+    ``lee_cavity`` (experimental, default ``"legacy"``; requires ``wake=2`` without ``wake_blend``)
+    sets the direction of the code-2 wake cavity. ``"legacy"`` writes the reversed incident wind -U
+    behind every lee face. ``"reflected_v1"`` writes the incident wind reflected in the lee face,
+    -(U.n) n + (U.t) t for the face's outward normal n and tangent t: the recirculation across the
+    face is kept, and the flow along the face continues in the wind's own sense. The speed, the
+    extent and the cell flags of the cavity are unchanged, and with the wind normal to a face the two
+    are identical. See ``OBLIQUE_CAVITY_PLAN.md``.
+
     ``district_background`` (default on with ``wake=2``) slows the initial wind inside
     dense districts, where no building zone reaches: per neighbourhood (200 m)
     the frontal area index lambda_f for the wind direction sets a weight that
@@ -164,6 +174,7 @@ class Parameterizations:
     along_street_projection: str = "legacy"
     canyon_search: str = "legacy"
     along_street_profile: str = "legacy"
+    lee_cavity: str = "legacy"
 
     def __post_init__(self):
         self._resolve_package()
@@ -228,6 +239,11 @@ class Parameterizations:
                 raise ValueError("canyon_search and along_street_profile cannot be combined with canyon_end_fade")
             if self.wake == 3 or blend > 0:
                 raise ValueError("canyon_search and along_street_profile cannot be combined with wake=3 or wake_blend")
+        if self.lee_cavity not in _LEE_CAVITY:
+            raise ValueError("lee_cavity must be legacy or reflected_v1")
+        if self.lee_cavity != "legacy" and (self.wake != 2 or blend > 0):
+            # Same message as the native ParameterizationFlags (WindModelInputs.h).
+            raise ValueError("lee_cavity requires wake=2 without wake_blend")
         if type(self.district_background) is not bool:
             raise ValueError("district_background must be a bool")
         if self.tall_buildings and self.wake not in (2, 3):
@@ -273,6 +289,7 @@ class Parameterizations:
         model.along_street_projection = _ALONG_STREET.index(self.along_street_projection)
         model.canyon_search = _CANYON_SEARCH.index(self.canyon_search)
         model.along_street_profile = _ALONG_PROFILE.index(self.along_street_profile)
+        model.lee_cavity = _LEE_CAVITY.index(self.lee_cavity)
 
     @classmethod
     def _from_model(cls, model):
@@ -286,4 +303,5 @@ class Parameterizations:
                    canyon_vortex=_CANYON_VORTEX[model.canyon_vortex],
                    along_street_projection=_ALONG_STREET[model.along_street_projection],
                    canyon_search=_CANYON_SEARCH[model.canyon_search],
-                   along_street_profile=_ALONG_PROFILE[model.along_street_profile])
+                   along_street_profile=_ALONG_PROFILE[model.along_street_profile],
+                   lee_cavity=_LEE_CAVITY[model.lee_cavity])
