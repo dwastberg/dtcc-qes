@@ -80,6 +80,8 @@ inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   - The native sources include `<stdexcept>` where they throw standard exceptions, so GCC builds them again
     (Linux and the sdist build had failed since early December).
   - The demos take no command-line arguments; their settings are constants at the top of each script.
+  - `dtcc-core` is resolved from its `develop` branch (locked at `797185e0`) instead of `dev/qes-updates`; the
+    lock also moves Pillow from 11.3 to 13.0, which that revision requires.
 - **Default model package; changes default results.** With the default `wake=2`, `wind.Parameterizations()`
   now resolves four settings to a package that selects itself from the buildings: the tall-building zone
   (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True`) and the new

@@ -63,7 +63,7 @@ sdist.exclude = [
 ]
 
 [tool.uv.sources]
-dtcc-core = { git = "https://github.com/dtcc-platform/dtcc-core.git", branch = "dev/qes-updates" }
+dtcc-core = { git = "https://github.com/dtcc-platform/dtcc-core.git", branch = "develop" }
 
 [dependency-groups]
 dev = [
