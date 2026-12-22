@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "wind_config.h"
+#include <stdexcept>
 
 namespace dtcc_qes {
 // Validate supported canyon combinations before attaching state.

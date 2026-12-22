@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `a2792a9cbedf362b16335126c29f4880bbc0a052ec520b8ba585ed89ff90eb2e`
+Native identity `f9a94178f1fd3951d57159ef52c0fb10f5c4044c0517e7f2095d83b2fee5950c`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through two additions to the default package, in the wake cavity behind lee faces
 turned more than 22.5 degrees from the wind and inside street canyons. `pedestrian-v1` remains unqualified, as
@@ -52,6 +52,9 @@ since 0.1.0b5.
   - The suite has no duplicate, vacuous or misplaced tests, and no `archive` tests; CI builds and runs the
     native tests before pytest, so the monitor parity tests run.
   - The AIJ validation campaigns (`validation/`) and the native study probes are on `develop` only.
+  - The native sources include `<stdexcept>` where they throw standard exceptions, so GCC builds them again
+    (Linux and the sdist build had failed since early December).
+  - The demos take no command-line arguments; their settings are constants at the top of each script.
 - **Default model package; changes default results.** With the default `wake=2`, `wind.Parameterizations()`
   now resolves four settings to a package that selects itself from the buildings: the tall-building zone
   (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True`) and the new

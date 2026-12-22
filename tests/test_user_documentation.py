@@ -1,5 +1,6 @@
 """Execute the documentation snippets and demos with real solves and a mocked city fetch."""
 import ast
+import inspect
 from pathlib import Path
 import re
 import runpy
@@ -54,10 +55,24 @@ def test_current_python_snippets(document,fetched,caplog,weather,monkeypatch,tmp
     assert not warnings,warnings
 
 
-def test_network_demo_uses_current_dataset_request(fetched):
-    result=runpy.run_path(str(ROOT/'demo/wind_dataset.py'))["main"](
-        ["--bounds","0","0","30","24","--resolution","2","--no-show"])
-    assert fetched and result.field("speedup").values.size
+@pytest.mark.parametrize("demo",["wind_dataset.py","wind_comfort_dataset.py"])
+def test_demos_take_no_arguments(demo):
+    main=runpy.run_path(str(ROOT/'demo'/demo))["main"]
+    assert not inspect.signature(main).parameters
+    assert "argparse" not in (ROOT/'demo'/demo).read_text()
+
+
+def test_network_demo_uses_current_dataset_request(fetched,monkeypatch):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    monkeypatch.setattr(plt,'show',lambda *args,**kwargs:None)
+    main=runpy.run_path(str(ROOT/'demo/wind_dataset.py'))["main"]
+    # The demo's settings are module constants; point them at the offline test city.
+    monkeypatch.setitem(main.__globals__,"BOUNDS",(0,0,30,24))
+    monkeypatch.setitem(main.__globals__,"RESOLUTION",2.0)
+    result=main()
+    assert fetched and list(fetched[0]["bounds"])==[0,0,30,24] and result.field("speedup").values.size
 
 
 def test_no_tool_or_demo_calls_wind_with_removed_arguments():
