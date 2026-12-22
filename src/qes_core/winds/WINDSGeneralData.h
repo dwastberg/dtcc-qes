@@ -167,6 +167,14 @@ public:
   std::vector<float> u0, v0, w0;
   district_background::Field district; /**< density fields of the district background; empty when off */
   std::vector<float> canyonWidthU, canyonWidthV; /**< canyon width s of the last canyon write per face; only with canyon_end_fade */
+  /** along_street_profile=mw_cap_v1 runs the canyon stage twice: pass 1 the legacy search and profile,
+   *  marking the faces it writes; pass 2 the street_axis_v1 search, which reads the pass-1 field from
+   *  u0/v0 (it writes neither) and collects caps of its along-street part on unmarked faces.
+   *  Candidates keep the smallest |a'| per face. Scratch state of applyParametrizations, released on
+   *  every exit from the canyon stage. */
+  int canyonPass = 0;
+  std::vector<char> canyonWrittenU, canyonWrittenV;
+  std::map<long, std::pair<float, float>> canyonBoundU, canyonBoundV; /**< face -> (|a'|, new value) */
   // maintain a separate QESWindData for u0,v0,w0
   ///@}
 

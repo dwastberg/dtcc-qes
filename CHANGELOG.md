@@ -8,9 +8,44 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca662991`
-(AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
-energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
+Native identity `a2792a9cbedf362b16335126c29f4880bbc0a052ec520b8ba585ed89ff90eb2e`
+(AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
+energy-capped cells and, through two additions to the default package, in the wake cavity behind lee faces
+turned more than 22.5 degrees from the wind and inside street canyons. `pedestrian-v1` remains unqualified, as
+since 0.1.0b5.
+
+- **Gated lee cavity in the default package; changes default results.** With the default `wake=2` (without
+  `wake_blend`), `wind.Parameterizations()` resolves the new setting `lee_cavity` to `"reflected_gated_v1"`;
+  with another wake code or `wake_blend` it resolves to `"legacy"`, and `lee_cavity="legacy"` restores the
+  earlier cavity. Behind a lee face turned more than 22.5 degrees (plus 0.01) from the wind the cavity carries
+  the incident wind reflected in the face, -(U.n) n + (U.t) t, instead of the reversed wind -U: the flow still
+  returns toward the face but keeps the incident wind's along-face component. Speed, extent, vertical velocity
+  and cell flags are unchanged. The native `ModelSettings` default stays `legacy` (the reference model), and a
+  payload without the field reads as `legacy`.
+  - Against dtcc-sim on held-out cases (five cases, two meshes each) the cavity's direction error falls (pooled
+    p90 175 → 118 degrees), robustly in every case. On AIJ (A–E at 2 m and 1 m, all 16 E directions) no gated
+    row is harmed, held-out A, B and C included, and there is no speed benefit; cost is unchanged.
+  - Accepted cost: AIJ Case D at 45 degrees loses correlation (R 0.57 → 0.46), flagged but inside the margins
+    (`docs/validation.md`).
+- **Signed street tangent with an along-street bound in the default package; changes default results.** With
+  the default `wake=2` (without `wake_blend`), `street_canyon=1` and no `canyon_end_fade`,
+  `wind.Parameterizations()` resolves the new settings `along_street_projection="signed"`,
+  `canyon_search="street_axis_v1"` and `along_street_profile="mw_cap_v1"`; otherwise they resolve to
+  `"legacy"`. `along_street_projection="legacy", canyon_search="legacy"` restores the earlier street canyon.
+  - `along_street_projection="signed"` writes the along-street wind in a canyon as f (U.t) t: QES's `abs()` made
+    it always point against the wind's along-street component.
+  - `canyon_search="street_axis_v1"` with `along_street_profile="mw_cap_v1"` (always together) keeps the canyon
+    stage and then searches each face along its own outward normal, streets parallel to the wind included, to
+    cap the along-street part of the field at the profile of Wang (2012) as parameterized by Maison et al.
+    (2022a), on faces the canyon stage did not write. It never raises a speed and writes no vertical velocity
+    or cell flag. Flat ground only.
+  - Against dtcc-sim (development cases) the direction error in street gaps falls (demo case 56 → 26 degrees at
+    1.75 m; plane p90 63/53/39 → 47/31/30 degrees at 1.75/5/10 m). On AIJ no gated row is harmed and there is no
+    speed benefit; Case D at 0 degrees improves (hits 30 → 34) and its narrow streets slow toward the
+    measurement. Accepted costs: Case D at 45 degrees loses more correlation (R 0.46 → 0.39), speeds in the
+    demo's street gaps rise by 0.10–0.16 m/s, and run time by 3–4 % (`docs/validation.md`).
+- Both additions make an adaptive run `unqualified_model_settings`; on the demo city 4.2 % of the 1 m comfort
+  map changes class with the street settings and 3.7 % with the cavity.
 
 - **Tests and repository; no change to results.**
   - The embedded turbulence fixtures are regenerated and gate on the fields, not on the native identity.

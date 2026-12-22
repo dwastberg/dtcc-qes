@@ -34,6 +34,8 @@
  */
 
 
+#include <algorithm>
+#include <stdexcept>
 #include "util/QESLog.h"
 #include "WINDSGeneralData.h"
 #include "LogProfile.h"
@@ -570,7 +572,40 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
     before_canyon_u = u0, before_canyon_v = v0;
     canyonWidthU.assign(u0.size(), 0.f), canyonWidthV.assign(v0.size(), 0.f);
   }
-  if (parameterizations.streetCanyonFlag == 1) {
+  // The along-street profile uses absolute heights: no terrain, every column's first fluid face at k = 1.
+  const bool flat_ground = std::all_of(terrain.begin(), terrain.end(), [](float h) { return h == 0.f; })
+                           && std::all_of(terrain_face_id.begin(), terrain_face_id.end(), [](int k) { return k == 1; });
+  if ((parameterizations.canyonSearch != 0 || parameterizations.alongStreetProfile != 0) && !flat_ground)
+    throw std::invalid_argument("canyon_search and along_street_profile require flat ground");
+  if (parameterizations.streetCanyonFlag == 1 && parameterizations.alongStreetProfile == 2) {
+    // along_street_profile=mw_cap_v1: pass 1 is production's canyon stage, pass 2 only caps.
+    qes::log::info() << "[QES-WINDS]\t Applying street canyon parameterization (capped along-street profile)...\n";
+    // The passes keep their state on this object: release it on every exit, so that a pass that
+    // throws (a trace limit, for one) leaves no candidates for the next condition to apply.
+    struct CapState {
+      WINDSGeneralData &wind;
+      ~CapState()
+      {
+        wind.canyonPass = 0;
+        wind.canyonBoundU.clear(), wind.canyonBoundV.clear();
+        std::vector<char>().swap(wind.canyonWrittenU), std::vector<char>().swap(wind.canyonWrittenV);
+      }
+    } cap_state{*this};
+    canyonBoundU.clear(), canyonBoundV.clear();
+    canyonWrittenU.assign(u0.size(), 0), canyonWrittenV.assign(v0.size(), 0);
+    canyonPass = 1;
+    for (size_t i = 0; i < allBuildingsV.size(); i++) {
+      allBuildingsV[building_id[i]]->streetCanyon(this);
+      if (building_observer) building_observer("canyon",building_id[i]);
+    }
+    // Pass 2 reads the pass-1 field from u0/v0 and writes only canyonBoundU/V, so u0/v0 stay the
+    // pass-1 field until the candidates are applied below.
+    canyonPass = 2;
+    for (size_t i = 0; i < allBuildingsV.size(); i++)
+      allBuildingsV[building_id[i]]->streetCanyon(this);
+    for (const auto &[face, entry] : canyonBoundU) u0[face] = entry.second;
+    for (const auto &[face, entry] : canyonBoundV) v0[face] = entry.second;
+  } else if (parameterizations.streetCanyonFlag == 1) {
     qes::log::info() << "[QES-WINDS]\t Applying street canyon parameterization...\n";
     for (size_t i = 0; i < allBuildingsV.size(); i++) {
       allBuildingsV[building_id[i]]->streetCanyon(this);

@@ -36,6 +36,9 @@
 
 // These take care of the circular reference
 #include "WINDSGeneralData.h"
+#include "AlongStreetProfile.h"
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <initializer_list>
 
@@ -102,10 +105,23 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
   // Loop through to calculate projected location for each polygon node in rotated coordinates
   projectVertices();
 
-  const float cos_u = std::cos(upwind_dir);
-  const float sin_u = std::sin(upwind_dir);
+  const float cos_w = std::cos(upwind_dir);
+  const float sin_w = std::sin(upwind_dir);
   const float cos_angle_tol = std::cos(angle_tol);
   const bool exposed_faces = WGD->parameterizations.exposedFaces;
+  // along_street_profile=mw_cap_v1 with canyon_search=street_axis_v1 (WGD->canyonPass): pass 1 is the
+  // legacy canyon stage and marks the faces it writes; pass 2 searches each face along its own outward
+  // normal, from every face at most 90 degrees from the wind, as far as the wake length at normal
+  // incidence on that face, and caps the along-street part of the pass-1 field at the Wang / Maison
+  // profile (AlongStreetProfile.h); it writes nothing itself (see the bound branch below). The legacy
+  // search runs along the wind from faces strictly less than 90 degrees from it, as far as Lr.
+  const bool capped = WGD->parameterizations.alongStreetProfile == 2;
+  const bool bound_pass = capped && WGD->canyonPass == 2;
+  const bool axis_search = bound_pass;
+  const bool signed_along = WGD->parameterizations.alongStreetProjection == 1;
+  const bool mw_profile = bound_pass;
+  const bool mark_writes = capped && WGD->canyonPass == 1;
+  std::vector<float> axis_x, axis_y;// vertices in the frame of one face normal (street_axis_v1)
 
   // Loop over face of current building
   for (size_t id = 0; id < polygonVertices.size() - 1; id++) {
@@ -119,15 +135,47 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
     }
 
     // valid only if relative angle between back face of building and wind angle is (-0.5*pi;0.5*pi)
-    if(observe)event("face",{double(id),upwind_rel_dir[id],double(abs(upwind_rel_dir[id]) < 0.5 * M_PI - 0.0001),xi[id],yi[id],xi[id+1],yi[id+1]});
-    if (abs(upwind_rel_dir[id]) < 0.5 * M_PI - 0.0001) {
-      // Checking to see whether the face is perpendicular to the wind direction
-      if (abs(upwind_rel_dir[id]) > M_PI - tol || abs(upwind_rel_dir[id]) < tol) {
+    const bool eligible = axis_search ? abs(upwind_rel_dir[id]) <= 0.5 * M_PI + tol
+                                      : abs(upwind_rel_dir[id]) < 0.5 * M_PI - 0.0001;
+    if(observe)event("face",{double(id),upwind_rel_dir[id],double(eligible),xi[id],yi[id],xi[id+1],yi[id+1]});
+    if (eligible) {
+      // The search frame: x along the wind (legacy) or along this face's outward normal.
+      float cos_u = cos_w, sin_u = sin_w, reach = Lr;
+      const std::vector<float> *frame_x = &xi, *frame_y = &yi;
+      // A face within the legacy perpendicular tolerance of the wind keeps the wind frame: the two
+      // frames are the same there, and a rounding-level rotation would move search points that lie
+      // on cell faces into the next cell.
+      if (axis_search && !(abs(upwind_rel_dir[id]) < tol)) {
+        const float normal = atan2(polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly,
+                                   polygonVertices[id + 1].x_poly - polygonVertices[id].x_poly) + 0.5 * M_PI;
+        cos_u = std::cos(normal);
+        sin_u = std::sin(normal);
+        axis_x.resize(polygonVertices.size());
+        axis_y.resize(polygonVertices.size());
+        for (size_t v = 0; v < polygonVertices.size(); v++) {
+          const float vx = polygonVertices[v].x_poly - building_cent_x;
+          const float vy = polygonVertices[v].y_poly - building_cent_y;
+          axis_x[v] = vx * cos_u + vy * sin_u;
+          axis_y[v] = -vx * sin_u + vy * cos_u;
+        }
+        frame_x = &axis_x;
+        frame_y = &axis_y;
+        reach = normalWakeLength(WGD, cos_u, sin_u);
+      } else if (axis_search) {
+        reach = normalWakeLength(WGD, cos_u, sin_u);
+      }
+      const std::vector<float> &X = *frame_x, &Y = *frame_y;
+      if(observe && axis_search)event("axis_frame",{double(id),double(std::atan2(sin_u,cos_u)),double(reach)});
+      // Checking to see whether the face is perpendicular to the search direction
+      if (axis_search) {
         perpendicular_flag[id] = 1;
-        x_wall = xi[id];
+        x_wall = X[id];
+      } else if (abs(upwind_rel_dir[id]) > M_PI - tol || abs(upwind_rel_dir[id]) < tol) {
+        perpendicular_flag[id] = 1;
+        x_wall = X[id];
       }
       const float face_slope = (perpendicular_flag[id] == 0)
-                                 ? ((xi[id + 1] - xi[id]) / (yi[id + 1] - yi[id]))
+                                 ? ((X[id + 1] - X[id]) / (Y[id + 1] - Y[id]))
                                  : 0.0f;
       // Calculating perpendicula direction to each face (out-facing nomral)
       perpendicular_dir[id] = atan2(polygonVertices[id + 1].y_poly - polygonVertices[id].y_poly,
@@ -139,9 +187,9 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
         perpendicular_dir[id] -= 2.0 * M_PI;
       }
       // Loop through y locations along each face in rotated coordinates
-      for (auto y_id = 0; y_id <= 2 * ceil(abs(yi[id] - yi[id + 1]) / dxy); y_id++) {
+      for (auto y_id = 0; y_id <= 2 * ceil(abs(Y[id] - Y[id + 1]) / dxy); y_id++) {
         // y locations along each face in rotated coordinates
-        yc = MIN_S(yi[id], yi[id + 1]) + 0.5 * y_id * dxy;
+        yc = MIN_S(Y[id], Y[id + 1]) + 0.5 * y_id * dxy;
         const float yc_sin_u = yc * sin_u;
         const float yc_cos_u = yc * cos_u;
         // reset flag for every y-location along the face (if inside the canyon)
@@ -149,9 +197,9 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
 
         if (perpendicular_flag[id] == 0) {
           // x location of each yc point parallel to the face
-          x_wall = face_slope * (yc - yi[id]) + xi[id];
+          x_wall = face_slope * (yc - Y[id]) + X[id];
         } else {
-          x_wall = xi[id];
+          x_wall = X[id];
         }
 
         const float prewall_wx = (x_wall - dxy) * cos_u - yc_sin_u + building_cent_x;
@@ -195,10 +243,13 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
           reverse_flag = 0;
           x_id_min = -1;
           int observed_downstream=-1,observed_face=-1;
-          if(observe)event("search_begin",{double(id),double(y_id),double(k),Lr,x_wall,yc,double(top_flag)});
+          // Geometry of the matched facing wall for the bound's profile: the distance from the
+          // start of this search line to the facing face, along that face's normal, and the lower roof.
+          float facing_width = -1.f, facing_height = -1.f;
+          if(observe)event("search_begin",{double(id),double(y_id),double(k),reach,x_wall,yc,double(top_flag)});
 
           // (LoopX1) Loop through x locations along perpendicular direction of each face
-          for (auto x_id = 1; x_id <= 2 * ceil(Lr / dxy); x_id++) {
+          for (auto x_id = 1; x_id <= 2 * ceil(reach / dxy); x_id++) {
             // x locations along perpendicular direction of each face
             xc = 0.5 * x_id * dxy;
             // Finding i and j indices of the cell (xc, yc) located in
@@ -444,6 +495,10 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
                       } else {
                         found_face = true;
                         observed_face = int(j_id);
+                        const float start_x = x_wall * cos_u - yc_sin_u + building_cent_x;
+                        const float start_y = x_wall * sin_u + yc_cos_u + building_cent_y;
+                        facing_width = std::abs((start_x - x_ave) * cos_fn + (start_y - y_ave) * sin_fn);
+                        facing_height = std::min(height_eff, db->height_eff);
                         if(observe)event("face_match",{double(id),double(y_id),double(k),double(d_build),double(j_id),facenormal_dir,perpendicular_dir[id],double(reverse_flag),canyon_dir,cross_dir,along_dir,s});
                         break;// exit LoopDB
                       }
@@ -487,8 +542,25 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
 
           if (canyon_flag == 1 && s > 0.9 * dxy) {
             // along velocity adjusted for height (assuming log profile) (WILL NOT WORK OVER TERRAIN)
-            along_vel_mag = abs(velocity_mag * std::cos(canyon_dir - along_dir)) * log(WGD->domain.z[k] / WGD->z0) / log(WGD->domain.z[k_ref] / WGD->z0);
+            if (mw_profile) {
+              // The bound's profile (AlongStreetProfile.h): phi between the reference wind and the
+              // street axis; H the lower roof and W the wall-to-wall distance normal to the street, from
+              // the building geometry (the search's s spans fluid samples and depends on the grid).
+              // Without a matched facing face: the canyon top and s, no less than one grid spacing.
+              const double phi = std::acos(std::min(1.0, std::abs(double(std::cos(canyon_dir - along_dir)))));
+              const double H = facing_height > 0.f ? double(facing_height) : double(WGD->domain.z_face[k_ref]);
+              const double W = std::max(facing_width > 0.f ? double(facing_width) : double(s), double(dxy));
+              const double profile = along_street_profile::factor(WGD->domain.z[k], H, W, phi, WGD->z0);
+              along_vel_mag = abs(velocity_mag * std::cos(canyon_dir - along_dir)) * profile;
+              if(observe)event("profile",{double(id),double(y_id),double(k),double(WGD->domain.z[k]),H,W,phi,profile,double(facing_width > 0.f)});
+            } else {
+              along_vel_mag = abs(velocity_mag * std::cos(canyon_dir - along_dir)) * log(WGD->domain.z[k] / WGD->z0) / log(WGD->domain.z[k_ref] / WGD->z0);
+            }
             cross_vel_mag = abs(velocity_mag * std::cos(canyon_dir - cross_dir));
+            // along_street_projection=signed: f (U.t) t. The legacy abs() takes the magnitude of
+            // a quantity that is always -|sin|, so the legacy tangent always points against U.t.
+            if (signed_along)
+              along_vel_mag = std::copysign(along_vel_mag, std::cos(canyon_dir - along_dir));
             const float cos_along = std::cos(along_dir);
             const float sin_along = std::sin(along_dir);
             const float cos_cross = std::cos(cross_dir);
@@ -499,6 +571,24 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
             const float cross_v = cross_vel_mag * sin_cross;
             const float inv_s = 1.0f / s;
             if(observe)event("qualified",{double(id),double(y_id),double(k),s,double(x_id_min),double(x_id_max),double(k_ref),double(reverse_flag),velocity_mag,canyon_dir,cross_dir,along_dir,along_vel_mag,cross_vel_mag});
+            // Bound pass: on a horizontal face the pass-1 field (u0/v0, which pass 2 never writes) is split
+            // into a part along the street axis t and the rest; |a| is capped at the profile speed
+            // B = along_vel_mag and the rest kept. The transverse component is the mean of the four neighbouring faces. Faces written by
+            // pass 1 are left alone; of several candidates for one face the smallest |a'| is kept.
+            const auto bound = [&](long face, int axis, float own, float other, int x_id_obs, int fi, int fj) {
+              const bool legacy = (axis == 0 ? WGD->canyonWrittenU : WGD->canyonWrittenV)[face];
+              const float u = axis == 0 ? own : other, v = axis == 0 ? other : own;
+              const float a = u * cos_along + v * sin_along;
+              const float B = std::abs(along_vel_mag);
+              const float a_new = std::copysign(std::min(std::abs(a), B), a);
+              const float value = own + (a_new - a) * (axis == 0 ? cos_along : sin_along);
+              if(observe)event("bound",{double(id),double(y_id),double(k),double(face),double(axis),own,value,a,B,double(legacy),double(x_id_obs),other,double(fi),double(fj)});
+              if (legacy) return;
+              auto &candidates = axis == 0 ? WGD->canyonBoundU : WGD->canyonBoundV;
+              const auto entry = std::make_pair(std::abs(a_new), value);
+              const auto [it, inserted] = candidates.emplace(face, entry);
+              if (!inserted && entry < it->second) it->second = entry;
+            };
             for (auto x_id = x_id_min; x_id <= x_id_max + 2; x_id++) {
               xc = 0.5 * x_id * dxy;
               const float wx_base = (xc + x_wall) * cos_u - yc_sin_u + building_cent_x;
@@ -515,13 +605,20 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               y_u = -x_p * sin_u + y_p * cos_u;
 
               if (perpendicular_flag[id] == 0) {
-                x_wall_u = face_slope * (y_u - yi[id]) + xi[id];
+                x_wall_u = face_slope * (y_u - Y[id]) + X[id];
               } else {
-                x_wall_u = xi[id];
+                x_wall_u = X[id];
               }
               x_pos = x_u - x_wall_u;
-              if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
+              if (bound_pass && x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i_u, j, k);
+                const auto &V = WGD->v0;
+                const float v_mean = 0.25f * (V[WGD->domain.face(i_u - 1, j, k)] + V[WGD->domain.face(i_u, j, k)]
+                                              + V[WGD->domain.face(i_u - 1, j + 1, k)] + V[WGD->domain.face(i_u, j + 1, k)]);
+                bound(icell_face, 0, WGD->u0[icell_face], v_mean, x_id, i_u, j);
+              } else if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
+                icell_face = WGD->domain.face(i_u, j, k);
+                if (mark_writes) WGD->canyonWrittenU[icell_face] = 1;
                 const float observed_before=observe?WGD->u0[icell_face]:0.f;
                 const float x_norm = x_pos * inv_s;
                 WGD->u0[icell_face] = along_u + (4.0f * x_norm * (1.0f - x_norm)) * cross_u;
@@ -538,13 +635,20 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               y_v = -x_p * sin_u + y_p * cos_u;
 
               if (perpendicular_flag[id] == 0) {
-                x_wall_v = face_slope * (y_v - yi[id]) + xi[id];
+                x_wall_v = face_slope * (y_v - Y[id]) + X[id];
               } else {
-                x_wall_v = xi[id];
+                x_wall_v = X[id];
               }
               x_pos = x_v - x_wall_v;
-              if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
+              if (bound_pass && x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
                 icell_face = WGD->domain.face(i, j_v, k);
+                const auto &U = WGD->u0;
+                const float u_mean = 0.25f * (U[WGD->domain.face(i, j_v - 1, k)] + U[WGD->domain.face(i + 1, j_v - 1, k)]
+                                              + U[WGD->domain.face(i, j_v, k)] + U[WGD->domain.face(i + 1, j_v, k)]);
+                bound(icell_face, 1, WGD->v0[icell_face], u_mean, x_id, i, j_v);
+              } else if (x_pos > -0.5 * dxy && x_pos <= s + 0.5 * dxy) {
+                icell_face = WGD->domain.face(i, j_v, k);
+                if (mark_writes) WGD->canyonWrittenV[icell_face] = 1;
                 const float observed_before=observe?WGD->v0[icell_face]:0.f;
                 const float x_norm = x_pos * inv_s;
                 WGD->v0[icell_face] = along_v + (4.0f * x_norm * (1.0f - x_norm)) * cross_v;
@@ -554,15 +658,16 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               // end of v-velocity parameterization
 
               /* w-velocity parameterization (face) and cellflag (cell) */
+              if (bound_pass) continue;// the bound pass writes no w and no flag
               x_p = (i + 0.5) * dx - building_cent_x;
               y_p = (j + 0.5) * dy - building_cent_y;
               x_w = x_p * cos_u + y_p * sin_u;
               y_w = -x_p * sin_u + y_p * cos_u;
 
               if (perpendicular_flag[id] == 0) {
-                x_wall_w = face_slope * (y_w - yi[id]) + xi[id];
+                x_wall_w = face_slope * (y_w - Y[id]) + X[id];
               } else {
-                x_wall_w = xi[id];
+                x_wall_w = X[id];
               }
               x_pos = x_w - x_wall_w;
 

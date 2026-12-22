@@ -36,7 +36,11 @@ struct ModelSettings {
   double edge_diffusion_floor = 0.0; // Lower bound on that sigma, in cells.
   bool edge_diffusion_keep_far_wake = false;
   bool district_background = false; // Slow the initial field inside dense districts (lambda_f band).
-  bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width. // No across-wind spread inside the code-2 far wake (flag 5).
+  bool canyon_end_fade = false; // Fade the street canyon at its open ends over its own half-width.
+  int along_street_projection = 0; // 0 legacy, 1 signed.
+  int canyon_search = 0; // 0 legacy, 1 street_axis_v1 (the bound's search; only with along_street_profile 2).
+  int along_street_profile = 0; // 0 legacy, 2 mw_cap_v1 (codes as on the development branch).
+  int lee_cavity = 0; // 0 legacy (reversed wind), 2 reflected_gated_v1 (wind reflected in lee faces > 22.5 deg from the wind).
 };
 
 struct WindCondition {

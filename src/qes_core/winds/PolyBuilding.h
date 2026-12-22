@@ -202,6 +202,10 @@ public:
   /** Clamped aspect ratios and cavity length Lr for one wake height (Fackrell 1984; tall form when H/L >= 2). */
   void wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag);
 
+  /** Wake length Lr for wind along the outward normal (cos_n, sin_n) of one face, from the
+   *  footprint in that frame and height_eff (canyon_search=street_axis_v1). Changes no member. */
+  float normalWakeLength(WINDSGeneralData *WGD, float cos_n, float sin_n) const;
+
   /**
    * Cavity and far-wake loop of polygonWake, after prepareWake. With
    * spreading=true (wake code 3) it writes the cavity only, records the faces

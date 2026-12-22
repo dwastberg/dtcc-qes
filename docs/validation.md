@@ -53,13 +53,49 @@ releases:
 | [Tall-building zone](tall-buildings.md) | `tall_buildings=1` | buildings much taller than their neighbours |
 | [Edge diffusion](edge-diffusion.md) | `edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True` | the zone edges of every building |
 | [District background](district-background.md) | `district_background=True` | frontal area index above 0.2 |
+| Gated lee cavity | `lee_cavity="reflected_gated_v1"` | lee faces turned more than 22.5° from the wind |
+| Signed street tangent with the along-street bound | `along_street_projection="signed"`, `canyon_search="street_axis_v1"`, `along_street_profile="mw_cap_v1"` | street canyons the canyon searches find (needs `street_canyon=1`, no `canyon_end_fade`) |
 | 8 m turbulence gradient | `Turbulence(horizontal_gradient="fixed_8m")` | walls within the 8 m span |
 
 The parameterization settings resolve to the package with `wake=2` (the default) and to off with any other
 wake code or with `wake_blend`: the package was validated with the code-2 wake only. Setting
-`tall_buildings=0, edge_diffusion=0, district_background=False` and `horizontal_gradient="local"` gives the
-model of earlier releases. `run_full_validation.py` runs the package by default; `--reference-model` runs
-the earlier model.
+`tall_buildings=0, edge_diffusion=0, district_background=False, lee_cavity="legacy",
+along_street_projection="legacy", canyon_search="legacy", along_street_profile="legacy"` and
+`horizontal_gradient="local"` gives the model of earlier releases. `run_full_validation.py` runs the package by
+default; `--reference-model` runs the earlier model.
+
+The gated lee cavity and the street settings joined the package later (2026-12-22) under a separate rule:
+they change the direction of the flow more than its speed, so they needed a direction benefit against dtcc-sim
+and no harm on AIJ, but no AIJ speed benefit.
+
+**Gated lee cavity**, against the package before it:
+
+- **dtcc-sim, held out** (five cases, two meshes each): pooled cavity-point p90 direction error 175° → 118°,
+  clean-face median 149° → 15°, robustly better in every case; no case worse overall or in the weakly oblique
+  and taller-neighbour strata.
+- **AIJ** (A–E at 2 m and 1 m, all 16 E directions): no harm on any gated row, held-out A, B and C included;
+  no benefit. A, B and the Case D split fibre at 0° are bitwise unchanged; cost is unchanged.
+- **Accepted cost: Case D at 45°.** R falls from 0.57 to 0.46 (flagged, inside the margins). The loss is
+  spread over four groups of probes: beside the 100 m tower (where dtcc-sim also shows the reflection to be
+  wrong), the rear corners of square blocks at exactly 45° (where the two lee faces' reflected flows meet),
+  two clean-face probes, and the solve's spread beyond the cavity.
+
+**Signed street tangent with the along-street bound**, against the package with the gated cavity:
+
+- **AIJ** (A–E at 2 m and 1 m, all 16 E directions): no harm at either spacing; A and B unchanged.
+  Development benefit Δq +0.001 [−0.010, +0.012] at 2 m and −0.004 [−0.015, +0.007] at 1 m, so no benefit.
+  Case D at 0° improves (hits 30 → 34, R 0.64 → 0.69) and its narrow streets slow toward the measurement
+  (0.65 → 0.51 U_H, measured 0.32). Held-out C-2H |bias| improves per direction (−0.030); on the pooled view
+  it is +0.038, a cancellation artefact between angles, referred.
+- **dtcc-sim, direction** (development cases): on 8 cases the signed tangent is robustly better in 264 cells
+  and worse in 1; on the demo case the street gaps go from 56° to 26° mean direction error at 1.75 m
+  (opposing flow, more than 90°, from 50 % to 8 % of cells at 10 m), and the p90 over the plane from
+  63/53/39° to 47/31/30° at 1.75/5/10 m. The held-out dtcc-sim cases have not been scored for it.
+- **Accepted costs.** Case D at 45° loses more correlation: R 0.46 → 0.39 (0.57 before the gated cavity), hits
+  28 → 25 at 2 m and 26 → 23 at 1 m, while its narrow streets move toward the measurement (0.13 → 0.40 U_H,
+  measured 0.34). Where a gap is detected as a canyon the canyon overwrites the gated cavity, which on the
+  demo case gives back the cavity's gain in one gap (10 m: 33° → 40°). Speeds in the demo's street gaps,
+  already above dtcc-sim, rise by 0.10–0.16 m/s. Run time +3–4 %.
 
 Results (thermistor rows through √(|U|² + floor); turbulence rows √(|U|² + 2k)):
 

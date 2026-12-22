@@ -34,10 +34,18 @@
  */
 
 #include "PolyBuilding.h"
+#include <algorithm>
 
 // These take care of the circular reference
 #include "WINDSGeneralData.h"
 
+namespace {
+// lee_cavity=reflected_gated_v1: the declared weak-obliquity boundary of the validation strata, and the
+// tolerance that keeps a face on the boundary legacy. Not parameters.
+constexpr double kLeeCavityGateDeg = 22.5;
+constexpr double kLeeCavityGateTolDeg = 0.01;
+constexpr double kLeeCavityGateRad = (kLeeCavityGateDeg + kLeeCavityGateTolDeg) * M_PI / 180.0;
+}// namespace
 
 /**
  *
@@ -60,34 +68,72 @@ void PolyBuilding::polygonWake(WINDSGeneralData *WGD, int building_id)
     applyWake(WGD, building_id, wake);
 }
 
-void PolyBuilding::wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag)
-{
-  L_over_H = length_eff / wake_height;// Length over height
-  W_over_H = width_eff / wake_height;// Width over height
-  H_over_L = wake_height / length_eff;
+namespace {
+struct WakeLength {
+  float L_over_H, W_over_H, H_over_L, Lr;
+};
 
-  if (H_over_L >= 2.0 && WGD->parameterizations.highRiseFlag == 1) {
+// Clamped aspect ratios and cavity length (Fackrell 1984; tall form when tall_flag is set).
+WakeLength fackrellLength(float length_eff, float width_eff, float wake_height, int high_rise_flag, int &tall_flag)
+{
+  WakeLength w;
+  w.L_over_H = length_eff / wake_height;// Length over height
+  w.W_over_H = width_eff / wake_height;// Width over height
+  w.H_over_L = wake_height / length_eff;
+
+  if (w.H_over_L >= 2.0 && high_rise_flag == 1) {
     tall_flag = 1;
   }
 
   // Checking bounds of length over height and width over height
-  if (L_over_H > 3.0) {
-    L_over_H = 3.0;
+  if (w.L_over_H > 3.0) {
+    w.L_over_H = 3.0;
   }
-  if (L_over_H < 0.3) {
-    L_over_H = 0.3;
+  if (w.L_over_H < 0.3) {
+    w.L_over_H = 0.3;
   }
-  if (W_over_H > 10.0) {
-    W_over_H = 10.0;
+  if (w.W_over_H > 10.0) {
+    w.W_over_H = 10.0;
   }
 
   // If the building is not tall enough
   if (tall_flag == 0) {
     // Calculating length of the downwind wake based on Fackrell (1984) formulation
-    Lr = 1.8 * wake_height * W_over_H / (pow(L_over_H, 0.3) * (1 + 0.24 * W_over_H));
+    w.Lr = 1.8 * wake_height * w.W_over_H / (pow(w.L_over_H, 0.3) * (1 + 0.24 * w.W_over_H));
   } else {// New tall building parameterization
-    Lr = 2.34 * wake_height * W_over_H / (pow(L_over_H, -1.37) * (-0.27 + 1.86 * W_over_H));
+    w.Lr = 2.34 * wake_height * w.W_over_H / (pow(w.L_over_H, -1.37) * (-0.27 + 1.86 * w.W_over_H));
   }
+  return w;
+}
+}// namespace
+
+void PolyBuilding::wakeLength(WINDSGeneralData *WGD, float wake_height, int &tall_flag)
+{
+  const WakeLength w = fackrellLength(length_eff, width_eff, wake_height, WGD->parameterizations.highRiseFlag, tall_flag);
+  L_over_H = w.L_over_H;
+  W_over_H = w.W_over_H;
+  H_over_L = w.H_over_L;
+  Lr = w.Lr;
+}
+
+float PolyBuilding::normalWakeLength(WINDSGeneralData *WGD, float cos_n, float sin_n) const
+{
+  // The footprint in the frame of the normal, measured as prepareWake measures it in the wind frame.
+  float x_min = 0, x_max = 0, y_min = 0, y_max = 0;
+  for (size_t id = 0; id < polygonVertices.size() - 1; id++) {
+    if (!isFace(id)) continue;
+    const float vx = polygonVertices[id].x_poly - building_cent_x;
+    const float vy = polygonVertices[id].y_poly - building_cent_y;
+    const float x = vx * cos_n + vy * sin_n;
+    const float y = -vx * sin_n + vy * cos_n;
+    x_min = std::min(x_min, x);
+    x_max = std::max(x_max, x);
+    y_min = std::min(y_min, y);
+    y_max = std::max(y_max, y);
+  }
+  int tall_flag = 0;
+  return fackrellLength(polygon_area / (y_max - y_min), polygon_area / (x_max - x_min), height_eff,
+                        WGD->parameterizations.highRiseFlag, tall_flag).Lr;
 }
 
 void PolyBuilding::prepareWake(WINDSGeneralData *WGD, WakePreamble &wake)
@@ -456,6 +502,16 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
         const float yi_id = yi[id];
         const float yi_next = yi[id + 1];
         const float Lr_id = Lr_node[id];
+        // lee_cavity=reflected_gated_v1: on faces turned more than 22.5 degrees from the wind, |upwind_rel_dir|,
+        // plus 0.01 degrees so that a face on the boundary (a grid-aligned face under the 16 directions) keeps
+        // the legacy expression whatever the rounding, the cavity carries the incident wind reflected in this
+        // face, U - 2 (U.n) n = -(U.n) n + (U.t) t, instead of -U. With alpha the world angle of the face's
+        // outward normal, the reflection is [[-cos 2a, -sin 2a], [-sin 2a, cos 2a]] U. Same speed as -U.
+        const bool reflect = WGD->parameterizations.leeCavity == 2
+                             && std::abs(static_cast<double>(upwind_rel_dir[id])) > kLeeCavityGateRad;
+        const double alpha2 = 2.0 * (static_cast<double>(upwind_dir) + upwind_rel_dir[id]);
+        const double cavity_u = reflect ? -std::cos(alpha2) * u0_h - std::sin(alpha2) * v0_h : 0.0;
+        const double cavity_v = reflect ? -std::sin(alpha2) * u0_h + std::cos(alpha2) * v0_h : 0.0;
 
         const int y_id_max = 2 * static_cast<int>(std::ceil(std::abs(yi_id - yi_next) * inv_dxy));
         for (int y_id = 0; y_id <= y_id_max; y_id++) {
@@ -597,14 +653,17 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
                     } else {
                       if (spreading) WGD->wakeCavity[icell_face] |= 1;
                       const double t_cav = 1.0 - xu / (cavity_factor * dn_u);
-                      WGD->u0[icell_face] = static_cast<float>(-u0_h * MIN_S(t_cav * t_cav, 1.0)
+                      // Legacy expression kept literally (bitwise identical); the tall-form w reads it in both settings.
+                      const float legacy_u = static_cast<float>(-u0_h * MIN_S(t_cav * t_cav, 1.0)
                                             * MIN_S(std::sqrt(1.0 - std::abs(yu * inv_y_norm)), 1.0));
+                      WGD->u0[icell_face] = reflect ? static_cast<float>(cavity_u * MIN_S(t_cav * t_cav, 1.0)
+                                            * MIN_S(std::sqrt(1.0 - std::abs(yu * inv_y_norm)), 1.0)) : legacy_u;
                       if (tall_flag == 1 && xu <= (dn_u * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = static_cast<float>(-z_w_factor * WGD->u0[icell_face]);
+                        WGD->w0[icell_face] = static_cast<float>(-z_w_factor * legacy_u);
                       } else if (tall_flag == 1 && xu > (dn_u * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = static_cast<float>(z_w_factor * WGD->u0[icell_face]);
+                        WGD->w0[icell_face] = static_cast<float>(z_w_factor * legacy_u);
                       } else if (tall_flag == 1 && z_build < z_s) {
-                        WGD->w0[icell_face] = static_cast<float>(-2.0 * z_w_factor * WGD->u0[icell_face]);
+                        WGD->w0[icell_face] = static_cast<float>(-2.0 * z_w_factor * legacy_u);
                       } else {
                         WGD->w0[icell_face] = 0.0f;
                       }
@@ -661,14 +720,16 @@ void PolyBuilding::applyWake(WINDSGeneralData *WGD, int building_id, const WakeP
                     } else {
                       if (spreading) WGD->wakeCavity[icell_face] |= 2;
                       const double t_cav = 1.0 - xv / (cavity_factor * dn_v);
-                      WGD->v0[icell_face] = static_cast<float>(-v0_h * MIN_S(t_cav * t_cav, 1.0)
+                      const float legacy_v = static_cast<float>(-v0_h * MIN_S(t_cav * t_cav, 1.0)
                                             * MIN_S(std::sqrt(1.0 - std::abs(yv * inv_y_norm)), 1.0));
+                      WGD->v0[icell_face] = reflect ? static_cast<float>(cavity_v * MIN_S(t_cav * t_cav, 1.0)
+                                            * MIN_S(std::sqrt(1.0 - std::abs(yv * inv_y_norm)), 1.0)) : legacy_v;
                       if (tall_flag == 1 && xv <= (dn_v * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-z_w_factor * legacy_v), WGD->w0[icell_face]);
                       } else if (tall_flag == 1 && xv > (dn_v * 0.5f) && z_build >= z_s) {
-                        WGD->w0[icell_face] = MIN_S(static_cast<float>(z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                        WGD->w0[icell_face] = MIN_S(static_cast<float>(z_w_factor * legacy_v), WGD->w0[icell_face]);
                       } else if (tall_flag == 1 && z_build < z_s) {
-                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-2.0 * z_w_factor * WGD->v0[icell_face]), WGD->w0[icell_face]);
+                        WGD->w0[icell_face] = MAX_S(static_cast<float>(-2.0 * z_w_factor * legacy_v), WGD->w0[icell_face]);
                       } else {
                         WGD->w0[icell_face] = 0.0f;
                       }
