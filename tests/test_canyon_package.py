@@ -16,7 +16,16 @@ FIXTURE = Path(__file__).parent / "fixtures" / "reference" / "canyon_package"
 PROVENANCE = json.loads((FIXTURE / "street_2m.json").read_text())
 REFERENCE = np.load(FIXTURE / "street_2m.npz")
 COMBINATIONS = [tuple(v) for v in PROVENANCE["combinations"].values()]  # (along_street_projection, canyon_vortex)
-PACKAGE = wind.Parameterizations(canyon_vortex="closed_loop_v1", along_street_projection="signed")
+LEGACY_CANYON = dict(along_street_projection="legacy", canyon_search="legacy", along_street_profile="legacy")
+
+
+def legacy_canyon(**changes):
+    """The default package with the legacy street canyon, plus the given changes: the canyon settings joined
+    the default package after these tests were written, so each test states every canyon setting it uses."""
+    return wind.Parameterizations(**(LEGACY_CANYON | changes))
+
+
+PACKAGE = legacy_canyon(canyon_vortex="closed_loop_v1", along_street_projection="signed")
 
 
 def street(angle):
@@ -56,7 +65,10 @@ def window(result):
 
 
 def solve(angle, along, vortex):
-    model, profile = prepare(angle, wind.Parameterizations(canyon_vortex=vortex, along_street_projection=along))
+    # The prototype predates the lee cavity setting, so the fixtures carry the legacy cavity; at 30 degrees the
+    # default gated cavity would reflect the street walls' lee cavities.
+    model, profile = prepare(angle, legacy_canyon(canyon_vortex=vortex, along_street_projection=along,
+                                                           lee_cavity="legacy"))
     with model:
         return model.run(profile)
 
@@ -71,7 +83,7 @@ def solve(angle, along, vortex):
 ])
 def test_invalid(changes, match):
     with pytest.raises(ValueError, match=match):
-        wind.Parameterizations(**changes)
+        legacy_canyon(**changes)
 
 
 @pytest.mark.parametrize("field, value, match", [
@@ -79,17 +91,18 @@ def test_invalid(changes, match):
     ("street_canyon", 0, "require street_canyon=1"),
 ])
 def test_native_rejects_with_the_same_message(field, value, match):
-    settings = wind.Parameterizations(canyon_vortex="closed_loop_v1", along_street_projection="signed")
+    settings = legacy_canyon(canyon_vortex="closed_loop_v1", along_street_projection="signed")
     object.__setattr__(settings, field, value)  # bypass the Python check
     with pytest.raises(ValueError, match=match):
         wind.run(single(), speed=5, direction=270, **SINGLE, parameterizations=settings)
 
 
 def test_defaults_and_old_payloads_are_legacy():
-    assert wind.Parameterizations().canyon_vortex == wind.Parameterizations().along_street_projection == "legacy"
-    payload = wind.Parameterizations().to_dict()
+    default = wind.Parameterizations()
+    assert (default.canyon_vortex, default.along_street_projection) == ("legacy", "signed")
+    payload = legacy_canyon().to_dict()
     del payload["canyon_vortex"], payload["along_street_projection"]
-    assert wind.Parameterizations.from_dict(payload) == wind.Parameterizations()
+    assert wind.Parameterizations.from_dict(payload) == legacy_canyon()
     assert wind.Parameterizations.from_dict(PACKAGE.to_dict()) == PACKAGE
 
 
@@ -142,14 +155,14 @@ def mirror_error(parameterizations):
 def test_mirrored_winds_give_mirrored_fields():
     """The legacy canyon search is not exactly mirror-symmetric (0.46 m/s at a street end below the
     roof, from its rounding); the package must be no less symmetric, and symmetric almost everywhere."""
-    legacy = mirror_error(wind.Parameterizations())
+    legacy = mirror_error(legacy_canyon())
     package = mirror_error(PACKAGE)
     assert package.max() <= legacy.max()
     assert np.quantile(package, 0.99) < 5e-3
 
 
 def test_flags_are_unchanged_and_runs_do_not_carry_over():
-    legacy, profile = prepare(30.0, wind.Parameterizations())
+    legacy, profile = prepare(30.0, legacy_canyon())
     with legacy:
         flags = np.asarray(legacy.run(profile).cell_flags)
     model, profile = prepare(30.0, PACKAGE)
@@ -211,7 +224,7 @@ def test_solver_lifecycle():
 
 
 # Phase 5: canyon_search=street_axis_v1 and along_street_profile=mw_v1 (docs/SKEWED_VORTEX_PLAN.md, phase 5).
-PHASE5 = wind.Parameterizations(canyon_search="street_axis_v1", along_street_profile="mw_v1")
+PHASE5 = legacy_canyon(canyon_search="street_axis_v1", along_street_profile="mw_v1")
 GAP = dict(x=(112.0, 128.0), y=(80.0, 160.0))  # inside the 20 m gap, away from the street ends
 
 
@@ -243,21 +256,22 @@ def gap_cells(result, below):
 ])
 def test_phase5_invalid(changes, match):
     with pytest.raises(ValueError, match=match):
-        wind.Parameterizations(**changes)
+        legacy_canyon(**changes)
 
 
 def test_phase5_native_rejects_with_the_same_message():
-    settings = wind.Parameterizations(canyon_search="street_axis_v1", along_street_profile="mw_v1")
+    settings = legacy_canyon(canyon_search="street_axis_v1", along_street_profile="mw_v1")
     object.__setattr__(settings, "canyon_end_fade", True)  # bypass the Python check
     with pytest.raises(ValueError, match="canyon_search and along_street_profile cannot be combined with canyon_end_fade"):
         wind.run(single(), speed=5, direction=270, **SINGLE, parameterizations=settings)
 
 
 def test_phase5_defaults_payloads_and_metadata():
-    assert wind.Parameterizations().canyon_search == wind.Parameterizations().along_street_profile == "legacy"
-    payload = wind.Parameterizations().to_dict()
+    default = wind.Parameterizations()
+    assert (default.canyon_search, default.along_street_profile) == ("street_axis_v1", "mw_cap_v1")
+    payload = legacy_canyon().to_dict()
     del payload["canyon_search"], payload["along_street_profile"]
-    assert wind.Parameterizations.from_dict(payload) == wind.Parameterizations()
+    assert wind.Parameterizations.from_dict(payload) == legacy_canyon()
     assert wind.Parameterizations.from_dict(PHASE5.to_dict()) == PHASE5
     model = street_from(270.0, PHASE5).metadata["model"]["parameterizations"]
     assert (model["canyon_search"], model["along_street_profile"]) == ("street_axis_v1", "mw_v1")
@@ -266,16 +280,16 @@ def test_phase5_defaults_payloads_and_metadata():
 def test_axis_search_is_the_legacy_search_with_the_wind_normal_to_the_street():
     """The declared identity: same canyon flags, velocities equal to float rounding (street_axis_v1
     implies the signed tangent, so it is compared with the legacy search and the signed tangent)."""
-    legacy = street_from(270.0, wind.Parameterizations(along_street_projection="signed"))
-    axis = street_from(270.0, wind.Parameterizations(canyon_search="street_axis_v1"))
+    legacy = street_from(270.0, legacy_canyon(along_street_projection="signed"))
+    axis = street_from(270.0, legacy_canyon(canyon_search="street_axis_v1"))
     assert np.array_equal(np.asarray(legacy.cell_flags), np.asarray(axis.cell_flags))
     np.testing.assert_allclose(np.asarray(axis.velocity), np.asarray(legacy.velocity), rtol=0, atol=1e-4)
 
 
 def test_axis_search_finds_the_street_parallel_to_the_wind():
     below_roof = 16.0
-    legacy = street_from(180.0, wind.Parameterizations())
-    axis = street_from(180.0, wind.Parameterizations(canyon_search="street_axis_v1"))
+    legacy = street_from(180.0, legacy_canyon())
+    axis = street_from(180.0, legacy_canyon(canyon_search="street_axis_v1"))
     assert not (np.asarray(legacy.cell_flags)[gap_cells(legacy, below_roof)] == 6).any()
     canyon = np.asarray(axis.cell_flags)[gap_cells(axis, below_roof)] == 6
     # The middle of the street is all canyon; the sidewall model, applied after the canyon, keeps the
@@ -286,7 +300,7 @@ def test_axis_search_finds_the_street_parallel_to_the_wind():
 def test_profile_slows_the_street_parallel_to_the_wind():
     """With the wind along the street (phi = 0) the Wang / Maison profile writes less along-street speed
     near the ground than the log profile; the flow keeps the wind's direction (+y for wind from 180)."""
-    log = street_from(180.0, wind.Parameterizations(canyon_search="street_axis_v1"))
+    log = street_from(180.0, legacy_canyon(canyon_search="street_axis_v1"))
     mw = street_from(180.0, PHASE5)
     v_log = np.asarray(log.velocity)[..., 1][gap_cells(log, 3.0)]
     v_mw = np.asarray(mw.velocity)[..., 1][gap_cells(mw, 3.0)]
@@ -294,11 +308,11 @@ def test_profile_slows_the_street_parallel_to_the_wind():
     assert v_mw.mean() < 0.9 * v_log.mean()
 
 
-BOUND = wind.Parameterizations(canyon_search="street_axis_v1", along_street_profile="mw_cap_v1")
+BOUND = legacy_canyon(canyon_search="street_axis_v1", along_street_profile="mw_cap_v1")
 
 
 def test_bound_native_rejects_without_the_axis_search():
-    settings = wind.Parameterizations(along_street_profile="mw_v1")
+    settings = legacy_canyon(along_street_profile="mw_v1")
     object.__setattr__(settings, "along_street_profile", "mw_cap_v1")  # bypass the Python check
     with pytest.raises(ValueError, match="along_street_profile=mw_cap_v1 requires canyon_search=street_axis_v1"):
         wind.run(single(), speed=5, direction=270, **SINGLE, parameterizations=settings)
@@ -306,7 +320,7 @@ def test_bound_native_rejects_without_the_axis_search():
 
 def test_bound_is_production_with_the_wind_normal_to_the_street():
     """Phase 5b: production's canyon stage runs unchanged and the bound pass finds nothing else to cap."""
-    production = street_from(270.0, wind.Parameterizations())
+    production = street_from(270.0, legacy_canyon())
     bound = street_from(270.0, BOUND)
     assert np.array_equal(np.asarray(production.cell_flags), np.asarray(bound.cell_flags))
     assert np.array_equal(np.asarray(production.velocity), np.asarray(bound.velocity))
@@ -315,7 +329,7 @@ def test_bound_is_production_with_the_wind_normal_to_the_street():
 def test_bound_slows_the_street_parallel_to_the_wind_and_keeps_the_flags():
     """With the wind along the street, production's along-street flow exceeds the profile everywhere in
     the gap, so the cap writes the phase 5 value there; the flags stay production's."""
-    production = street_from(180.0, wind.Parameterizations())
+    production = street_from(180.0, legacy_canyon())
     phase5 = street_from(180.0, PHASE5)
     bound = street_from(180.0, BOUND)
     assert np.array_equal(np.asarray(production.cell_flags), np.asarray(bound.cell_flags))
@@ -358,12 +372,12 @@ def test_bound_failure_does_not_leak_into_the_next_condition():
     np.testing.assert_array_equal(after["velocity"], fresh["velocity"])
 
 
-SIGNED_BOUND = wind.Parameterizations(along_street_projection="signed", canyon_search="street_axis_v1",
+SIGNED_BOUND = legacy_canyon(along_street_projection="signed", canyon_search="street_axis_v1",
                                       along_street_profile="mw_cap_v1")
 
 
 @pytest.mark.parametrize("direction, alone", [
-    (270.0, wind.Parameterizations(along_street_projection="signed")),  # the bound finds nothing to cap
+    (270.0, legacy_canyon(along_street_projection="signed")),  # the bound finds nothing to cap
     (180.0, BOUND),  # no legacy canyon for the signed tangent to act on
 ])
 def test_signed_bound_reduces_to_one_part(direction, alone):
@@ -373,3 +387,10 @@ def test_signed_bound_reduces_to_one_part(direction, alone):
     single_part = street_from(direction, alone)
     assert np.array_equal(np.asarray(combined.cell_flags), np.asarray(single_part.cell_flags))
     assert np.array_equal(np.asarray(combined.velocity), np.asarray(single_part.velocity))
+
+
+def test_the_default_is_the_validated_signed_bound():
+    """CANYON_CAVITY_OPTIONS.md option 5: the default package carries the signed tangent with the bound
+    (and the gated lee cavity), as run on AIJ in the combo campaign."""
+    assert wind.Parameterizations() == SIGNED_BOUND
+    assert SIGNED_BOUND.lee_cavity == "reflected_gated_v1"

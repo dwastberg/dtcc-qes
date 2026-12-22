@@ -12,6 +12,7 @@ import pytest
 from dtcc_qes import wind
 from fixtures.wake import SINGLE, single
 
+LEGACY = wind.Parameterizations(lee_cavity="legacy")  # the default package with the legacy cavity
 REFLECTED = wind.Parameterizations(lee_cavity="reflected_v1")
 GATED = wind.Parameterizations(lee_cavity="reflected_gated_v1")
 TRACE_BOUNDS = (0, 0, 0, 200, 200, 80)  # the read-only trace needs turbulence, which needs a taller domain
@@ -82,10 +83,14 @@ def test_native_rejects_with_the_same_message(name):
 
 
 def test_defaults_old_payloads_and_metadata():
-    assert wind.Parameterizations().lee_cavity == "legacy"
+    # The gated cavity is part of the default package (plan phase 5): wake=2 resolves to it, other wake codes
+    # and wake_blend to legacy, and a payload from before the setting reads as legacy.
+    assert wind.Parameterizations().lee_cavity == "reflected_gated_v1"
+    for changes in (dict(wake=1), dict(wake=3), dict(wake_blend=0.072, edge_diffusion=0)):
+        assert wind.Parameterizations(**changes).lee_cavity == "legacy"
     payload = wind.Parameterizations().to_dict()
     del payload["lee_cavity"]
-    assert wind.Parameterizations.from_dict(payload) == wind.Parameterizations()
+    assert wind.Parameterizations.from_dict(payload) == LEGACY
     assert wind.Parameterizations.from_dict(REFLECTED.to_dict()) == REFLECTED
     result = run(240.0, REFLECTED)
     assert result.metadata["model"]["lee_cavity"] == 1
@@ -96,14 +101,13 @@ def test_defaults_old_payloads_and_metadata():
     assert result.metadata["model"]["parameterizations"]["lee_cavity"] == "reflected_gated_v1"
 
 
-def test_explicit_legacy_is_the_default():
-    np.testing.assert_array_equal(run(240.0, wind.Parameterizations(lee_cavity="legacy")).velocity,
-                                  run(240.0, wind.Parameterizations()).velocity)
+def test_explicit_gated_is_the_default():
+    np.testing.assert_array_equal(run(240.0, GATED).velocity, run(240.0, wind.Parameterizations()).velocity)
 
 
 def test_identical_with_the_wind_normal_to_the_lee_face():
     """At 270 degrees the only lee face is normal to the wind: the reflection is the reversed wind."""
-    legacy, reflected = run(270.0, wind.Parameterizations()), run(270.0, REFLECTED)
+    legacy, reflected = run(270.0, LEGACY), run(270.0, REFLECTED)
     np.testing.assert_array_equal(reflected.velocity, legacy.velocity)
     np.testing.assert_array_equal(reflected.cell_flags, legacy.cell_flags)
 
@@ -112,7 +116,7 @@ def test_reflection_keeps_the_speed_and_turns_the_along_face_component_with_the_
     """Ground-layer cavity cells 2-14 m behind the east face (outward normal +x), away from its corners: the
     reflection keeps u (reversed across the face) and reverses v, which then follows the wind (+y)."""
     cells = cells_in(TRACE_BOUNDS, np.arange(111.0, 125.0, 2.0), np.arange(93.0, 107.0, 2.0))
-    legacy, flags = trace(single(), TRACE_BOUNDS, wind.Parameterizations(), cells, speed=5.0, direction=240.0)
+    legacy, flags = trace(single(), TRACE_BOUNDS, LEGACY, cells, speed=5.0, direction=240.0)
     reflected, flags_reflected = trace(single(), TRACE_BOUNDS, REFLECTED, cells, speed=5.0, direction=240.0)
     np.testing.assert_array_equal(flags_reflected, flags)
     cavity = written(legacy, flags)
@@ -135,7 +139,7 @@ def test_mirrored_winds_give_mirrored_cavities():
     mirrored_cells = [(i, ny - 1 - j, k) for i, j, k in cells]
     a, flags_a = trace(single(), TRACE_BOUNDS, REFLECTED, cells, speed=5.0, direction=240.0)
     b, flags_b = trace(single(), TRACE_BOUNDS, REFLECTED, mirrored_cells, speed=5.0, direction=300.0)
-    legacy_a, _ = trace(single(), TRACE_BOUNDS, wind.Parameterizations(), cells, speed=5.0, direction=240.0)
+    legacy_a, _ = trace(single(), TRACE_BOUNDS, LEGACY, cells, speed=5.0, direction=240.0)
     both = written(legacy_a, flags_a) & (flags_b == 4)
     assert both.sum() >= 20
     mirrored = np.column_stack([b[:, 0], b[:, 1], -b[:, 3], -b[:, 2]])  # v- and v+ swap and change sign
@@ -143,7 +147,7 @@ def test_mirrored_winds_give_mirrored_cavities():
 
 
 def test_changes_the_oblique_cavity_and_converges():
-    legacy, reflected = run(240.0, wind.Parameterizations()), run(240.0, REFLECTED)
+    legacy, reflected = run(240.0, LEGACY), run(240.0, REFLECTED)
     np.testing.assert_array_equal(reflected.cell_flags, legacy.cell_flags)
     assert reflected.diagnostics.converged
     assert reflected.diagnostics.max_divergence <= 2 * legacy.diagnostics.max_divergence + 1e-6
@@ -162,7 +166,7 @@ def test_street_canyon_still_overwrites_the_cavity():
     from test_canyon_package import street
     city, profile, domain = street(30.0)
     cells = cells_in(domain, np.arange(111.0, 130.0, 2.0), np.arange(101.0, 140.0, 4.0))
-    legacy, flags = trace(city, domain, wind.Parameterizations(), cells, stage="canyon", profile=profile)
+    legacy, flags = trace(city, domain, LEGACY, cells, stage="canyon", profile=profile)
     reflected, flags_reflected = trace(city, domain, REFLECTED, cells, stage="canyon", profile=profile)
     np.testing.assert_array_equal(flags_reflected, flags)
     canyon = flags == 6
@@ -174,7 +178,7 @@ def test_street_canyon_still_overwrites_the_cavity():
 # the rest.
 
 def test_gated_is_legacy_with_the_wind_normal_to_the_lee_face():
-    np.testing.assert_array_equal(run(270.0, GATED).velocity, run(270.0, wind.Parameterizations()).velocity)
+    np.testing.assert_array_equal(run(270.0, GATED).velocity, run(270.0, LEGACY).velocity)
 
 
 @pytest.mark.parametrize("direction", [240.0, 225.0])
@@ -196,7 +200,7 @@ def test_gated_keeps_legacy_on_the_weak_face_and_reflects_the_other(direction):
     settings differ (the north face's short cavity writes few cells in full)."""
     for xs, ys, expected in ((*EAST, "legacy"), (*NORTH, "reflected")):
         cells = cells_in(TRACE_BOUNDS, xs, ys)
-        legacy, flags = trace(single(), TRACE_BOUNDS, wind.Parameterizations(), cells, speed=5.0,
+        legacy, flags = trace(single(), TRACE_BOUNDS, LEGACY, cells, speed=5.0,
                               direction=direction)
         reflected, _ = trace(single(), TRACE_BOUNDS, REFLECTED, cells, speed=5.0, direction=direction)
         gated, flags_gated = trace(single(), TRACE_BOUNDS, GATED, cells, speed=5.0, direction=direction)
@@ -214,7 +218,7 @@ def test_gated_mirrored_winds_give_mirrored_cavities():
     mirrored_cells = [(i, ny - 1 - j, k) for i, j, k in cells]
     a, flags_a = trace(single(), TRACE_BOUNDS, GATED, cells, speed=5.0, direction=250.0)
     b, flags_b = trace(single(), TRACE_BOUNDS, GATED, mirrored_cells, speed=5.0, direction=290.0)
-    legacy_a, _ = trace(single(), TRACE_BOUNDS, wind.Parameterizations(), cells, speed=5.0, direction=250.0)
+    legacy_a, _ = trace(single(), TRACE_BOUNDS, LEGACY, cells, speed=5.0, direction=250.0)
     both = written(legacy_a, flags_a) & (flags_b == 4)
     assert both.sum() >= 20
     mirrored = np.column_stack([b[:, 0], b[:, 1], -b[:, 3], -b[:, 2]])
@@ -222,7 +226,7 @@ def test_gated_mirrored_winds_give_mirrored_cavities():
 
 
 def test_gated_changes_the_oblique_cavity_and_converges():
-    legacy, gated = run(250.0, wind.Parameterizations()), run(250.0, GATED)
+    legacy, gated = run(250.0, LEGACY), run(250.0, GATED)
     np.testing.assert_array_equal(gated.cell_flags, legacy.cell_flags)
     assert gated.diagnostics.converged
     assert gated.diagnostics.max_divergence <= 2 * legacy.diagnostics.max_divergence + 1e-6
@@ -233,7 +237,7 @@ def test_gated_street_canyon_still_overwrites_the_cavity():
     from test_canyon_package import street
     city, profile, domain = street(30.0)
     cells = cells_in(domain, np.arange(111.0, 130.0, 2.0), np.arange(101.0, 140.0, 4.0))
-    legacy, flags = trace(city, domain, wind.Parameterizations(), cells, stage="canyon", profile=profile)
+    legacy, flags = trace(city, domain, LEGACY, cells, stage="canyon", profile=profile)
     gated, flags_gated = trace(city, domain, GATED, cells, stage="canyon", profile=profile)
     np.testing.assert_array_equal(flags_gated, flags)
     canyon = flags == 6

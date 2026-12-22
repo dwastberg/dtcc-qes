@@ -32,7 +32,8 @@ def native_turbulence(method=0, enabled=True):
 # The model of earlier releases: the code-2 zones without the default package (docs/validation.md,
 # "Default model package"). Tests of one mechanism, of stored references and of pedestrian-v1 use it.
 REFERENCE_PACKAGE = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=False,
-                         district_background=False)
+                         district_background=False, lee_cavity="legacy", along_street_projection="legacy",
+                         canyon_search="legacy", along_street_profile="legacy")
 
 
 def reference_parameterizations(**changes):
