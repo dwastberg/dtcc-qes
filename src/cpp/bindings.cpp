@@ -262,9 +262,23 @@ nb::dict python_result(WindData &&data)
     }
     trace["frames"]=frames;result["trace"]=trace;
   }
+  if (data.canyon_circulation) {
+    const auto &c = *data.canyon_circulation;
+    nb::dict circulation;
+    circulation["loops"] = c.loops; circulation["limited"] = c.limited; circulation["cells"] = c.cells;
+    circulation["horizontal_faces"] = c.horizontal_faces; circulation["vertical_faces"] = c.vertical_faces;
+    circulation["vertical_above_2"] = c.vertical_above_2;
+    circulation["max_divergence"] = c.max_divergence; circulation["rms_divergence"] = c.rms_divergence;
+    circulation["peak_horizontal"] = c.peak_horizontal; circulation["rms_horizontal"] = c.rms_horizontal;
+    circulation["peak_vertical"] = c.peak_vertical; circulation["p99_vertical"] = c.p99_vertical;
+    circulation["p999_vertical"] = c.p999_vertical;
+    circulation["filter_seconds"] = c.filter_seconds; circulation["limit_seconds"] = c.limit_seconds;
+    circulation["accumulate_seconds"] = c.accumulate_seconds;
+    result["canyon_circulation"] = circulation;
+  }
   if (data.wake) {
-    // Wake code 3 only; the keys are absent for the other codes.
-    const auto shape = nb::make_tuple(data.nz, data.ny, data.nx);
+    // Wake code 3, or wake code 2 with tall_buildings=1; absent otherwise.
+    const auto shape = nb::make_tuple(out_nz, data.ny, data.nx);
     result["wake_deficit"] = owned_array(std::move(data.wake->deficit), shape, "float32");
     result["wake_tke"] = owned_array(std::move(data.wake->tke), shape, "float32");
   }
@@ -362,6 +376,11 @@ NB_MODULE(_qes, m)
     .def_rw("edge_diffusion_floor", &ModelSettings::edge_diffusion_floor)
     .def_rw("edge_diffusion_keep_far_wake", &ModelSettings::edge_diffusion_keep_far_wake)
     .def_rw("canyon_end_fade", &ModelSettings::canyon_end_fade)
+    .def_rw("canyon_vortex", &ModelSettings::canyon_vortex)
+    .def_rw("along_street_projection", &ModelSettings::along_street_projection)
+    .def_rw("canyon_search", &ModelSettings::canyon_search)
+    .def_rw("along_street_profile", &ModelSettings::along_street_profile)
+    .def_rw("lee_cavity", &ModelSettings::lee_cavity)
     .def_rw("district_background", &ModelSettings::district_background)
     .def_rw("angle_fade", &ModelSettings::angle_fade)
     .def_rw("exposed_faces", &ModelSettings::exposed_faces);

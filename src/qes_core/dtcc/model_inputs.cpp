@@ -234,6 +234,11 @@ ModelInputs::ModelInputs(const GridConfig &grid, const ModelSettings &model, con
   parameterizations.edgeDiffusionFloor = model.edge_diffusion_floor;
   parameterizations.edgeDiffusionKeepFarWake = model.edge_diffusion_keep_far_wake;
   parameterizations.canyonEndFade = model.canyon_end_fade;
+  parameterizations.canyonVortex = model.canyon_vortex;
+  parameterizations.alongStreetProjection = model.along_street_projection;
+  parameterizations.canyonSearch = model.canyon_search;
+  parameterizations.alongStreetProfile = model.along_street_profile;
+  parameterizations.leeCavity = model.lee_cavity;
   parameterizations.districtBackground = model.district_background;
   parameterizations.exposedFaces = model.exposed_faces;
   parameterizations.canonicalFaces = !arrays.ring_offsets.empty();

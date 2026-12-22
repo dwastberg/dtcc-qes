@@ -45,6 +45,11 @@ struct BuildingParameterizations
   bool districtBackground = false; /**< slow the background inside dense districts (DistrictBackground.h) */
   bool canyonEndFade = false; /**< fade the street canyon at its open ends over its own half-width (needs street canyon 1) */
   bool edgeDiffusionKeepFarWake = false; /**< no across-wind edge diffusion between two far-wake (flag 5) cells */
+  int canyonVortex = 0; /**< 0 legacy cross vortex, 1 closed_loop_v1 (CanyonCirculation.h) */
+  int alongStreetProjection = 0; /**< 0 legacy (QES sign), 1 signed f(U.t)t */
+  int canyonSearch = 0; /**< 0 legacy (along the wind, reach Lr), 1 street_axis_v1 (along each face normal, reach Lr at normal incidence; implies the signed projection) */
+  int leeCavity = 0; /**< 0 legacy reversed wind, 1 reflected_v1: -(U.n)n + (U.t)t in the code-2 cavity (PolygonWake.cpp), 2 reflected_gated_v1: reflected_v1 only on faces more than 22.5 degrees from the wind */
+  int alongStreetProfile = 0; /**< 0 legacy log profile, 1 mw_v1 (Wang 2012 / Maison et al. 2022a, AlongStreetProfile.h), 2 mw_cap_v1 (mw_v1 as an upper bound) */
 
   void validateWakeDependencies() const
   {
@@ -70,6 +75,39 @@ struct BuildingParameterizations
       throw std::invalid_argument("edge_diffusion cannot be combined with wake=3 or wake_blend");
     if (tallBuildingsFlag != 0 && wakeFlag != 2 && wakeFlag != 3)
       throw std::invalid_argument("tall_buildings_flag requires wake_flag 2 or 3");
+    if (canyonVortex < 0 || canyonVortex > 1)
+      throw std::invalid_argument("canyon_vortex must be legacy or closed_loop_v1");
+    if (alongStreetProjection < 0 || alongStreetProjection > 1)
+      throw std::invalid_argument("along_street_projection must be legacy or signed");
+    if (canyonVortex != 0 || alongStreetProjection != 0) {
+      // Same messages as Parameterizations (parameterizations.py).
+      if (streetCanyonFlag != 1)
+        throw std::invalid_argument("canyon_vortex and along_street_projection require street_canyon=1");
+      if (canyonEndFade)
+        throw std::invalid_argument("canyon_vortex and along_street_projection cannot be combined with canyon_end_fade");
+      if (wakeFlag == 3 || wakeBlend > 0)
+        throw std::invalid_argument("canyon_vortex and along_street_projection cannot be combined with wake=3 or wake_blend");
+    }
+    if (canyonSearch < 0 || canyonSearch > 1)
+      throw std::invalid_argument("canyon_search must be legacy or street_axis_v1");
+    if (alongStreetProfile < 0 || alongStreetProfile > 2)
+      throw std::invalid_argument("along_street_profile must be legacy, mw_v1 or mw_cap_v1");
+    if (alongStreetProfile == 2 && canyonSearch != 1)
+      throw std::invalid_argument("along_street_profile=mw_cap_v1 requires canyon_search=street_axis_v1");
+    if (canyonSearch != 0 || alongStreetProfile != 0) {
+      // Same messages as Parameterizations (parameterizations.py).
+      if (streetCanyonFlag != 1)
+        throw std::invalid_argument("canyon_search and along_street_profile require street_canyon=1");
+      if (canyonEndFade)
+        throw std::invalid_argument("canyon_search and along_street_profile cannot be combined with canyon_end_fade");
+      if (wakeFlag == 3 || wakeBlend > 0)
+        throw std::invalid_argument("canyon_search and along_street_profile cannot be combined with wake=3 or wake_blend");
+    }
+    if (leeCavity < 0 || leeCavity > 2)
+      throw std::invalid_argument("lee_cavity must be legacy, reflected_v1 or reflected_gated_v1");
+    if (leeCavity != 0 && (wakeFlag != 2 || wakeBlend > 0))
+      // Same message as Parameterizations (parameterizations.py).
+      throw std::invalid_argument("lee_cavity requires wake=2 without wake_blend");
   }
 };
 

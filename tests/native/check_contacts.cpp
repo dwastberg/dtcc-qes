@@ -3,6 +3,8 @@
 #include "wind_runner.h"
 #include "winds/WINDSGeneralData.h"
 #include "winds/PolyBuilding.h"
+#include "winds/PolygonRings.h"
+#include "winds/DistrictBackground.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -182,4 +184,98 @@ int main()
   SolverOptions options; options.max_iterations=3;
   const auto result=runner.solve(WindCondition{},options,messages);
   for (auto v: result.velocity) require(std::isfinite(v),"Near-closure vertex produced nonfinite flow");
+
+  // Ring-aware area and boundary distance: courtyard outer 20x20 minus hole 8x8 = 336 m^2.
+  {
+    const std::vector<std::size_t> offsets{0, 5, 10};
+    auto check_courtyard = [&](double ox, double oy, bool flip_hole) {
+      // Outer CW starting at (0,0); inner hole offset asymmetrically at [6,14]x[10,18] so the
+      // fictitious jump segment from (0,0) to (6,10) differs from any diagonal symmetry.
+      std::vector<double> x{ox+0, ox+0, ox+20, ox+20, ox+0,  ox+6, ox+14, ox+14, ox+6, ox+6};
+      std::vector<double> y{oy+0, oy+20, oy+20, oy+0, oy+0,  oy+10, oy+10, oy+18, oy+18, oy+10};
+      if (flip_hole) {
+        std::reverse(x.begin() + 5, x.end());
+        std::reverse(y.begin() + 5, y.end());
+      }
+      const double a = polygon_rings::footprintArea(
+        x.size(), offsets, [&](std::size_t i){ return x[i]; }, [&](std::size_t i){ return y[i]; });
+      require(std::abs(a - 336.0) < 1e-9, "Courtyard footprintArea is not 336 or varies with translation/winding");
+      // Inside solid wall -> 0; at courtyard centre (10,14) -> distance 4 to inner wall (d^2 = 16).
+      const double d_solid = polygon_rings::distanceSqToRings(
+        x.size(), offsets, [&](std::size_t i){ return x[i]; }, [&](std::size_t i){ return y[i]; }, ox+2, oy+2);
+      require(d_solid == 0.0, "Solid wall point reported nonzero distance");
+      const double d_hole = polygon_rings::distanceSqToRings(
+        x.size(), offsets, [&](std::size_t i){ return x[i]; }, [&](std::size_t i){ return y[i]; }, ox+10, oy+14);
+      require(std::abs(d_hole - 16.0) < 1e-9, "Courtyard interior point distanceSq is wrong");
+      // If outer starts at (0,0) and hole starts at (14,18), the fictitious jump edge passes right
+      // through (7,9) -> shift hole start to (14,18) so the jump chord crosses the courtyard interior (10,13).
+    };
+    for (auto [ox, oy] : std::vector<std::pair<double,double>>{{0,0}, {500,0}, {0,300}, {10000,-5000}}) {
+      check_courtyard(ox, oy, false);
+      check_courtyard(ox, oy, true);
+    }
+    // Explicit jump-chord test: outer ends at (0,0), hole starts at (14,14) -> fictitious chord passes
+    // through courtyard centre (10,10). True distance from (10,10) to hole walls [6,14]x[6,14] is 4 (d^2=16).
+    std::vector<double> x{0, 0, 20, 20, 0,  14, 6, 6, 14, 14};
+    std::vector<double> y{0, 20, 20, 0, 0,  14, 14, 6, 6, 14};
+    const double d_chord = polygon_rings::distanceSqToRings(
+      x.size(), offsets, [&](std::size_t i){ return x[i]; }, [&](std::size_t i){ return y[i]; }, 10.0, 10.0);
+    require(std::abs(d_chord - 16.0) < 1e-9, "Fictitious jump chord polluted courtyard distanceSq");
+  }
+
+  // District background and tall-building models: courtyard area and zone weights must match exact
+  // (outer - hole) area and remain invariant under asymmetric translation within the domain.
+  {
+    GridConfig big; big.nx = 120; big.ny = 60; big.nz = 24; big.cell_size = 4.0; // 480 m x 240 m
+    auto make_scene = [&](double shift_x) {
+      BuildingArrays arr{{},{0},{},{},{}};
+      // Courtyard block: 20x20 outer, 8x8 hole (area = 336 m^2), H = 10 m.
+      const double cx0 = 40.0 + shift_x, cy0 = 80.0;
+      append(arr, {cx0,cy0, cx0,cy0+20, cx0+20,cy0+20, cx0+20,cy0, cx0,cy0,
+                   cx0+6,cy0+10, cx0+14,cy0+10, cx0+14,cy0+18, cx0+6,cy0+18, cx0+6,cy0+10}, 10.0);
+      arr.ring_offsets = {0, 5, 10};
+      // Solid mid-rise block: 10x10 (area = 100 m^2), H = 30 m.
+      const double sx0 = 80.0 + shift_x, sy0 = 84.0;
+      append(arr, {sx0,sy0, sx0,sy0+10, sx0+10,sy0+10, sx0+10,sy0, sx0,sy0}, 30.0);
+      arr.ring_offsets.push_back(15);
+      // Tall tower: 10x10, H = 48 m, placed between them so both are neighbours.
+      const double tx0 = 64.0 + shift_x, ty0 = 108.0;
+      append(arr, {tx0,ty0, tx0,ty0+10, tx0+10,ty0+10, tx0+10,ty0, tx0,ty0}, 48.0);
+      arr.ring_offsets.push_back(20);
+      return arr;
+    };
+    ModelSettings s; s.sensor_x = 10; s.sensor_y = 10; s.wake_flag = 2;
+    s.district_background = true; s.tall_buildings_flag = 1;
+    auto eval = [&](double shift_x) {
+      auto arr = make_scene(shift_x);
+      ModelInputs inp(big, s, arr);
+      WindCondition cond; cond.speed = 5.0; cond.direction = 270.0; cond.reference_height = 10.0;
+      inp.set_condition(cond);
+      auto data = std::make_unique<WINDSGeneralData>(make_domain(inp), inp.buildings, inp.parameterizations, .1);
+      data->applyWindProfile(inp.inflow);
+      data->applyParametrizations();
+      return data;
+    };
+    auto a = eval(0.0), b = eval(200.0); // asymmetric shift along +x only (50 cells)
+    // Check district mean height at the neighbourhood centre matches exact (336*10 + 100*30 + 100*48) / 536.
+    const double expected_h = (336.0 * 10.0 + 100.0 * 30.0 + 100.0 * 48.0) / (336.0 + 100.0 + 100.0);
+    const auto cell_at = [&](const district_background::Field &f, double x, double y) {
+      return int(x / district_background::coarse) + int(y / district_background::coarse) * f.nx;
+    };
+    const float ha = a->district.height[cell_at(a->district, 70.0, 100.0)];
+    const float hb = b->district.height[cell_at(b->district, 270.0, 100.0)];
+    require(std::abs(ha - expected_h) < 1e-3 && std::abs(hb - expected_h) < 1e-3,
+            "District mean height did not use exact ring-aware courtyard area");
+    // Check tallBuildingWeight around the tower is identical after shifting by 50 cells in x.
+    float max_w = 0.0f;
+    for (int k = 1; k < 5; ++k)
+      for (int j = 20; j < 36; ++j)
+        for (int i = 10; i < 26; ++i) {
+          const float wa = a->tallBuildingWeight[a->domain.face(i, j, k)];
+          const float wb = b->tallBuildingWeight[b->domain.face(i + 50, j, k)];
+          require(std::abs(wa - wb) < 1e-5f, "Tall-building weight changed under asymmetric translation");
+          max_w = std::max(max_w, wa);
+        }
+    require(max_w > 0.1f, "Tall-building zone was not active in courtyard translation test");
+  }
 }

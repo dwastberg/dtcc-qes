@@ -8,9 +8,60 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `44c07dbd8a683742a415036287cfce1dea4d1749a03e82f3dc5b8c4fca662991`
-(AppleClang 17 Release, default arithmetic). Default results change only in the turbulence stress of
-energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
+Native identity `786a7016011bacdb94d2cf7f6ff3e78c97735cc090b98b404edb63f28655b334`
+(AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
+energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
+joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
+inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
+
+- **Signed street tangent with the along-street bound in the default package; changes default results.** With
+  the default `wake=2` (without `wake_blend`), `street_canyon=1` and no `canyon_end_fade`,
+  `wind.Parameterizations()` now resolves `along_street_projection="signed"`, `canyon_search="street_axis_v1"` and
+  `along_street_profile="mw_cap_v1"`; otherwise they resolve to `"legacy"`. Setting
+  `along_street_projection="legacy", canyon_search="legacy"` restores the earlier street canyon (the profile then
+  resolves to `"legacy"`). The along-street wind in a canyon follows the wind's own sense along the street, and
+  where a street runs with the wind its speed is capped at the Wang / Maison profile; flags are unchanged. The
+  native `ModelSettings` defaults stay legacy, and a payload without the fields reads as legacy.
+  - AIJ (A–E at 2 m and 1 m, all 16 E directions, against the package with the gated cavity;
+    CANYON_CAVITY_OPTIONS.md): no harm on any gated row, held-out A, B and C included; no speed benefit
+    (Δq +0.001 at 2 m, −0.004 at 1 m, both intervals across zero). Case D at 0° improves (hits 30 → 34,
+    R 0.64 → 0.69); its narrow streets slow toward the measurement (0.65 → 0.51 U_H, measured 0.32).
+  - dtcc-sim direction (development cases): on the demo case the street gaps go from 56° to 26° mean direction
+    error at 1.75 m, and the plane's p90 from 63/53/39° to 47/31/30° at 1.75/5/10 m; the 8 rerun cases are
+    robustly better in 264 cells and worse in 1. The held-out dtcc-sim cases have not been scored for it.
+  - Accepted costs: Case D at 45° loses more correlation (R 0.46 → 0.39; hits 26 → 23 at 1 m), while its narrow
+    streets move toward the measurement (0.13 → 0.40 U_H, measured 0.34). Where a gap is detected as a canyon the
+    canyon overwrites the gated cavity. Speeds in the demo's street gaps, already above dtcc-sim, rise by
+    0.10–0.16 m/s. Run time +3–4 % on AIJ.
+  - Demo city (1 m Lawson comfort, window 2025-11-01 to 2026-11-01, against the package with the gated cavity):
+    4.18 % of the map changes class, 2.31 % calmer and 1.86 % windier (0.02 % by more than one class);
+    unsafe cells 0.14 → 0.09 %.
+
+- **Gated lee cavity in the default package; changes default results.** With the default `wake=2` (without
+  `wake_blend`), `wind.Parameterizations()` now resolves `lee_cavity` to `"reflected_gated_v1"`; with another
+  wake code or `wake_blend` it resolves to `"legacy"`, and `lee_cavity="legacy"` restores the earlier cavity.
+  Behind a lee face turned more than 22.5 degrees from the wind the cavity carries the incident wind reflected in
+  the face instead of the reversed wind; speed, extent and cell flags are unchanged. The native `ModelSettings`
+  default stays `legacy` (the reference model), and a payload without the field reads as `legacy`.
+  - Held-out dtcc-sim (five cases, two meshes each, both canyon settings; OBLIQUE_CAVITY_PLAN.md phase 3): the
+    pooled cavity-point p90 direction error falls from 175 to 118 degrees and the clean-face median from 149 to
+    15, robustly better in every held-out case; no case is worse overall, and the weak-obliquity and
+    taller-neighbour strata are not worse.
+  - AIJ (A–E at 2 m and 1 m, all 16 E directions, against the default model; phase 4): no harm on any gated row,
+    held-out A, B and C included; no speed benefit, as expected of a change of direction. A, B and Case D's
+    split fibre at 0 degrees are bitwise unchanged. Cost unchanged (−1 % on dtcc-sim's demo case at 1 m, within noise; AIJ wall time equal).
+  - Accepted cost: AIJ Case D at 45 degrees loses correlation (R 0.57 → 0.46; hits 33 → 26 at 1 m), flagged but
+    inside the margins. It is spread over four groups of probes (docs/OBLIQUE_CAVITY_D45_DIAGNOSIS.md): beside the
+    100 m tower, where dtcc-sim also shows the reflection to be wrong; at the rear corners of square blocks at
+    exactly 45 degrees, where the two lee faces' reflected flows meet; two clean-face probes; and the solve's
+    spread beyond the cavity.
+  - The gate's support on weakly oblique faces rests on the development cases: phase 3's held-out weak stratum
+    (129 points) was below its declared floor and leaned toward `reflected_v1`, which stays opt-in.
+  - Demo city (1 m Lawson comfort, window 2025-11-01 to 2026-11-01, against the same run with `lee_cavity="legacy"`):
+    3.65 % of the map changes class by one, 2.43 % calmer and 1.22 % windier; frequent sitting 3.9 → 4.7 %; unsafe
+    cells 0.15 → 0.14 %; run time unchanged. dtcc-sim demo comparison: p90 direction error 62.6 → 62.5° at 1.75 m,
+    56.6 → 52.9° at 5 m, 44.3 → 39.1° at 10 m; speed MAE −0.01 m/s at each height
+    (docs/OBLIQUE_CAVITY_PHASE5_RESULTS.md).
 
 - **Tests and repository; no change to results.**
   - The embedded turbulence fixtures are regenerated and gate on the fields, not on the native identity.
@@ -62,6 +113,45 @@ energy-capped cells. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   (bias −0.15 → −0.04 at 22.5°, −0.20 → −0.08 at 45°) and lifts D's hit rate 0.24 → 0.29 and R 0.43 → 0.52; it
   overshoots at 0° and in Case E after construction, where the field is already too fast, and fails those
   predeclared criteria (`docs/tall-buildings.md`). Experimental and opt-in. The native identity changes.
+- **`Parameterizations(lee_cavity="reflected_v1")`** (opt-in; the gated form is now in the default package,
+  see above). The lee cavity of each face carries the incident wind reflected in that face, -(U.n) n + (U.t) t,
+  instead of the reversed wind -U: the flow still returns toward the face but keeps the incident wind's
+  along-face component, as in the oblique-wind cavity of Snyder (2005). Speed, extent, vertical velocity and
+  cell flags are unchanged, and a face normal to the wind (within 0.01 degrees) keeps the legacy value exactly.
+  It requires `wake=2` without `wake_blend` and makes an adaptive run `unqualified_model_settings`. With
+  `lee_cavity="legacy"` the 509-case native comparison matrix is bitwise identical on the serial and OpenMP
+  backends. Opt-in until it has been scored against dtcc-sim and AIJ (OBLIQUE_CAVITY_PLAN.md).
+  `lee_cavity="reflected_gated_v1"` applies the reflection only to lee faces turned more than 22.5 degrees
+  (plus 0.01) from the wind and keeps the legacy cavity on the rest: at weakly oblique faces the
+  dtcc-sim development cases do not show the reflected flow. A face at exactly 22.5 degrees, as a
+  grid-aligned face meets one of the 16 directions, keeps the legacy cavity. `legacy` and `reflected_v1` are
+  bitwise unchanged by it.
+- **Experimental street-canyon selections `canyon_search` and `along_street_profile`** (both default `"legacy"`;
+  no change to default results). `canyon_search="street_axis_v1"` searches for the facing wall along each
+  face's own outward normal instead of along the wind, from every face at most 90 degrees from the wind, as far
+  as the wake length for wind normal to that face: streets oblique or parallel to the wind get the canyon model,
+  where the legacy search found none. Faces normal to the wind keep the legacy search exactly. It implies the
+  signed along-street tangent. `along_street_profile="mw_v1"` writes the along-street speed with the profile of
+  Wang (2012) as parameterized by Maison et al. (2022a), with the published constants and the street's
+  geometric height and width: it slows the flow in streets within 45 degrees of the wind and is the log profile
+  otherwise. Same restrictions as below, plus flat ground; they make an adaptive run
+  `unqualified_model_settings`. The AIJ gate failed (harm on held-out Case C; docs/SKEWED_VORTEX_PHASE5_RESULTS.md),
+  so they stay opt-in. `along_street_profile="mw_cap_v1"` (requires `canyon_search="street_axis_v1"`) keeps the
+  default canyon stage and then uses the street-axis search only to cap the along-street part of the existing
+  field at that profile, on faces the default canyons did not write: it never raises a face's speed and writes
+  no vertical velocity or cell flag. It failed the AIJ gate as declared, and also fails the 2 m benefit under
+  the per-direction bias gate (docs/SKEWED_VORTEX_PHASE5B_RESULTS.md); it stays opt-in pending a held-out set.
+- **Experimental street-canyon selections `canyon_vortex` and `along_street_projection`** (both default
+  `"legacy"`; no change to default results). `along_street_projection="signed"` writes the along-street wind
+  as f (U.t) t; QES's `abs()` made it always point against the wind's along-street component.
+  `canyon_vortex="closed_loop_v1"` replaces the cross-street vortex by a closed, divergence-free circulation
+  added after every other building model (stream function amplitude 0.25, profile eta(1 - eta^2), the 1x
+  slope limit); `result.metadata["canyon_circulation"]` reports its loops and its local conservation check.
+  Both are rejected with `canyon_end_fade`, `wake=3` and `wake_blend`, and they make an adaptive run
+  `unqualified_model_settings`. The integrated build reproduces the prototype bit for bit on the idealized
+  street, the demo and the phase 0 reference cases. The AIJ gate found no harm and no benefit
+  (docs/SKEWED_VORTEX_PHASE3_RESULTS.md), so they stay opt-in; `closed_loop_v1` is meant to be used only
+  with `signed`.
 - **Experimental `Parameterizations(canyon_end_fade=True)`.** The street-canyon zone is faded towards the field it
   replaced where it ends in open air, with the canyon vortex's own profile over half the canyon width, instead of
   stepping from roof-level vortex speed straight back to the neighbouring wake. Opt-in; the default is bitwise

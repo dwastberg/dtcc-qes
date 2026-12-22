@@ -3,6 +3,7 @@
 #include "DistrictBackground.h"
 #include "WINDSGeneralData.h"
 #include "Building.h"
+#include "PolygonRings.h"
 #include "util/QESLog.h"
 
 #include <algorithm>
@@ -31,15 +32,19 @@ Field build(const WINDSGeneralData &wind)
   for (const auto *b : wind.allBuildingsV) {
     const auto &v = b->polygonVertices;
     if (v.size() < 4) continue;
-    double a = 0, lo = 1e30, hi = -1e30;
-    for (std::size_t i = 0; i + 1 < v.size(); ++i) {
-      a += 0.5 * (double(v[i].x_poly) * v[i + 1].y_poly - double(v[i + 1].x_poly) * v[i].y_poly);
-      const double across = v[i].x_poly * qx + v[i].y_poly * qy;
-      lo = std::min(lo, across), hi = std::max(hi, across);
-    }
-    a = std::abs(a);
+    const double a = polygon_rings::footprintArea(
+      v.size(), b->ringOffsets,
+      [&](std::size_t i) { return double(v[i].x_poly); },
+      [&](std::size_t i) { return double(v[i].y_poly); });
+    double lo = 1e30, hi = -1e30;
+    polygon_rings::forEachRing(v.size(), b->ringOffsets, [&](std::size_t, std::size_t begin, std::size_t end) {
+      for (std::size_t i = begin; i + 1 < end; ++i) {
+        const double across = double(v[i].x_poly) * qx + double(v[i].y_poly) * qy;
+        lo = std::min(lo, across), hi = std::max(hi, across);
+      }
+    });
     const double roof = double(b->base_height) + b->H;
-    if (!(a > 0) || !(roof > 0)) continue;
+    if (!(a > 0) || !(roof > 0) || !(hi >= lo)) continue;
     const int ci = std::clamp(int(b->building_cent_x / coarse), 0, f.nx - 1);
     const int cj = std::clamp(int(b->building_cent_y / coarse), 0, f.ny - 1);
     const std::size_t c = ci + std::size_t(cj) * f.nx;

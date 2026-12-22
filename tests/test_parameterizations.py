@@ -27,6 +27,12 @@ OPT_INS = {
     "canyon_end_fade": (dict(canyon_end_fade=True), ("canyon_end_fade",)),
     "wake_blend": (dict(wake_blend=.072), ("wake_blend",)),
     "angle_fade": (dict(angle_fade=2.5), ("angle_fade",)),
+    "canyon_vortex": (dict(canyon_vortex="closed_loop_v1"), ("canyon_vortex",)),
+    "along_street_projection": (dict(along_street_projection="signed"), ("along_street_projection",)),
+    "canyon_search": (dict(canyon_search="street_axis_v1"), ("canyon_search",)),
+    "along_street_profile": (dict(along_street_profile="mw_v1"), ("along_street_profile",)),
+    "lee_cavity": (dict(lee_cavity="reflected_v1"), ("lee_cavity",)),
+    "lee_cavity_gated": (dict(lee_cavity="reflected_gated_v1"), ("lee_cavity",)),
 }
 
 
@@ -36,15 +42,25 @@ def test_package_resolves_on_wake_code_2_only_and_native_defaults_are_the_refere
     earlier = dict(schema_version=1, rooftop=1, upwind_cavity=2, street_canyon=1, wake=2, high_rise=0, sidewall=1,
                    wall_roughness=0.001, angle_fade=0.0, tall_buildings=0, wake_blend=0.0, edge_diffusion=0.0,
                    edge_diffusion_floor=0.0, edge_diffusion_keep_far_wake=False, canyon_end_fade=False,
-                   district_background=False)
+                   district_background=False, canyon_vortex="legacy", along_street_projection="legacy",
+                   canyon_search="legacy", along_street_profile="legacy", lee_cavity="legacy")
     assert reference_parameterizations().to_dict() == earlier
-    package = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
+    package = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True,
+                   lee_cavity="reflected_gated_v1", along_street_projection="signed",
+                   canyon_search="street_axis_v1", along_street_profile="mw_cap_v1")
     assert wind.Parameterizations().to_dict() == earlier | package
     assert set(package) == set(REFERENCE_PACKAGE)
     # Other wake codes and wake_blend resolve the package to off; explicit values win.
     for changes in (dict(wake=1), dict(wake=3), dict(wake_blend=0.072)):
         assert {k: getattr(wind.Parameterizations(**changes), k) for k in package} == REFERENCE_PACKAGE
     assert wind.Parameterizations(district_background=False).tall_buildings == 1
+    # The canyon parts need the street-canyon zone and exclude canyon_end_fade; the bound needs the search.
+    canyon = ("along_street_projection", "canyon_search", "along_street_profile")
+    for changes in (dict(street_canyon=0), dict(canyon_end_fade=True)):
+        p = wind.Parameterizations(**changes)
+        assert [getattr(p, k) for k in canyon] == ["legacy"] * 3 and p.lee_cavity == "reflected_gated_v1"
+    p = wind.Parameterizations(canyon_search="legacy")
+    assert (p.along_street_projection, p.along_street_profile) == ("signed", "legacy")
 
 
 @pytest.mark.parametrize("name", OPT_INS)

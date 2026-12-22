@@ -141,3 +141,63 @@ def test_code2_cavity_cells_are_left_alone():
     finally:
         model.close()
         reference.close()
+
+
+@pytest.mark.parametrize("method", ["sor", "mgcg"])
+@pytest.mark.parametrize("parameterizations", [ON, ON2], ids=["wake3", "wake2"])
+def test_single_layer_extraction_matches_full_solve_with_tall_buildings(method, parameterizations):
+    # A 60 m tower among 10 m blocks populates tallBuildingWeight up to 30 m (many layers above layer 0).
+    # Single-layer extraction must stay in-bounds and match the full-volume slice identically.
+    solver = wind.Solver(method=method, max_iterations=40)
+    profile = wind.LogProfile(5.0, 225.0)
+    with wind.prepare(array(60.0), profile=profile, resolution=2.0, bounds=(-1, -1, 0, 201, 201, None),
+                      solver=solver, parameterizations=parameterizations) as model:
+        full = model.run(profile)
+        assert full.wake is not None
+        for layer in (0, 2):
+            plane, _, _ = model._run_plane_on_runner(model._runner, profile, extract_layer=layer)
+            assert plane.velocity.shape == (1, *full.velocity.shape[1:])
+            assert plane.cell_flags.shape == (1, *full.cell_flags.shape[1:])
+            assert plane.wake is not None
+            assert plane.wake.deficit.shape == (1, *full.wake.deficit.shape[1:])
+            assert plane.wake.tke.shape == (1, *full.wake.tke.shape[1:])
+            np.testing.assert_array_equal(plane.velocity[0], full.velocity[layer])
+            np.testing.assert_array_equal(plane.cell_flags[0], full.cell_flags[layer])
+            np.testing.assert_array_equal(plane.wake.deficit[0], full.wake.deficit[layer])
+            np.testing.assert_array_equal(plane.wake.tke[0], full.wake.tke[layer])
+            assert float(plane.wake.tke[0].max()) > 0.05
+
+
+def test_courtyard_neighbours_are_translation_invariant():
+    from shapely.geometry import Polygon, box as sbox
+    from fixtures.footprints import building as make_building, city as make_city
+
+    def build_scene(shift_x):
+        # Asymmetric courtyard (24x24 outer, 12x12 hole offset so the jump edge is not diagonal)
+        # shifted along +x inside a fixed domain; true area is 432 m^2 regardless of shift_x.
+        # With H_courtyard=10 and H_midrise=30 (area 100), mean neighbour height is 13.76 m
+        # (tower ratio 40/13.76 = 2.91 -> active zone).
+        tower = make_building("tower", sbox(shift_x + 60, 60, shift_x + 70, 70), 40.0)
+        courtyard = make_building(
+            "courtyard",
+            Polygon(
+                [(shift_x + 28, 52), (shift_x + 52, 52), (shift_x + 52, 76), (shift_x + 28, 76)],
+                [[(shift_x + 34, 60), (shift_x + 46, 60), (shift_x + 46, 72), (shift_x + 34, 72)]],
+            ),
+            10.0,
+        )
+        midrise = make_building("midrise", sbox(shift_x + 78, 60, shift_x + 88, 70), 30.0)
+        return make_city(tower, courtyard, midrise)
+
+    bounds = (0, 0, 0, 320, 140, 120)
+    footprints = wind.Footprints(min_detail=0.01)
+    a = wind.run(build_scene(0.0), speed=5.0, direction=225.0, resolution=2.0,
+                 bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=ON2)
+    b = wind.run(build_scene(160.0), speed=5.0, direction=225.0, resolution=2.0,
+                 bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=ON2)
+    # Compare local window around the tower (160 m shift = 80 cells in x).
+    patch_a = a.wake.tke[:6, 20:50, 15:55]
+    patch_b = b.wake.tke[:6, 20:50, 95:135]
+    assert float(patch_a.max()) > 0.05
+    np.testing.assert_allclose(patch_a, patch_b, rtol=0, atol=1e-2)
+
