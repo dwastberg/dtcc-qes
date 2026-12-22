@@ -96,9 +96,11 @@ and no harm on AIJ, but no AIJ speed benefit.
   measured 0.34). Where a gap is detected as a canyon the canyon overwrites the gated cavity, which on the
   demo case gives back the cavity's gain in one gap (10 m: 33° → 40°). Speeds in the demo's street gaps,
   already above dtcc-sim, rise by 0.10–0.16 m/s. Run time +3–4 %.
-- **Not re-run since.** Two native fixes came after these checks: the bound can no longer raise or reverse a
-  face component on a street turned against the grid, and the tall-building zone stays out of a tower's own
-  courtyard (`CHANGELOG.md`, Unreleased).
+- **Re-checked after two native fixes** (the bound can no longer raise or reverse a face component on a street
+  turned against the grid; the tall-building zone stays out of a tower's own courtyard; `CHANGELOG.md`,
+  Unreleased). The verdicts above are unchanged: against the build before the fixes no AIJ row is harmed (largest
+  gated score change 0.0008; A, B and Case D's numbers above unchanged), and against dtcc-sim no direction cell
+  changes robustly (demo p90 47.0 → 47.2°, 30.8 → 30.8°, 29.9 → 29.9° at 1.75 / 5 / 10 m).
 
 Results (thermistor rows through √(|U|² + floor); turbulence rows √(|U|² + 2k)):
 

@@ -44,8 +44,9 @@ since 0.1.0b5.
     block corners where a capped stretch ends.
   - On a street turned against the grid, capping the along-street part of a face's vector could raise or
     reverse the face's own component (1–4 % of capped faces at 20° and 35°, up to +2.5 m/s). The cap is now
-    clamped so it cannot. This was found after the checks below, which have not been re-run with it; on a test
-    block city 4–8 % fewer cells get faster than without the clamp.
+    clamped so it cannot; on a test block city 4–8 % fewer cells get faster than without the clamp. Re-checked
+    with the courtyard fix below: on AIJ no gated row is harmed (largest score change 0.0008, Case D 45° and the
+    verdicts unchanged), and against dtcc-sim no direction cell changes robustly (demo p90 within 0.2°).
   - Against dtcc-sim (development cases) the direction error in street gaps falls (demo case 56 → 26 degrees at
     1.75 m; plane p90 63/53/39 → 47/31/30 degrees at 1.75/5/10 m). On AIJ no gated row is harmed and there is no
     speed benefit; Case D at 0 degrees improves (hits 30 → 34) and its narrow streets slow toward the
@@ -84,8 +85,8 @@ since 0.1.0b5.
     point, which for a courtyard ring is an interior point on one side. Before, a 40 m perimeter block wrote
     the zone into its courtyard (speed change 0.5 m/s mean, k up to 0.48 m²/s²) and mirrored winds gave
     unmirrored zones. Results change only for eligible towers with a courtyard or whose vertex mean lies
-    outside the footprint, which needs `Footprints()` (the dataset workflows fill courtyards). Found after the
-    checks above, which have not been re-run with it.
+    outside the footprint, which needs `Footprints()` (the dataset workflows fill courtyards). On AIJ only
+    Case E changes, by less than 0.0001 on every gated score.
   - Payloads: `Parameterizations.to_dict()` writes every field, and `from_dict` reads a missing package setting
     as off (it predates the setting). `Turbulence.to_dict()` now always writes `horizontal_gradient`; a stored
     dataset request from an earlier release records the local numerics version and is refused rather than
