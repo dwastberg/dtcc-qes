@@ -1,0 +1,985 @@
+{
+  "case_id": "06b_block_on_slope_tall_top",
+  "title": "Case 06 with a taller top and a longer domain: the top-height sweep (done), the domain-length sweep of the terrain-only and flat 2D runs, and the block runs at the chosen top and length (realizable k-epsilon)",
+  "kind": "building",
+  "parallel": true,
+  "budget_hours": 5.0,
+  "geometry": {
+    "building": {
+      "x": [
+        -10.0,
+        10.0
+      ],
+      "y": [
+        -10.0,
+        10.0
+      ],
+      "height": 10.0,
+      "note": "height above the ground at the block centre (x = 0, ground 16 m on the slope); the roof is horizontal at 26 m, so the west wall is 11 m and the east wall 9 m high"
+    }
+  },
+  "terrain": {
+    "type": "ramp_x",
+    "slope": 0.1,
+    "x_start": -160.0,
+    "x_end": 160.0,
+    "knee_half_length": 20.0,
+    "flatten": {
+      "x_centre": 0.0,
+      "half_width": 12.0,
+      "taper": 40.0,
+      "level_height": 10.0
+    },
+    "note": "ground 0 m for x < -180, a 10 % ramp rising to 32 m between parabolic knees (radius 400 m) at x = -160 and 160, flat 32 m for x > 180; constant along y. The block centre is mid-ramp at x = 0 (ground 16 m). The mesh levels follow the ground and are horizontal at the roof over |x| <= 12 m."
+  },
+  "domain": {
+    "x": [
+      -300.0,
+      300.0
+    ],
+    "y": [
+      -90.0,
+      90.0
+    ],
+    "z_top": 1000.0,
+    "note": "as case 06 except the top and the length. 06 put a fixed-value top at 200 m, 168 m above the plateau, which confined the flow (a 16 % blockage by the 32 m rise; docs/TERRAIN_CASE06_RESULTS.md); the 1000 m default top here passed the top sweep (stage 1, 2026-12-08). Stage 1 also showed that the fixed-velocity inflow, 120 m from the ramp's knees, sits inside the ramp's pressure field (Cp 0.2 above or below the block), which makes most of the upslope/downslope difference at the block (docs/TERRAIN_CASE06B_RESULTS.md); stage 2 lengthens the domain. Runs with _x<L> span x = -L..L with cells up to 64 m far from the core (level_override); _h16 keeps the 16 m cells of stage 1"
+  },
+  "core": {
+    "x": [
+      -60.0,
+      60.0
+    ],
+    "y": [
+      -30.0,
+      30.0
+    ],
+    "z_top": 30.0,
+    "note": "uniform cells 5H upstream and downstream of the block in both wind directions, 2H to each side, and up to 3H above the local ground (computational height)"
+  },
+  "flow_angle_deg": 0.0,
+  "patches": {
+    "inflow": [
+      "west"
+    ],
+    "outflow": [
+      "east"
+    ],
+    "slip": [
+      "south",
+      "north"
+    ],
+    "top_profile": [
+      "top"
+    ]
+  },
+  "inflow": {
+    "profile": "log",
+    "z0": 0.1,
+    "reference_speed": 5.0,
+    "reference_height": 10.0
+  },
+  "levels": {
+    "L1": {
+      "delta": 1.0,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 32.0,
+      "min_iterations": 1500,
+      "note": "1 m: 20 cells across the block, 10 up its centre height; cells above the core grow to 32 m (taller top)"
+    },
+    "L067": {
+      "delta": 0.6666666666666666,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 32.0,
+      "min_iterations": 2000,
+      "note": "2/3 m: refinement ratio 1.5 from L1, for the two-mesh agreement rule; cells above the core grow to 32 m (taller top)"
+    },
+    "smoke": {
+      "delta": 2.5,
+      "ratio": 1.15,
+      "delta_max_h": 32.0,
+      "delta_max_z": 64.0,
+      "min_iterations": 20,
+      "note": "toolchain check only; results are meaningless; cells above the core grow to 64 m (taller top)"
+    }
+  },
+  "iterations": {
+    "L1": 3000,
+    "L067": 4000,
+    "smoke": 40
+  },
+  "average_window": {
+    "L1": 1000,
+    "L067": 1000,
+    "smoke": 20
+  },
+  "write_interval": {
+    "L1": 500,
+    "L067": 500,
+    "smoke": 20
+  },
+  "closure": "realizableKE",
+  "purpose": [
+    "Stage 1, done 2026-12-08 (\"default\": false now): the top sweep, 2D terrain-only and flat runs at L1 with the top at 200, 500, 1000 and 2000 m on the case-06 domain (x = -300..300). The top is high enough when K_in at the block (1.5 m and 10 m) changes by less than 2 % against the next taller top, and the blockage is at most 3 %: 1000 m",
+    "Stage 2 (the default runs, minutes): the domain sweep, the same 2D runs at the 1000 m top with x = -L..L for L = 300, 600, 1200, 2400 and 4800 m, and at 2400 m with the stage-1 cells (_h16) to show the coarser far field does not matter. The domain is long enough when K_in at the block changes by less than 2 % against the next longer one",
+    "Stage 3 (\"default\": false, name them with --runs): the flat, upslope and downslope block at L1, and at L067 with the 2D runs they are normalised by, at the 1000 m top and x = -2400..2400 m. Stage 2 is predicted to pass at 1200 or 2400 m (2026-12-08); a longer domain only adds margin, so the runs are renamed only if stage 2 needs 4800 m",
+    "Everything else as 06_block_on_slope (TERRAIN_PLAN.md 6.10)"
+  ],
+  "runs": [
+    {
+      "name": "terrain2d_up_L1_top200",
+      "level": "L1",
+      "domain": {
+        "z_top": 200.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "terrain2d_down_L1_top200",
+      "level": "L1",
+      "domain": {
+        "z_top": 200.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "flat2d_L1_top200",
+      "level": "L1",
+      "domain": {
+        "z_top": 200.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "default": false
+    },
+    {
+      "name": "terrain2d_up_L1_top500",
+      "level": "L1",
+      "domain": {
+        "z_top": 500.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "terrain2d_down_L1_top500",
+      "level": "L1",
+      "domain": {
+        "z_top": 500.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "flat2d_L1_top500",
+      "level": "L1",
+      "domain": {
+        "z_top": 500.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "default": false
+    },
+    {
+      "name": "terrain2d_up_L1_top1000",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "terrain2d_down_L1_top1000",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "flat2d_L1_top1000",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "default": false
+    },
+    {
+      "name": "terrain2d_up_L1_top2000",
+      "level": "L1",
+      "domain": {
+        "z_top": 2000.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "terrain2d_down_L1_top2000",
+      "level": "L1",
+      "domain": {
+        "z_top": 2000.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "default": false
+    },
+    {
+      "name": "flat2d_L1_top2000",
+      "level": "L1",
+      "domain": {
+        "z_top": 2000.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "default": false
+    },
+    {
+      "name": "terrain2d_up_L1_top1000_x300",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -300.0,
+          300.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_down_L1_top1000_x300",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -300.0,
+          300.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "flat2d_L1_top1000_x300",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -300.0,
+          300.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_up_L1_top1000_x600",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -600.0,
+          600.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_down_L1_top1000_x600",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -600.0,
+          600.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "flat2d_L1_top1000_x600",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -600.0,
+          600.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_up_L1_top1000_x1200",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -1200.0,
+          1200.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_down_L1_top1000_x1200",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -1200.0,
+          1200.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "flat2d_L1_top1000_x1200",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -1200.0,
+          1200.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_up_L1_top1000_x2400",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_down_L1_top1000_x2400",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "flat2d_L1_top1000_x2400",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_up_L1_top1000_x4800",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -4800.0,
+          4800.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_down_L1_top1000_x4800",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -4800.0,
+          4800.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "flat2d_L1_top1000_x4800",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -4800.0,
+          4800.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_up_L1_top1000_x2400_h16",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "terrain2d_down_L1_top1000_x2400_h16",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 5000
+    },
+    {
+      "name": "flat2d_L1_top1000_x2400_h16",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 5000
+    },
+    {
+      "name": "block_flat_L1_top1000_x2400",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "terrain": {
+        "slope": 0.0
+      },
+      "default": false
+    },
+    {
+      "name": "block_up_L1_top1000_x2400",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "default": false
+    },
+    {
+      "name": "block_down_L1_top1000_x2400",
+      "level": "L1",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "default": false
+    },
+    {
+      "name": "terrain2d_up_L067_top1000_x2400",
+      "level": "L067",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 6000,
+      "default": false
+    },
+    {
+      "name": "terrain2d_down_L067_top1000_x2400",
+      "level": "L067",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "iterations": 6000,
+      "default": false
+    },
+    {
+      "name": "flat2d_L067_top1000_x2400",
+      "level": "L067",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "kind": "empty2d",
+      "parallel": false,
+      "terrain": {
+        "slope": 0.0
+      },
+      "iterations": 6000,
+      "default": false
+    },
+    {
+      "name": "block_flat_L067_top1000_x2400",
+      "level": "L067",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "terrain": {
+        "slope": 0.0
+      },
+      "default": false
+    },
+    {
+      "name": "block_up_L067_top1000_x2400",
+      "level": "L067",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "default": false
+    },
+    {
+      "name": "block_down_L067_top1000_x2400",
+      "level": "L067",
+      "domain": {
+        "z_top": 1000.0,
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 64.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "default": false
+    }
+  ],
+  "smoke_runs": [
+    {
+      "name": "smoke_terrain2d_up_top1000_x2400",
+      "level": "smoke",
+      "kind": "empty2d",
+      "parallel": false,
+      "domain": {
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 128.0
+      }
+    },
+    {
+      "name": "smoke_block_down_top1000_x2400",
+      "level": "smoke",
+      "domain": {
+        "x": [
+          -2400.0,
+          2400.0
+        ]
+      },
+      "level_override": {
+        "delta_max_h": 128.0
+      },
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      }
+    }
+  ]
+}

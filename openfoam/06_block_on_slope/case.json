@@ -1,0 +1,299 @@
+{
+  "case_id": "06_block_on_slope",
+  "title": "A 20 x 20 x 10 m block on a 10 % slope, wind upslope and downslope, with a flat control and terrain-only runs (realizable k-epsilon, two meshes)",
+  "kind": "building",
+  "parallel": true,
+  "budget_hours": 2.5,
+  "geometry": {
+    "building": {
+      "x": [
+        -10.0,
+        10.0
+      ],
+      "y": [
+        -10.0,
+        10.0
+      ],
+      "height": 10.0,
+      "note": "height above the ground at the block centre (x = 0, ground 16 m on the slope); the roof is horizontal at 26 m, so the west wall is 11 m and the east wall 9 m high"
+    }
+  },
+  "terrain": {
+    "type": "ramp_x",
+    "slope": 0.1,
+    "x_start": -160.0,
+    "x_end": 160.0,
+    "knee_half_length": 20.0,
+    "flatten": {
+      "x_centre": 0.0,
+      "half_width": 12.0,
+      "taper": 40.0,
+      "level_height": 10.0
+    },
+    "note": "ground 0 m for x < -180, a 10 % ramp rising to 32 m between parabolic knees (radius 400 m) at x = -160 and 160, flat 32 m for x > 180; constant along y. The block centre is mid-ramp at x = 0 (ground 16 m). The mesh levels follow the ground and are horizontal at the roof over |x| <= 12 m."
+  },
+  "domain": {
+    "x": [
+      -300.0,
+      300.0
+    ],
+    "y": [
+      -90.0,
+      90.0
+    ],
+    "z_top": 200.0,
+    "note": "120 m of flat ground before and after the ramp in both wind directions; 8H to each side; the flat top at 200 m is 168 m above the plateau (17H)"
+  },
+  "core": {
+    "x": [
+      -60.0,
+      60.0
+    ],
+    "y": [
+      -30.0,
+      30.0
+    ],
+    "z_top": 30.0,
+    "note": "uniform cells 5H upstream and downstream of the block in both wind directions, 2H to each side, and up to 3H above the local ground (computational height)"
+  },
+  "flow_angle_deg": 0.0,
+  "patches": {
+    "inflow": [
+      "west"
+    ],
+    "outflow": [
+      "east"
+    ],
+    "slip": [
+      "south",
+      "north"
+    ],
+    "top_profile": [
+      "top"
+    ]
+  },
+  "inflow": {
+    "profile": "log",
+    "z0": 0.1,
+    "reference_speed": 5.0,
+    "reference_height": 10.0
+  },
+  "levels": {
+    "L1": {
+      "delta": 1.0,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 8.0,
+      "min_iterations": 1500,
+      "note": "1 m: 20 cells across the block, 10 up its centre height"
+    },
+    "L067": {
+      "delta": 0.6666666666666666,
+      "ratio": 1.1,
+      "delta_max_h": 16.0,
+      "delta_max_z": 8.0,
+      "min_iterations": 2000,
+      "note": "2/3 m: refinement ratio 1.5 from L1, for the two-mesh agreement rule"
+    },
+    "smoke": {
+      "delta": 2.5,
+      "ratio": 1.15,
+      "delta_max_h": 32.0,
+      "delta_max_z": 16.0,
+      "min_iterations": 20,
+      "note": "toolchain check only; results are meaningless"
+    }
+  },
+  "iterations": {
+    "L1": 3000,
+    "L067": 4000,
+    "smoke": 40
+  },
+  "average_window": {
+    "L1": 1000,
+    "L067": 1000,
+    "smoke": 20
+  },
+  "write_interval": {
+    "L1": 500,
+    "L067": 500,
+    "smoke": 20
+  },
+  "closure": "realizableKE",
+  "purpose": [
+    "Reference for TERRAIN_PLAN.md milestone M1 (one block on one slope): how the windward front vortex, the roof flow and the lee recirculation of a block change when it stands on a 10 % slope, for wind upslope and downslope, against the same block on flat ground",
+    "Terrain-only 2D runs on the same x-z mesh: the flow the terrain alone gives (the terrain-first background of TERRAIN_PLAN.md A2), and how uniform the speed 1.5 m above a uniform slope really is (the physical floor of the M0 stair-noise gate)",
+    "A flat 2D run: whether the log approach profile (z0 0.1 m, 5 m/s at 10 m, the dtcc-qes defaults) stays horizontally homogeneous on this mesh",
+    "Two meshes (1 m and 2/3 m) for the two-mesh agreement rule of TERRAIN_PLAN.md 6.8"
+  ],
+  "runs": [
+    {
+      "name": "terrain2d_up_L1",
+      "level": "L1",
+      "kind": "empty2d",
+      "parallel": false
+    },
+    {
+      "name": "terrain2d_down_L1",
+      "level": "L1",
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false
+    },
+    {
+      "name": "flat2d_L1",
+      "level": "L1",
+      "terrain": {
+        "slope": 0.0
+      },
+      "kind": "empty2d",
+      "parallel": false
+    },
+    {
+      "name": "terrain2d_up_L067",
+      "level": "L067",
+      "kind": "empty2d",
+      "parallel": false
+    },
+    {
+      "name": "terrain2d_down_L067",
+      "level": "L067",
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      },
+      "kind": "empty2d",
+      "parallel": false
+    },
+    {
+      "name": "flat2d_L067",
+      "level": "L067",
+      "terrain": {
+        "slope": 0.0
+      },
+      "kind": "empty2d",
+      "parallel": false
+    },
+    {
+      "name": "block_flat_L1",
+      "level": "L1",
+      "terrain": {
+        "slope": 0.0
+      }
+    },
+    {
+      "name": "block_up_L1",
+      "level": "L1"
+    },
+    {
+      "name": "block_down_L1",
+      "level": "L1",
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      }
+    },
+    {
+      "name": "block_flat_L067",
+      "level": "L067",
+      "terrain": {
+        "slope": 0.0
+      }
+    },
+    {
+      "name": "block_up_L067",
+      "level": "L067"
+    },
+    {
+      "name": "block_down_L067",
+      "level": "L067",
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      }
+    }
+  ],
+  "smoke_runs": [
+    {
+      "name": "smoke_block_up",
+      "level": "smoke"
+    },
+    {
+      "name": "smoke_block_down",
+      "level": "smoke",
+      "flow_angle_deg": 180.0,
+      "patches": {
+        "inflow": [
+          "east"
+        ],
+        "outflow": [
+          "west"
+        ],
+        "slip": [
+          "south",
+          "north"
+        ],
+        "top_profile": [
+          "top"
+        ]
+      }
+    },
+    {
+      "name": "smoke_terrain2d_up",
+      "level": "smoke",
+      "kind": "empty2d",
+      "parallel": false
+    }
+  ]
+}
