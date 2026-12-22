@@ -248,7 +248,7 @@ into develop `8a514c9`):
 - **Courtyard fix.** The tall-building zone measures its reach from the outer ring and turns its sectors about
   the outer ring's vertex mean. Towers without a courtyard whose vertex mean lies inside are unchanged.
 
-Builds: **before** = develop `fff25a2` (identity `786a7016…`), **after** = develop `8a514c9` (identity
+Builds: **before** = develop `fff25a2` (identity `1f92f9b1…`; the `786a7016…` in its CHANGELOG was stale), **after** = develop `8a514c9` (identity
 `c33b8162…`). Both are built the same way (AppleClang 17 Release, Python 3.13) in their own worktrees.
 
 **A. The declared campaign again** (`PACKAGE_GATE_PHASE=fixes`, output `dtcc-sim-comparison/output/fixes-gate/`).
@@ -274,3 +274,21 @@ information only.
 **If one fails**, the fixes stay (they remove a physical defect: a cap that raises speed, and a zone inside a
 building), and the failure is reported to the user with its cause before the release. No constant, threshold
 or setting is changed after the runs.
+
+## Re-check results (2026-12-22)
+
+All 368 runs (184 per build) converged; code fingerprints `da9a5961…` (before) and `1f83aba0…` (after).
+Reports: `dtcc-sim-comparison/output/fixes-gate/report.md` (A), `output/fixes-check/aij/<arm>/report.md` (B),
+`output/fixes-check/reference/summary.md` and `output/fixes-check/demo-summary.csv` (C). The before build's
+records are in the `dtcc-qes-before` worktree (`dtcc-sim-comparison/output/fixes-gate/`).
+
+**Verdict: the fixes pass all three rules.**
+
+| Rule | Result |
+|---|---|
+| A. Option 5 against option 2 on the after build | **Pass, unchanged.** 0 harm, 11 not resolvable, none significant; the pooled C-2H \|bias\| view is referred as before (per direction −0.030, pooled +0.038). Benefit still fails: Δq +0.001 [−0.010, +0.012] at 2 m, −0.004 [−0.015, +0.007] at 1 m, the same values as the original campaign. |
+| B. After against before, AIJ | **Pass.** 0 harm and 0 unresolvable rows for both arms at both spacings. Option 2: everything but Case E is bitwise identical (the courtyard fix touches only Case E's buildings), and E's scores move by less than 0.0001. Option 5: A and B bitwise identical; the largest change on any gated score is −0.0008 (E-before K_scalar q at 1 m). Case D 45° unchanged (R 0.386, hits 25 / 23). Cost unchanged. |
+| C. After against before, dtcc-sim | **Pass.** 0 robustly better, 0 robustly worse, 1380 unresolved cells. The seven street cases are bitwise identical; the demo planes change by 0.002–0.005 m/s on average (max 0.74 m/s at single points). Demo p90 direction error 47.03 → 47.20°, 30.80 → 30.84°, 29.88 → 29.87° at 1.75 / 5 / 10 m; median within 0.02°; speed bias +0.005 m/s (information). |
+
+The reference set has 13 case folders (six demo directions and seven streets), not the 8 named in the
+declaration; all 13 were scored.
