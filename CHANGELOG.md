@@ -28,7 +28,9 @@ inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
     cannot. The solve then redistributes the flow: more cells slow down than speed up, but cells beside capped
     streets (mostly cross streets) can get faster by 0.1–0.3 m/s, and up to about 1 m/s in a few near-calm
     cells at block corners where a capped stretch ends. The checks below ran before the clamp and the
-    tall-building courtyard fix; their re-check is in CANYON_CAVITY_OPTIONS.md.
+    tall-building courtyard fix. Re-checked against the build before both fixes (CANYON_CAVITY_OPTIONS.md): on
+    AIJ no gated row is harmed (largest score change 0.0008, Case D 45° and the verdicts unchanged), and
+    against dtcc-sim no direction cell changes robustly (demo p90 within 0.2°).
   - AIJ (A–E at 2 m and 1 m, all 16 E directions, against the package with the gated cavity;
     CANYON_CAVITY_OPTIONS.md): no harm on any gated row, held-out A, B and C included; no speed benefit
     (Δq +0.001 at 2 m, −0.004 at 1 m, both intervals across zero). Case D at 0° improves (hits 30 → 34,
@@ -100,8 +102,8 @@ inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
     point, which for a courtyard ring is an interior point on one side. Before, a 40 m perimeter block wrote
     the zone into its courtyard (speed change 0.5 m/s mean, k up to 0.48 m²/s²) and mirrored winds gave
     unmirrored zones. Results change only for eligible towers with a courtyard or whose vertex mean lies
-    outside the footprint, which needs `Footprints()` (the dataset workflows fill courtyards). Found after the
-    checks above, which have not been re-run with it.
+    outside the footprint, which needs `Footprints()` (the dataset workflows fill courtyards). On AIJ only
+    Case E changes, by less than 0.0001 on every gated score.
   - Payloads: `Parameterizations.to_dict()` writes every field, and `from_dict` reads a missing package setting
     as off (it predates the setting). `Turbulence.to_dict()` now always writes `horizontal_gradient`; a stored
     dataset request from an earlier release records the local numerics version and is refused rather than
