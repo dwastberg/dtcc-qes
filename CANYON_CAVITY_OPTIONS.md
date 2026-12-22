@@ -238,3 +238,39 @@ Informational:
 - `pedestrian-v1` re-qualification (as before);
 - the terrain branch. `canyon_search="street_axis_v1"` assumes flat ground; this branch has no terrain, but
   the default must be checked when terrain is merged.
+
+## Re-check after the bound clamp and the courtyard fix (declared 2026-12-22, before any run)
+
+Two native fixes landed on main after the campaign above (RELEASE_REVIEW.md S1, S2; main `2f9c998`, merged
+into develop `8a514c9`):
+- **Bound clamp.** On a street turned against the grid the bound could raise or reverse a face component;
+  it now only moves a face toward zero. Grid-aligned streets are unchanged.
+- **Courtyard fix.** The tall-building zone measures its reach from the outer ring and turns its sectors about
+  the outer ring's vertex mean. Towers without a courtyard whose vertex mean lies inside are unchanged.
+
+Builds: **before** = develop `fff25a2` (identity `786a7016…`), **after** = develop `8a514c9` (identity
+`c33b8162…`). Both are built the same way (AppleClang 17 Release, Python 3.13) in their own worktrees.
+
+**A. The declared campaign again** (`PACKAGE_GATE_PHASE=fixes`, output `dtcc-sim-comparison/output/fixes-gate/`).
+The combo arms, settings and rules 1 and 2 above, unchanged, on the after build: option 5 (`signed_bound`)
+against option 2 (`production`, now set to the legacy canyon explicitly because the default carries option 5).
+The same campaign runs on the before build as the reference for B.
+
+**B. Before against after, AIJ.** For each arm, the after build against the before build, under the same
+gates: paired bootstrap, margins q/R 0.03, |bias| 0.02 per direction, tail 0.03, on A–E at 2 m and 1 m.
+
+**C. Before against after, dtcc-sim direction** (`fixes_check.py`). The default model at 1 m on the 8
+reference cases and the demo case, after against before, with reference_check's robustness rule (same sign on
+every mesh, beyond dtcc-sim's own mesh change and the minimum effect). Direction is primary; speed is
+information only.
+
+**Pass rule for the fixes.**
+1. **A:** option 5 still has no harm against option 2 (rule 1). Rule 2 (benefit) is reported; it failed before
+   and is not expected to change.
+2. **B:** no harm, after against before, for option 5 at either spacing.
+3. **C:** no robustly worse direction cell on the reference cases, and no worse demo direction p90 at any of
+   the three heights beyond 1 degree.
+
+**If one fails**, the fixes stay (they remove a physical defect: a cap that raises speed, and a zone inside a
+building), and the failure is reported to the user with its cause before the release. No constant, threshold
+or setting is changed after the runs.

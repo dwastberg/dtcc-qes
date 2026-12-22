@@ -4,6 +4,7 @@
     PACKAGE_GATE_PHASE=5b .venv/bin/python dtcc-sim-comparison/package_gate.py campaign  # phase 5b arms
     PACKAGE_GATE_PHASE=cavity .venv/bin/python dtcc-sim-comparison/package_gate.py campaign  # oblique cavity phase 4
     PACKAGE_GATE_PHASE=combo .venv/bin/python dtcc-sim-comparison/package_gate.py campaign   # gated + signed + bound
+    PACKAGE_GATE_PHASE=fixes .venv/bin/python dtcc-sim-comparison/package_gate.py campaign   # combo again, after S1/S2
 
     .venv/bin/python dtcc-sim-comparison/package_gate.py campaign            # every arm, 2 m then 1 m
     .venv/bin/python dtcc-sim-comparison/package_gate.py runs --resolution 2 --arm package
@@ -36,7 +37,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-VALIDATION = ROOT / ".worktrees" / "openfoam-slope" / "validation"
+VALIDATION = ROOT / "validation"
 PHASE = os.environ.get("PACKAGE_GATE_PHASE", "3")
 CONTROL = "production"
 PHASES = {
@@ -76,6 +77,14 @@ PHASES = {
     # package with the gated cavity; the candidate adds the signed tangent and the bound.
     "combo": dict(out=HERE / "output" / "combo-gate", base=dict(lee_cavity="reflected_gated_v1"), arms={
         "production": (),
+        "signed_bound": (("along_street_projection", "signed"), ("canyon_search", "street_axis_v1"),
+                         ("along_street_profile", "mw_cap_v1")),
+    }),
+    # The combo campaign again after the bound clamp and the courtyard fix (CANYON_CAVITY_OPTIONS.md, declared
+    # 2026-12-22). The default package now carries option 5, so the control sets the legacy canyon explicitly.
+    "fixes": dict(out=HERE / "output" / "fixes-gate", base=dict(lee_cavity="reflected_gated_v1"), arms={
+        "production": (("along_street_projection", "legacy"), ("canyon_search", "legacy"),
+                       ("along_street_profile", "legacy")),
         "signed_bound": (("along_street_projection", "signed"), ("canyon_search", "street_axis_v1"),
                          ("along_street_profile", "mw_cap_v1")),
     }),

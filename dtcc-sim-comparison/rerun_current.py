@@ -161,7 +161,7 @@ def main():
     args = parser.parse_args()
     if "QES_CURL" in os.environ or "GAP_SIGNED_ALONG" in os.environ:
         raise RuntimeError("Clear the prototype environment variables first")
-    sys.path.insert(0, str(ROOT.parent / ".worktrees" / "openfoam-slope" / "validation"))
+    sys.path.insert(0, str(ROOT.parent / "validation"))
     globals()[args.task](args)
 
 
