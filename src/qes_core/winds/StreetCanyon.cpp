@@ -581,7 +581,9 @@ void PolyBuilding::streetCanyon(WINDSGeneralData *WGD)
               const float a = u * cos_along + v * sin_along;
               const float B = std::abs(along_vel_mag);
               const float a_new = std::copysign(std::min(std::abs(a), B), a);
-              const float value = own + (a_new - a) * (axis == 0 ? cos_along : sin_along);
+              // The cap may only move the face toward zero: never raise or reverse a face component.
+              const float value = std::clamp(own + (a_new - a) * (axis == 0 ? cos_along : sin_along),
+                                             std::min(0.0f, own), std::max(0.0f, own));
               if(observe)event("bound",{double(id),double(y_id),double(k),double(face),double(axis),own,value,a,B,double(legacy),double(x_id_obs),other,double(fi),double(fj)});
               if (legacy) return;
               auto &candidates = axis == 0 ? WGD->canyonBoundU : WGD->canyonBoundV;

@@ -16,7 +16,7 @@ Two things that belong together and cannot be switched separately.
 |---|---|---|
 | Eligibility | Weight 0 at a roof-height ratio H/h of 1.5, 1 at 2.5. h is the area-weighted mean roof height of the other buildings within 2 H. A building without neighbours is not eligible. | Chosen; agrees with Reiter's reduction factors (0.55 at H/h = 2, 0.85 at 3) |
 | Target speed | The undisturbed inflow speed at the same height times a ratio that depends on H: beside the building 1.94 at 48 m, 2.38 at 72 m, 2.74 at 96 m; in front 0.58, 1.20, 1.36. | Reiter (2010), *Environment and Planning B* 37, 857–873, Fig. 5 and Fig. 7 |
-| Reach | 0.75 H from the walls, cosine decay | Chosen; the measured effect in AIJ Case E ends between 0.5 and 0.75 H |
+| Reach | 0.75 H from the outer walls, cosine decay; a courtyard enclosed by the tower is not in the zone | Chosen; the measured effect in AIJ Case E ends between 0.5 and 0.75 H |
 | Height | Full weight up to 0.25 H, none above 0.5 H | Chosen |
 | Sector | The ratio runs from the front value on the upwind axis to the side value at 90°; the zone fades out between 90° and 150°, so the near wake is left alone. Faces a cavity wrote are skipped. | Chosen |
 | Direction | Reversed on the upwind axis, tangential around the building beside it | Chosen |
@@ -46,7 +46,7 @@ Cases A and B (isolated buildings) are bit-identical. The result is stable under
 3. **Downwind of the tower** the rise is short: +0.09 against +0.25 measured in Case E.
 4. **The nearest 15 m** (8 probes in Case E) are off by +0.14 before and +0.12 after construction.
 5. **Heights must be full-scale metres.** The speed ratios are a function of the building height in metres. A model-scale geometry gives wrong ratios.
-6. **Sectors use the building centroid.** For a long slab the corner position is approximate.
+6. **Sectors turn about the vertex mean of the outer ring.** For a long slab the corner position is approximate.
 7. **The shelter rule saturates.** In dense arrays the deficit reaches 1.0 in places.
 8. **Any eligible building gets a zone**, also an existing one. In Case E before construction one probe changes by 0.39 while the mean levels do not move.
 

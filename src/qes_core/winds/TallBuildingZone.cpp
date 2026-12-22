@@ -10,7 +10,8 @@
 // - Eligibility: by the ratio of the roof height to the area-weighted mean roof height of the other
 //   buildings nearby; a building without neighbours is not eligible, so isolated buildings are unchanged.
 // - Reach: from the walls, cosine decay. Height: full weight near the ground, none above half the height.
-// - Sector: the angle theta from the upwind direction about the centroid. The ratio runs from the vortex
+// - Reach: measured from the outer ring only, so a courtyard enclosed by the tower is not in the zone.
+// - Sector: the angle theta from the upwind direction about the vertex mean of the outer ring. The ratio runs from the vortex
 //   value at 0 to the corner value at 90 degrees; the zone fades out between 90 and 150 degrees, so the
 //   near wake is not touched. Faces a cavity wrote are skipped (wake code 3: the cavity mask; wake code 2:
 //   faces next to a cavity cell, flag 4).
@@ -46,6 +47,7 @@ struct Footprint
 {
   std::vector<double> x, y;// flattened closed rings: each ring repeats its first vertex
   std::vector<std::size_t> ring_offsets;
+  std::vector<std::size_t> outer_ring;// { 0, end of the outer ring }
   double area = 0, roof = 0, height = 0, base = 0, cx = 0, cy = 0;
   double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
 
@@ -58,9 +60,15 @@ struct Footprint
       px, py);
   }
 
-  double distance(double px, double py) const// 0 inside
+  // Distance to the outer ring only: 0 inside it, courtyards included. The zone lies outside the building,
+  // so a courtyard enclosed by the tower is not part of it.
+  double outerDistance(double px, double py) const
   {
-    const double d2 = distanceSq(px, py);
+    const double d2 = polygon_rings::distanceSqToRings(
+      outer_ring[1], outer_ring,
+      [&](std::size_t i) { return x[i]; },
+      [&](std::size_t i) { return y[i]; },
+      px, py);
     return d2 > 0.0 ? std::sqrt(d2) : 0.0;
   }
 };
@@ -107,8 +115,16 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
     p.base = building->base_height;
     p.height = building->H;
     p.roof = p.base + p.height;
-    p.cx = building->building_cent_x;
-    p.cy = building->building_cent_y;
+    p.outer_ring = { 0, p.ring_offsets[1] };
+    // Sector origin: the vertex mean of the outer ring. PolyBuilding's reference point moves to an interior
+    // point for concave and courtyard rings (it must lie in the solid); the sectors need the geometric centre.
+    const std::size_t outer_vertices = p.ring_offsets[1] - 1;// the closing vertex repeats the first
+    for (std::size_t i = 0; i < outer_vertices; i++) {
+      p.cx += p.x[i];
+      p.cy += p.y[i];
+    }
+    p.cx /= double(outer_vertices);
+    p.cy /= double(outer_vertices);
     prints.push_back(std::move(p));
   }
   const bool has_wake = !wakeDeficitU.empty();
@@ -172,7 +188,7 @@ void WINDSGeneralData::applyTallBuildings(const std::vector<float> &inflow_u, co
 
     // weight and target unit vector at a point; returns the horizontal weight (0 outside the zone)
     auto zone = [&](double px, double py, double &ratio, double &tx, double &ty) {
-      const double d = tower.distance(px, py);
+      const double d = tower.outerDistance(px, py);
       if (d <= 0 || d >= reach) return 0.0;
       const double rx = px - tower.cx, ry = py - tower.cy, r = std::hypot(rx, ry);
       if (!(r > 0)) return 0.0;

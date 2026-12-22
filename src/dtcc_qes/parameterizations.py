@@ -107,8 +107,10 @@ class Parameterizations:
     from the wind (streets parallel to the wind included), as far as the wake length for wind normal to
     that face, and caps the along-street part of the existing field at the profile of Wang (2012) as
     parameterized by Maison et al. (2022a), on faces the canyon zone did not write. The profile slows the
-    flow in streets within 45 degrees of the wind and is the log profile otherwise. The bound never
-    raises a speed and writes no vertical velocity or cell flag.
+    flow in streets within 45 degrees of the wind and is the log profile otherwise. The bound only moves a
+    face component of the initial field toward zero, never raising or reversing it, and writes no vertical
+    velocity or cell flag; the solve then redistributes the flow, so cells beside capped streets can get
+    faster.
 
     ``lee_cavity`` (default ``"reflected_gated_v1"`` with ``wake=2``, ``"legacy"`` otherwise; any other
     value requires ``wake=2`` without ``wake_blend``) sets the direction of the code-2 wake cavity.

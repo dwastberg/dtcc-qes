@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `f9a94178f1fd3951d57159ef52c0fb10f5c4044c0517e7f2095d83b2fee5950c`
+Native identity `fecec974e3d9d4cd2b234ca1d13655cb5161d779aaa874cf27f0792edc72f0da`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through two additions to the default package, in the wake cavity behind lee faces
 turned more than 22.5 degrees from the wind and inside street canyons. `pedestrian-v1` remains unqualified, as
@@ -37,8 +37,15 @@ since 0.1.0b5.
   - `canyon_search="street_axis_v1"` with `along_street_profile="mw_cap_v1"` (always together) keeps the canyon
     stage and then searches each face along its own outward normal, streets parallel to the wind included, to
     cap the along-street part of the field at the profile of Wang (2012) as parameterized by Maison et al.
-    (2022a), on faces the canyon stage did not write. It never raises a speed and writes no vertical velocity
-    or cell flag. Flat ground only.
+    (2022a), on faces the canyon stage did not write. It only moves a face component of the initial field
+    toward zero, never raising or reversing it, and writes no vertical velocity or cell flag. Flat ground only.
+    The solve then redistributes the flow: more cells slow down than speed up, but cells beside capped streets
+    (mostly cross streets) can get faster by 0.1–0.3 m/s, and up to about 1 m/s in a few near-calm cells at
+    block corners where a capped stretch ends.
+  - On a street turned against the grid, capping the along-street part of a face's vector could raise or
+    reverse the face's own component (1–4 % of capped faces at 20° and 35°, up to +2.5 m/s). The cap is now
+    clamped so it cannot. This was found after the checks below, which have not been re-run with it; on a test
+    block city 4–8 % fewer cells get faster than without the clamp.
   - Against dtcc-sim (development cases) the direction error in street gaps falls (demo case 56 → 26 degrees at
     1.75 m; plane p90 63/53/39 → 47/31/30 degrees at 1.75/5/10 m). On AIJ no gated row is harmed and there is no
     speed benefit; Case D at 0 degrees improves (hits 30 → 34) and its narrow streets slow toward the
@@ -72,6 +79,13 @@ since 0.1.0b5.
     calmer, unsafe cells fall from 0.28 % to 0.15 %, and the wall time rises by 14–26 %.
   - `pedestrian-v1` qualifies only the earlier model, so the package makes adaptive runs
     `unqualified_model_settings` until the policy is re-qualified.
+  - The tall-building zone stays out of a tower's own courtyard: its reach is measured from the outer ring
+    only, and its sectors turn about the vertex mean of the outer ring instead of the building's reference
+    point, which for a courtyard ring is an interior point on one side. Before, a 40 m perimeter block wrote
+    the zone into its courtyard (speed change 0.5 m/s mean, k up to 0.48 m²/s²) and mirrored winds gave
+    unmirrored zones. Results change only for eligible towers with a courtyard or whose vertex mean lies
+    outside the footprint, which needs `Footprints()` (the dataset workflows fill courtyards). Found after the
+    checks above, which have not been re-run with it.
   - Payloads: `Parameterizations.to_dict()` writes every field, and `from_dict` reads a missing package setting
     as off (it predates the setting). `Turbulence.to_dict()` now always writes `horizontal_gradient`; a stored
     dataset request from an earlier release records the local numerics version and is refused rather than
