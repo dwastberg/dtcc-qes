@@ -1,4 +1,4 @@
-"""Historical wind comfort from bounds; uses this environment's dtcc-core."""
+"""Historical wind comfort from bounds. Edit the settings below; the script takes no arguments."""
 
 from pathlib import Path
 
@@ -13,7 +13,7 @@ MAX_CELLS = 50_000_000  # Cell limit for the full buffered simulation domain.
 CRITERION = "lawson_2019"  # Also "nen8100" (mean wind only).
 SOURCE = "LM"  # Also "OSM".
 GUST_GRADIENT = "fixed_8m"  # 8 m horizontal span for the Lawson gust screen.
-WEATHER_SOURCE = "open_meteo"  # Also "SMHI"
+WEATHER_SOURCE = "open_meteo"  # Also "smhi".
 START = None  # Default: twelve calendar months before END.
 END = None  # Default: first of the previous month, exclusive, in UTC.
 SAVE_RESULT = True

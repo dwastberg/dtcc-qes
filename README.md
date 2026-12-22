@@ -85,11 +85,12 @@ examples.
 
 ```sh
 uv sync --frozen --group dev
-uv run --frozen --no-sync python demo/wind_dataset.py --bounds 319920 6397860 320000 6397940 --resolution 2
+uv run --frozen --no-sync python demo/wind_dataset.py
 ```
 
-Fetching new city or weather data requires network access. Add `--no-show` to
-the wind demo to run without an interactive plot. For a serial build, append
+The demos take no command-line arguments: edit the settings at the top of each
+script (bounds, resolution, wind or weather) and run it. Each one plots its result.
+Fetching new city or weather data requires network access. For a serial build, append
 `-Ccmake.define.DTCC_QES_OPENMP=OFF` to the sync command. With pip, install the
 compatible DTCC Core first, then build this checkout with plotting support.
 

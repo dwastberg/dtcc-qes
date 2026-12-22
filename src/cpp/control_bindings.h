@@ -5,6 +5,7 @@
 #include <nanobind/stl/optional.h>
 #include <cmath>
 #include <algorithm>
+#include <stdexcept>
 
 namespace control_binding {
 namespace nb = nanobind;

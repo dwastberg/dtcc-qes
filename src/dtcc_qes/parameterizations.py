@@ -108,8 +108,10 @@ class Parameterizations:
     streets within 45 degrees of the wind and is the log profile otherwise.
     ``along_street_profile="mw_cap_v1"`` (requires ``canyon_search="street_axis_v1"``) keeps production's
     canyon stage and then uses the street-axis search only to cap the along-street part of the existing
-    field at that profile, on faces production's canyons did not write; it never raises a speed and
-    writes no vertical velocity or cell flag. See ``docs/SKEWED_VORTEX_PLAN.md`` (phases 5 and 5b) and
+    field at that profile, on faces production's canyons did not write; it only moves a face component
+    of the initial field toward zero, never raising or reversing it, and writes no vertical velocity or
+    cell flag (the solve then redistributes the flow, so cells beside capped streets can get faster).
+    See ``docs/SKEWED_VORTEX_PLAN.md`` (phases 5 and 5b) and
     ``docs/ALONG_STREET_PROFILE_PLAN.md``.
 
     ``canyon_vortex`` (experimental, default ``"legacy"``) and ``along_street_projection`` (default

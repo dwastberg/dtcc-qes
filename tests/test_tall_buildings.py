@@ -201,3 +201,36 @@ def test_courtyard_neighbours_are_translation_invariant():
     assert float(patch_a.max()) > 0.05
     np.testing.assert_allclose(patch_a, patch_b, rtol=0, atol=1e-2)
 
+
+
+def perimeter_block():
+    """A 40 m perimeter block (60 x 60 m, 30 x 30 m courtyard) at (100, 100) among eight 10 m houses."""
+    from shapely.geometry import box
+    from fixtures.footprints import building as make_building, city as make_city
+
+    block = make_building("block", box(70, 70, 130, 130).difference(box(85, 85, 115, 115)), 40.0)
+    houses = [make_building(f"house{n}", box(100 + dx - 7, 100 + dy - 7, 100 + dx + 7, 100 + dy + 7), 10.0)
+              for n, (dx, dy) in enumerate((dx, dy) for dx in (-55, 0, 55) for dy in (-55, 0, 55) if dx or dy)]
+    return make_city(block, *houses)
+
+
+def solve_block(parameterizations, direction):
+    return wind.run(perimeter_block(), speed=5.0, direction=direction, resolution=2.0, bounds=(0, 0, 0, 200, 200, 100),
+                    footprints=wind.Footprints(), solver=wind.Solver(max_iterations=400),
+                    parameterizations=parameterizations)
+
+
+def test_code2_zone_stays_out_of_the_towers_own_courtyard_and_centres_on_the_outer_ring():
+    """The zone lies outside the building: its reach is measured from the outer ring, so the courtyard is not
+    in it, and its sectors turn about the vertex mean of the outer ring, so mirrored winds give mirrored zones.
+    Before, the courtyard got zone turbulence (k up to 0.17 m^2/s^2 here) and the sector origin sat at an
+    interior point on one side of the ring (mirror mismatch 7.5 against 0.7 now, which is the solve's)."""
+    off, on, mirrored = solve_block(OFF2, 270.0), solve_block(ON2, 270.0), solve_block(ON2, 90.0)
+    x, y = np.meshgrid(on.x + on.origin[0], on.y + on.origin[1])
+    courtyard = (np.abs(x - 100) < 15) & (np.abs(y - 100) < 15)
+    k = on.wake.tke[0]
+    assert k[~courtyard].max() > 1.0  # the zone is active around the block
+    assert k[courtyard].max() == 0
+    change = np.linalg.norm(np.asarray(on.velocity)[0] - np.asarray(off.velocity)[0], axis=-1)
+    assert change[courtyard].mean() < 0.005
+    assert np.abs(mirrored.wake.tke[0][:, ::-1] - k).max() < 0.15 * k.max()

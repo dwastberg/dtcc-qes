@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `786a7016011bacdb94d2cf7f6ff3e78c97735cc090b98b404edb63f28655b334`
+Native identity `c33b816265d3fe4b551066e5c60055337a63cf2e359c43a104a680d3ec150c4b`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
@@ -22,6 +22,13 @@ inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   resolves to `"legacy"`). The along-street wind in a canyon follows the wind's own sense along the street, and
   where a street runs with the wind its speed is capped at the Wang / Maison profile; flags are unchanged. The
   native `ModelSettings` defaults stay legacy, and a payload without the fields reads as legacy.
+  - The bound only moves a face component of the initial field toward zero, never raising or reversing it. On a
+    street turned against the grid, capping the along-street part of a face's vector could raise or reverse the
+    face's own component (1–4 % of capped faces at 20° and 35°, up to +2.5 m/s); the cap is now clamped so it
+    cannot. The solve then redistributes the flow: more cells slow down than speed up, but cells beside capped
+    streets (mostly cross streets) can get faster by 0.1–0.3 m/s, and up to about 1 m/s in a few near-calm
+    cells at block corners where a capped stretch ends. The checks below ran before the clamp and the
+    tall-building courtyard fix; their re-check is in CANYON_CAVITY_OPTIONS.md.
   - AIJ (A–E at 2 m and 1 m, all 16 E directions, against the package with the gated cavity;
     CANYON_CAVITY_OPTIONS.md): no harm on any gated row, held-out A, B and C included; no speed benefit
     (Δq +0.001 at 2 m, −0.004 at 1 m, both intervals across zero). Case D at 0° improves (hits 30 → 34,
@@ -68,6 +75,9 @@ inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
   - The suite has no duplicate, vacuous or misplaced tests, and no `archive` tests; CI builds and runs the
     native tests before pytest, so the monitor parity tests run.
   - The AIJ validation campaigns (`validation/`) and the native study probes are on `develop` only.
+  - The native sources include `<stdexcept>` where they throw standard exceptions, so GCC builds them again
+    (Linux and the sdist build had failed since early December).
+  - The demos take no command-line arguments; their settings are constants at the top of each script.
 - **Default model package; changes default results.** With the default `wake=2`, `wind.Parameterizations()`
   now resolves four settings to a package that selects itself from the buildings: the tall-building zone
   (`tall_buildings=1`), edge diffusion (`edge_diffusion=0.072`, `edge_diffusion_keep_far_wake=True`) and the new
@@ -85,6 +95,13 @@ inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
     calmer, unsafe cells fall from 0.28 % to 0.15 %, and the wall time rises by 14–26 %.
   - `pedestrian-v1` qualifies only the earlier model, so the package makes adaptive runs
     `unqualified_model_settings` until the policy is re-qualified.
+  - The tall-building zone stays out of a tower's own courtyard: its reach is measured from the outer ring
+    only, and its sectors turn about the vertex mean of the outer ring instead of the building's reference
+    point, which for a courtyard ring is an interior point on one side. Before, a 40 m perimeter block wrote
+    the zone into its courtyard (speed change 0.5 m/s mean, k up to 0.48 m²/s²) and mirrored winds gave
+    unmirrored zones. Results change only for eligible towers with a courtyard or whose vertex mean lies
+    outside the footprint, which needs `Footprints()` (the dataset workflows fill courtyards). Found after the
+    checks above, which have not been re-run with it.
   - Payloads: `Parameterizations.to_dict()` writes every field, and `from_dict` reads a missing package setting
     as off (it predates the setting). `Turbulence.to_dict()` now always writes `horizontal_gradient`; a stored
     dataset request from an earlier release records the local numerics version and is refused rather than

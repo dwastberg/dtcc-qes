@@ -3,6 +3,7 @@
 #include "api/monitor_types.h"
 #include "solver/solver.h"
 #include <functional>
+#include <stdexcept>
 
 namespace dtcc_qes {
 // Compiled once for one begun condition. Owns only slab/window/history buffers,

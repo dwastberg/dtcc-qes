@@ -4,6 +4,7 @@
 #include "dtcc/api/canyon_contract.h"
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 
 void require(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
 int main() {

@@ -372,6 +372,49 @@ def test_bound_failure_does_not_leak_into_the_next_condition():
     np.testing.assert_array_equal(after["velocity"], fresh["velocity"])
 
 
+def oblique_street(rotation=20.0, length=80.0, depth=20.0, gap=16.0, height=18.0, centre=(100.0, 100.0)):
+    """Two blocks with a 16 m street between them, turned against the grid."""
+    turn = np.radians(rotation)
+    rotate = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    city = City()
+    for n, y0 in enumerate((-gap / 2 - depth, gap / 2)):
+        corners = np.array([(-length / 2, y0), (-length / 2, y0 + depth), (length / 2, y0 + depth), (length / 2, y0)])
+        building = Building(id=f"block-{n}")
+        building.measured_height = height
+        building.add_geometry(Surface(vertices=np.c_[corners @ rotate.T + np.asarray(centre), np.zeros(4)]),
+                              GeometryType.LOD0)
+        city.add_building(building)
+    return city
+
+
+@pytest.mark.parametrize("direction", [90.0, 157.5])
+def test_bound_never_raises_or_reverses_a_face_on_an_oblique_street(direction):
+    """On a street turned against the grid, capping the along-street part of a face's vector changes its own
+    component by the along-street share of the cut, which could raise or reverse it (up to +0.49 m/s here
+    before the clamp). Every capped face must move toward zero and keep its sign."""
+    from dtcc_qes import _qes
+    from dtcc_qes.wind import _native_solver
+
+    profile = wind.LogProfile(5.0, direction, reference_height=10.0, roughness_length=0.1)
+    monitor = wind.MonitorSpec((0, 200, 0, 200), heights=(), receptors=(wind.Receptor("p", 5, 5, 3),),
+                               global_mass=True, turbulence=True, history_limit=20)
+    bounded = wind.Solver(max_solve_seconds=60, checkpoint_interval=3, monitor=monitor)
+    options = _native_solver(bounded)
+    options.max_iterations = 1
+    condition = _qes.WindCondition()
+    condition.speed, condition.reference_height, condition.direction = 5.0, 10.0, direction
+    with wind.prepare(oblique_street(), profile, resolution=2.0, bounds=(0, 0, 0, 200, 200, 60),
+                      turbulence=wind.Turbulence()) as model:  # the default package: signed tangent with the bound
+        trace = model._runner._solve_trace(condition, options, control=bounded._native(model._prepared.origin, None),
+                                           cells=[[1, 1, 1]], canyon_buildings=[0, 1], maximum_decisions=100_000,
+                                           building_frames=False)["trace"]
+    # bound event columns (StreetCanyon.cpp): id, y_id, k, face, axis, own, value, a, B, legacy, ...
+    rows = np.asarray(trace["canyon_values"])[np.asarray(trace["canyon_events"]) == "bound"]
+    own, value = rows[:, 5], rows[:, 6]
+    assert (np.abs(value - own) > 0.1).sum() > 1000  # the cap is active
+    assert np.all(np.abs(value) <= np.abs(own)) and np.all(value * own >= 0)
+
+
 SIGNED_BOUND = legacy_canyon(along_street_projection="signed", canyon_search="street_axis_v1",
                                       along_street_profile="mw_cap_v1")
 

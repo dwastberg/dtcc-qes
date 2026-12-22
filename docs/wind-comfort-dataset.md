@@ -136,13 +136,9 @@ criteria, single preparation/release, coordinates, provenance, plots and exports
 Existing wind, prepared-wind, Dataset and comfort tests cover shared behavior.
 The runnable real-data example is `demo/wind_comfort_dataset.py`. Set its variables
 at the top of the script; it takes no command-line arguments and plots by default.
-Set `SAVE_RESULT = True` to save PNG, GeoJSON and context JSON in `OUTPUT_DIR`. The fixed-span Lawson demo also saves `standing_review.png`. To compare the two comfort maps and measure narrow warnings directly from the exported cells, run the following from the repository root.
+Set `SAVE_RESULT = True` to save PNG, GeoJSON and context JSON in `OUTPUT_DIR`. The fixed-span Lawson demo also saves `standing_review.png`.
 
-```sh
-.venv/bin/python experiments/comfort_streaks/fixed_span/verify_demo.py wind-comfort-results
-```
-
-For the 1 m live LM/ERA5 demo on 2026-11-23, both estimators assessed 40,938 cells using 8,760 weather hours. The export check counted narrow warnings where a cell exceeded an activity threshold and most of its 5 × 5 neighbourhood fit that activity. It used 16,191 interior cells with common coverage at least 10 m from the nearest unassessed or exterior cell centre. The count for standing fell from 196 to one isolated cell. For occasional sitting it fell from 1,503 to 371, and the longest connected feature spanned 10 m along a grid axis, down from 38 m. Across the full map, the review field preserved 1,916 standing warnings issued only by the local estimator.
+The export check below compares the two comfort maps from those exported cells; its script is on the `develop` branch. For the 1 m live LM/ERA5 demo on 2026-11-23, both estimators assessed 40,938 cells using 8,760 weather hours. The export check counted narrow warnings where a cell exceeded an activity threshold and most of its 5 × 5 neighbourhood fit that activity. It used 16,191 interior cells with common coverage at least 10 m from the nearest unassessed or exterior cell centre. The count for standing fell from 196 to one isolated cell. For occasional sitting it fell from 1,503 to 371, and the longest connected feature spanned 10 m along a grid axis, down from 38 m. Across the full map, the review field preserved 1,916 standing warnings issued only by the local estimator.
 
 Live SMHI verification on 2026-11-16 selected Göteborg A (71420), 3.25 km from
 the example assessment centre. For [2025-10-01,2026-10-01) it returned 8,757 valid
