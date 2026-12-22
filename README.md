@@ -80,7 +80,7 @@ qualification for planning decisions.
 From a checkout, use Python 3.13 or later, CMake 3.18 or later and a C++17
 compiler. OpenMP is enabled by default. On macOS, install its runtime with
 `brew install libomp` before building. The locked environment includes the
-compatible `dtcc-core` revision from `dev/qes-updates` and Matplotlib for the
+compatible `dtcc-core` revision from its `develop` branch and Matplotlib for the
 examples.
 
 ```sh
@@ -95,7 +95,7 @@ Fetching new city or weather data requires network access. For a serial build, a
 compatible DTCC Core first, then build this checkout with plotting support.
 
 ```sh
-pip install "dtcc-core @ git+https://github.com/dtcc-platform/dtcc-core.git@4489c4ce1c4f2914404e0276a806d898ca654108"
+pip install "dtcc-core @ git+https://github.com/dtcc-platform/dtcc-core.git@797185e035d2342c6e91446c5548b41ef37cbf9b"
 pip install '.[plot]'
 ```
 
