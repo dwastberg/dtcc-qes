@@ -125,6 +125,11 @@ RUNS = (
     ("street", 37.5, 4.4),
     ("street", 67.5, 4.4),
     ("demo", 337.5, 6.25),
+) + (
+    # Oblique cavity phase 0d (OBLIQUE_CAVITY_PLAN.md rev 2): the second mesh for the two development
+    # streets that have only one, so that both become mesh-paired before phase 2 is scored.
+    ("street", 15.0, 4.4),
+    ("street", 45.0, 4.4),
 )
 PHASE5_HELD_OUT = {("demo", 247.5), ("demo", 202.5), ("street", 37.5), ("street", 67.5), ("demo", 337.5)}
 BASELINE = ("demo", 270.0, 12.5)

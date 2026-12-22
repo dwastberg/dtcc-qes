@@ -2,6 +2,8 @@
 
     PACKAGE_GATE_PHASE=5 .venv/bin/python dtcc-sim-comparison/package_gate.py campaign   # phase 5 arms
     PACKAGE_GATE_PHASE=5b .venv/bin/python dtcc-sim-comparison/package_gate.py campaign  # phase 5b arms
+    PACKAGE_GATE_PHASE=cavity .venv/bin/python dtcc-sim-comparison/package_gate.py campaign  # oblique cavity phase 4
+    PACKAGE_GATE_PHASE=combo .venv/bin/python dtcc-sim-comparison/package_gate.py campaign   # gated + signed + bound
 
     .venv/bin/python dtcc-sim-comparison/package_gate.py campaign            # every arm, 2 m then 1 m
     .venv/bin/python dtcc-sim-comparison/package_gate.py runs --resolution 2 --arm package
@@ -64,12 +66,25 @@ PHASES = {
                          ("along_street_profile", "mw_cap_v1")),
         "signed": (("along_street_projection", "signed"),),
     }),
+    # Oblique cavity phase 4 (OBLIQUE_CAVITY_PLAN.md rev 3, declared 2026-12-22): both lee_cavity settings.
+    "cavity": dict(out=HERE / "output" / "cavity-gate", arms={
+        "production": (),
+        "gated": (("lee_cavity", "reflected_gated_v1"),),
+        "reflected": (("lee_cavity", "reflected_v1"),),
+    }),
+    # Option 5 against option 2 (CANYON_CAVITY_OPTIONS.md, declared 2026-12-22): production is now the default
+    # package with the gated cavity; the candidate adds the signed tangent and the bound.
+    "combo": dict(out=HERE / "output" / "combo-gate", base=dict(lee_cavity="reflected_gated_v1"), arms={
+        "production": (),
+        "signed_bound": (("along_street_projection", "signed"), ("canyon_search", "street_axis_v1"),
+                         ("along_street_profile", "mw_cap_v1")),
+    }),
 }
 OUT = PHASES[PHASE]["out"]
 RUNS = OUT / "runs"
 ARMS = PHASES[PHASE]["arms"]
 CANYON_SETTINGS = dict(along_street_projection="legacy", canyon_vortex="legacy", canyon_search="legacy",
-                       along_street_profile="legacy")
+                       along_street_profile="legacy", lee_cavity="legacy") | PHASES[PHASE].get("base", {})
 RESOLUTIONS = (2.0, 1.0)
 MEAN_SCORES = ("q", "r", "abs_bias")
 TAIL_SCORES = ("tail_bias", "slow_share")

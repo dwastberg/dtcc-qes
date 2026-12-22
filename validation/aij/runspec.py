@@ -32,7 +32,9 @@ STOPS = ("multiplier_change", "velocity", "fixed")
 # releases before the default package (CASE_D_PLAN.md section 13), so run keys and arm names keep their
 # meaning when the package defaults change. The package itself is an explicit arm (run_full_validation.PRODUCT).
 REFERENCE_PARAMETERIZATIONS = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=False,
-                                   district_background=False)
+                                   district_background=False, lee_cavity="legacy",
+                                   along_street_projection="legacy", canyon_search="legacy",
+                                   along_street_profile="legacy")
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,7 @@ class RunSpec:
             parts.append(f"z0u{self.canopy_roughness:.3g}-zb{self.blending_height:.3g}-w{self.district_weight:.3g}")
         if self.inflow == "canopy_exp":
             parts.append(f"a{self.canopy_attenuation:.3g}-H{self.blending_height:.3g}")
-        parts += [f"{name}{value:g}" for name, value in self.parameterizations]
+        parts += [f"{name}{value}" if isinstance(value, str) else f"{name}{value:g}" for name, value in self.parameterizations]
         parts += [None if self.relaxation is None else
                   f"w{self.relaxation}" if isinstance(self.relaxation, str) else f"w{self.relaxation:g}",
                   {"multiplier_change": None, "fixed": "fixed"}.get(self.stop, f"velocity{self.velocity_tolerance:.0e}"),

@@ -90,7 +90,11 @@ BASE_PARAMETERIZATIONS = {"wake": 2, "wake_blend": 0.0}
 # The shipped default model (CASE_D_PLAN.md section 13): this package with the fixed_8m turbulence gradient,
 # what run_full_validation.py runs without --reference-model. Settings are relative to
 # runspec.REFERENCE_PARAMETERIZATIONS, the model of earlier releases and the control of every comparison script.
-PRODUCT = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True)
+# lee_cavity joined the package on 2026-12-22 (OBLIQUE_CAVITY_PLAN.md phase 5), the signed tangent with the
+# along-street bound the same day (CANYON_CAVITY_OPTIONS.md option 5, the combo campaign).
+PRODUCT = dict(tall_buildings=1, edge_diffusion=0.072, edge_diffusion_keep_far_wake=True, district_background=True,
+               lee_cavity="reflected_gated_v1", along_street_projection="signed", canyon_search="street_axis_v1",
+               along_street_profile="mw_cap_v1")
 PRODUCT_GRADIENT = "fixed_8m"
 # Settings checked in every record: always for these, and for any other setting the spec changes.
 VERIFIED = ("wake", "wake_blend")
