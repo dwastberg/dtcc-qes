@@ -64,3 +64,44 @@ def test_solid_cells_are_ignored():
     got = trilinear((cx, cy, cz), fluid, field, pts)
     np.testing.assert_allclose(got, 1.0)
     assert np.isnan(trilinear((cx, cy, cz), fluid, field, np.array([[0.0, 0.0, 4.0]])))[0]
+
+
+# ---------------------------------------------------------------- case 06 helpers (case06.py)
+
+def test_case06_highpass_removes_the_trend_and_keeps_stairs():
+    import case06
+    x = np.arange(-100.0, 100.5, 1.0)
+    trend = 3.0 + 0.004 * x                                  # a smooth 1.3x rise over the window
+    assert abs(case06.highpass_range(trend, 1.0) - 1.0) < 2e-3
+    stairs = trend * (1.0 + 0.2 * ((x // 10) % 2))           # a 20 m periodic step of 20 %
+    assert case06.highpass_range(stairs, 1.0) > 1.15
+
+
+def test_case06_fackrell_and_names():
+    import case06
+    assert abs(case06.fackrell_lr(10.0) - 19.76) < 0.01      # TERRAIN_PLAN 1: 19.8 m for W = L = 20, H = 10
+    assert case06.fackrell_lr(9.0) < case06.fackrell_lr(10.0) < case06.fackrell_lr(11.0)
+    import json
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    for name, kind, level, case, domain, hmax in (
+            ("block_down_L067", "block_down", "L067", "06_block_on_slope", ([-300.0, 300.0], 200.0), 16.0),
+            ("terrain2d_up_L1_top1000_x2400", "terrain2d_up", "L1", "06b_block_on_slope_tall_top",
+             ([-2400.0, 2400.0], 1000.0), 64.0)):
+        (root / name / "inputs").mkdir(parents=True)
+        (root / name / "inputs" / "run_spec.json").write_text(json.dumps(
+            {"case_id": case, "domain": {"x": domain[0], "z_top": domain[1]}, "level_spec": {"delta_max_h": hmax}}))
+        r = case06.Run(root, name)
+        assert (r.kind, r.level, r.top, r.half, r.hmax) == (kind, level, int(domain[1]), int(domain[0][1]), int(hmax))
+        assert r.group == f"{case}:{level}_top{int(domain[1])}_x{int(domain[0][1])}_h{int(hmax)}"
+        assert r.sibling_group("L067").startswith(f"{case}:L067_top")
+    assert case06.Run(root, "smoke_block_down").kind is None
+    assert case06.NAME.match("flat2d_L1_top1000_x2400_h16")["h"] == "16"
+
+
+def test_case06_agreement_rule():
+    import case06
+    a = np.array([1.00, 0.10, 0.50])
+    b = np.array([1.10, 0.13, 0.70])
+    # 10 % relative (within D/2 = 12.5 %), 0.03 absolute (not within W/2 = 0.025; 30 % relative), 0.2 (neither)
+    assert case06.agree(a, b).tolist() == [True, False, False]

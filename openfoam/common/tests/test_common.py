@@ -24,7 +24,7 @@ import mesh as meshmod  # noqa: E402
 import ofcase  # noqa: E402
 import profiles  # noqa: E402
 
-CASES = sorted(d for d in os.listdir(ROOT) if re.match(r"\d\d_", d))
+CASES = sorted(d for d in os.listdir(ROOT) if re.match(r"\d\d[a-z]?_", d))
 
 
 def read_list(path, kind):
@@ -110,14 +110,20 @@ class MeshTests(unittest.TestCase):
             self.assertLess(max(abs(s) for s in sums[c]), 1e-9 * scale ** (2 / 3) + 1e-9, "open cell %d" % c)
         expected = []
         for i, j, k in mesh.active_cells():
-            expected.append((mesh.x[i + 1] - mesh.x[i]) * (mesh.y[j + 1] - mesh.y[j]) * (mesh.z[k + 1] - mesh.z[k]))
+            # x-z cross-section (a trapezoid with terrain) by the shoelace formula, times the y width
+            q = [(mesh.x[i], mesh.point_z(i, k)), (mesh.x[i + 1], mesh.point_z(i + 1, k)),
+                 (mesh.x[i + 1], mesh.point_z(i + 1, k + 1)), (mesh.x[i], mesh.point_z(i, k + 1))]
+            area = 0.5 * abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(q, q[1:] + q[:1])))
+            expected.append(area * (mesh.y[j + 1] - mesh.y[j]))
         for c in range(n_cells):
+            self.assertGreater(vol[c], 0.0)
             self.assertAlmostEqual(vol[c], expected[c], delta=1e-9 * expected[c] + 1e-12)
         # internal faces point from owner to neighbour; boundary faces point away from the owner
         centres = [None] * n_cells
         for c, (i, j, k) in enumerate(mesh.active_cells()):
             centres[c] = ((mesh.x[i] + mesh.x[i + 1]) / 2, (mesh.y[j] + mesh.y[j + 1]) / 2,
-                          (mesh.z[k] + mesh.z[k + 1]) / 2)
+                          0.25 * (mesh.point_z(i, k) + mesh.point_z(i + 1, k) + mesh.point_z(i, k + 1)
+                                  + mesh.point_z(i + 1, k + 1)))
         for fi, (a, c) in enumerate(fc_cache):
             o = centres[owner[fi]]
             d = (c[0] - o[0], c[1] - o[1], c[2] - o[2])
@@ -153,6 +159,74 @@ class MeshTests(unittest.TestCase):
             boundary = self.check_polymesh(tmp, m)
             self.assertEqual(boundary["south"]["type"], "empty")
             self.assertNotIn("building", boundary)
+        finally:
+            shutil.rmtree(tmp)
+
+    TERRAIN = {"type": "ramp_x", "slope": 0.1, "x_start": -40.0, "x_end": 40.0, "knee_half_length": 10.0,
+               "flatten": {"x_centre": 0.0, "half_width": 6.0, "taper": 12.0, "level_height": 6.0}}
+
+    def test_terrain_ground_is_a_c1_ramp(self):
+        ter = meshmod.Terrain(self.TERRAIN, 40.0)
+        self.assertEqual(ter.ground(-100.0), 0.0)
+        self.assertAlmostEqual(ter.ground(0.0), 4.0)
+        self.assertAlmostEqual(ter.ground(100.0), 8.0)
+        self.assertAlmostEqual((ter.ground(1.0) - ter.ground(-1.0)) / 2.0, 0.1)
+        for xk in (-50.0, -30.0, 30.0, 50.0):  # knee ends: continuous value and slope
+            h = 1e-5
+            self.assertAlmostEqual(ter.ground(xk - h), ter.ground(xk + h), places=5)
+            left = (ter.ground(xk) - ter.ground(xk - h)) / h
+            right = (ter.ground(xk + h) - ter.ground(xk)) / h
+            self.assertAlmostEqual(left, right, places=3)
+
+    def test_terrain_map(self):
+        ter = meshmod.Terrain(self.TERRAIN, 40.0)
+        self.assertAlmostEqual(ter.zeta_top, 36.0)
+        for x in (-60.0, -20.0, -6.0, 0.0, 6.0, 15.0, 60.0):
+            self.assertAlmostEqual(ter.z(x, 0.0), ter.ground(x))
+            self.assertAlmostEqual(ter.z(x, ter.zeta_top), 40.0)
+            zs = [ter.z(x, 0.5 * n) for n in range(73)]
+            self.assertTrue(all(b > a for a, b in zip(zs, zs[1:])), x)
+        for x in (-6.0, -3.0, 0.0, 3.0, 6.0):
+            self.assertAlmostEqual(ter.z(x, 6.0), ter.roof)  # the roof level is horizontal over the window
+        self.assertAlmostEqual(ter.roof, 10.0)
+        self.assertAlmostEqual(ter.z(30.0, 6.0), ter.ground(30.0) + 6.0)  # terrain-following outside it
+        flat = meshmod.Terrain(dict(self.TERRAIN, slope=0.0), 40.0)
+        self.assertEqual(flat.z(12.345, 7.89), 7.89)
+        self.assertEqual(flat.zeta_top, 40.0)
+
+    def test_terrain_building_mesh(self):
+        domain = {"x": [-70.0, 70.0], "y": [-14.0, 14.0], "z_top": 40.0}
+        core = {"x": [-12.0, 18.0], "y": [-8.0, 8.0], "z_top": 12.0}
+        level = {"delta": 2.0, "ratio": 1.3, "delta_max_h": 8.0, "delta_max_z": 6.0}
+        building = {"x": [-4.0, 4.0], "y": [-4.0, 4.0], "height": 6.0}
+        m = meshmod.build_mesh(domain, core, level, building, None, self.TERRAIN)
+        ter = m.terrain
+        tmp = tempfile.mkdtemp()
+        try:
+            meta = m.write(tmp, {"ground": "wall", "building": "wall"})
+            self.check_polymesh(tmp, m)
+            points = read_list(os.path.join(tmp, "points"), "vector")
+            faces = read_list(os.path.join(tmp, "faces"), "face")
+            b = meta["building"]
+            roof = walls = 0
+            for f in faces[b["startFace"]:b["startFace"] + b["nFaces"]]:
+                pts = [points[q] for q in f]
+                a = face_area(pts)
+                if abs(a[2]) > 1e-9:  # the roof: horizontal at the roof level
+                    roof += 1
+                    self.assertTrue(all(abs(q[2] - ter.roof) < 1e-9 for q in pts))
+                else:  # walls: vertical, from the local ground up to the roof
+                    walls += 1
+                    self.assertTrue(all(ter.ground(q[0]) - 1e-9 <= q[2] <= ter.roof + 1e-9 for q in pts))
+            self.assertEqual(roof, 16)
+            self.assertEqual(walls, 4 * 4 * 3)
+            g = meta["ground"]
+            for f in faces[g["startFace"]:g["startFace"] + g["nFaces"]]:
+                for q in f:
+                    self.assertAlmostEqual(points[q][2], ter.ground(points[q][0]), places=9)
+            west = [m.face_height_above_ground("west", i, k) for i, k in zip(meta["west"]["face_i"],
+                                                                              meta["west"]["face_k"])]
+            self.assertAlmostEqual(min(west), 1.0)  # first face centre 1 m above the flat inlet ground
         finally:
             shutil.rmtree(tmp)
 
@@ -200,8 +274,8 @@ class CaseFileTests(unittest.TestCase):
                 for r in runs:
                     b = r.get("geometry", {}).get("building") if r["kind"] == "building" else None
                     n = meshmod.estimate_cells(r["domain"], r["core"], r["level_spec"], b,
-                                               1.0 if r["kind"] == "empty2d" else None)
-                    self.assertLess(n, 4.5e6, r["name"])
+                                               1.0 if r["kind"] == "empty2d" else None, r.get("terrain"))
+                    self.assertLess(n, 5e6, r["name"])   # the largest: 06b's L067 blocks on a 4.8 km domain
                     self.assertGreaterEqual(r["iterations"], r["level_spec"]["min_iterations"])
                     self.assertLessEqual(r["average_window"], r["iterations"])
                     self.assertEqual(r["iterations"] % r["write_interval"], 0)
@@ -275,6 +349,176 @@ def write_fake_outputs(run_dir, spec, iterations=40):
         dat("forces", "force.dat", ["Time", "total_x", "total_y", "total_z", "pressure_x", "pressure_y",
                                     "pressure_z", "viscous_x", "viscous_y", "viscous_z"],
             [[i, 5000.0, 1.0, 2.0, 4900.0, 1.0, 2.0, 100.0, 0.0, 0.0] for i in range(1, iterations + 1)])
+
+
+class TerrainCaseTests(unittest.TestCase):
+    CASE = os.path.join(ROOT, "06_block_on_slope", "case.json")
+
+    def test_runs_and_overrides(self):
+        runs = {r["name"]: r for r in ofcase.runs_of(ofcase.load_case(self.CASE))}
+        self.assertEqual(len(runs), 12)
+        self.assertEqual(runs["block_flat_L1"]["terrain"]["slope"], 0.0)
+        self.assertEqual(runs["block_flat_L1"]["terrain"]["x_start"], -160.0)  # merged, not replaced
+        self.assertEqual(runs["block_up_L067"]["terrain"]["slope"], 0.1)
+        self.assertEqual(runs["block_down_L1"]["patches"]["inflow"], ["east"])
+        self.assertEqual(runs["block_down_L1"]["flow_angle_deg"], 180.0)
+        self.assertEqual(runs["terrain2d_up_L1"]["kind"], "empty2d")
+
+    def test_inflow_and_samples_follow_the_ground(self):
+        case = ofcase.load_case(self.CASE)
+        for run in ofcase.runs_of(case, smoke=True):
+            tmp = tempfile.mkdtemp()
+            try:
+                spec = ofcase.build(self.CASE, run["name"], tmp, 2, smoke=True)
+                profile = profiles.make_profile(run["inflow"])
+                inflow = [p for p, r in spec["patch_roles"].items() if r == "inflow"][0]
+                field = export.read_field(os.path.join(tmp, "0", "U"), [inflow], "f")
+                ncomp, values, _ = field["boundary"][inflow]
+                speeds = [math.hypot(values[3 * q], values[3 * q + 1]) for q in range(len(values) // 3)]
+                # The lowest inflow face is one half cell (2.5 m smoke cells) above the local ground at the
+                # inlet; with absolute heights the plateau inlet (32 m) would be far faster.
+                self.assertAlmostEqual(min(speeds), profile.U(1.25), places=4)
+                ter = meshmod.Terrain(spec["terrain"], spec["terrain"]["z_top_physical"])
+                m = meshmod.build_mesh(run["domain"], run["core"], run["level_spec"],
+                                       run["geometry"]["building"] if run["kind"] == "building" else None,
+                                       1.0 if run["kind"] == "empty2d" else None, run["terrain"])
+                samp = ofcase.sampling(run, m)
+                b = run["geometry"]["building"]
+                for name, s in samp["sets"].items():
+                    if s["type"] != "cloud":
+                        continue
+                    for x, y, z in s["points"]:
+                        self.assertGreaterEqual(z - ter.ground(x), 0.5 - 1e-9, name)
+                        if run["kind"] == "building":
+                            self.assertFalse(b["x"][0] <= x <= b["x"][1] and b["y"][0] <= y <= b["y"][1]
+                                             and z <= ter.roof, name)
+                self.assertTrue(os.path.exists(os.path.join(tmp, "terrain.csv")))
+            finally:
+                shutil.rmtree(tmp)
+
+    def test_export_reports_heights_above_ground(self):
+        for run, key in (("smoke_block_down", "recirculation_length_1p5m_m"),
+                         ("smoke_terrain2d_up", "ramp_interior_speed_range")):
+            tmp = tempfile.mkdtemp()
+            try:
+                rdir = os.path.join(tmp, "run")
+                spec = ofcase.build(self.CASE, run, rdir, 2, smoke=True)
+                write_fake_outputs(rdir, spec)
+                s = export.export(rdir, os.path.join(tmp, "out"))
+                self.assertEqual(s["errors"], [])
+                self.assertIn(key, s["flow_metrics"])
+                self.assertTrue(os.path.exists(os.path.join(tmp, "out", "inputs", "terrain.csv")))
+                if run == "smoke_block_down":
+                    grounds = s["flow_metrics"]["ground_at_faces_m"]
+                    self.assertAlmostEqual(grounds["windward"], 17.0)  # east face, upslope side
+                    self.assertAlmostEqual(grounds["lee"], 15.0)
+                    self.assertAlmostEqual(grounds["roof"], 26.0)
+            finally:
+                shutil.rmtree(tmp)
+
+
+class TallTopCaseTests(unittest.TestCase):
+    """06b: case 06 with a taller top; the default runs are the 2D top-height sweep."""
+    CASE = os.path.join(ROOT, "06b_block_on_slope_tall_top", "case.json")
+
+    def listed(self, *args):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ofcase.main(["list", *args])
+        return [line.split()[0] for line in out.getvalue().splitlines() if line.strip()]
+
+    def test_default_runs_are_the_domain_sweep(self):
+        default = self.listed(self.CASE)
+        self.assertEqual(len(default), 18)
+        self.assertTrue(all(re.match(r"(terrain2d_up|terrain2d_down|flat2d)_L1_top1000_x\d+(_h16)?$", n)
+                            for n in default))
+        everything = self.listed("--all", self.CASE)
+        self.assertEqual(len(everything), 39)
+        self.assertIn("terrain2d_up_L1_top500", everything)          # stage 1, done
+        self.assertIn("block_down_L067_top1000_x2400", everything)   # stage 3
+        # Cases without "default": false list every run either way.
+        case06 = os.path.join(ROOT, "06_block_on_slope", "case.json")
+        self.assertEqual(self.listed(case06), self.listed("--all", case06))
+
+    def test_domain_and_level_overrides_merge(self):
+        case = ofcase.load_case(self.CASE)
+        runs = {r["name"]: r for r in ofcase.runs_of(case)}
+        r = runs["terrain2d_up_L1_top500"]
+        self.assertEqual(r["domain"]["z_top"], 500.0)
+        self.assertEqual(r["domain"]["x"], [-300.0, 300.0])  # merged, not replaced
+        self.assertEqual(r["level_spec"], case["levels"]["L1"])
+        r = runs["block_down_L1_top1000_x2400"]
+        self.assertEqual((r["domain"]["z_top"], r["domain"]["x"]), (1000.0, [-2400.0, 2400.0]))
+        self.assertEqual(r["level_spec"]["delta_max_h"], 64.0)
+        self.assertEqual(r["level_spec"]["delta"], case["levels"]["L1"]["delta"])   # the rest of L1 kept
+        self.assertEqual(case["levels"]["L1"]["delta_max_h"], 16.0)                # the case's level untouched
+        self.assertEqual(runs["terrain2d_up_L1_top1000_x2400_h16"]["level_spec"]["delta_max_h"], 16.0)
+        self.assertEqual(runs["flat2d_L1_top2000"]["terrain"]["slope"], 0.0)
+        self.assertEqual(runs["terrain2d_down_L1_top200"]["patches"]["inflow"], ["east"])
+        self.assertEqual(runs["block_down_L067_top1000_x2400"]["patches"]["inflow"], ["east"])
+
+    def test_far_cells_change_only_far_from_the_ramp(self):
+        """The 64 m far field changes no grid line on the ramp (|x| <= 200 m); the domain sweep's meshes
+        differ only beyond it."""
+        lines = {}
+        for name in ("terrain2d_up_L1_top1000_x2400", "terrain2d_up_L1_top1000_x2400_h16",
+                     "terrain2d_up_L1_top1000_x4800"):
+            tmp = tempfile.mkdtemp()
+            try:
+                spec = ofcase.build(self.CASE, name, tmp, 1)
+                with open(os.path.join(tmp, "mesh_lines.json")) as f:
+                    lines[name] = json.load(f)
+                self.assertLess(spec["mesh"]["n_cells"], 40000 if name.endswith("_h16") else 30000)
+            finally:
+                shutil.rmtree(tmp)
+        a, b = lines["terrain2d_up_L1_top1000_x2400"], lines["terrain2d_up_L1_top1000_x2400_h16"]
+        self.assertEqual((a["x"][0], a["x"][-1]), (-2400.0, 2400.0))
+        # The core is identical; on the ramp the graded cells differ by the final rescaling only (about 1 %).
+        self.assertEqual([v for v in a["x"] if abs(v) <= 60], [v for v in b["x"] if abs(v) <= 60])
+        ramp_a = [x1 - x0 for x0, x1 in zip(a["x"], a["x"][1:]) if abs(x0) <= 200 and abs(x1) <= 200]
+        ramp_b = [x1 - x0 for x0, x1 in zip(b["x"], b["x"][1:]) if abs(x0) <= 200 and abs(x1) <= 200]
+        self.assertGreaterEqual(len(ramp_a), len(ramp_b) - 1)
+        for da, db in zip(sorted(ramp_a), sorted(ramp_b)):
+            self.assertLess(abs(da / db - 1.0), 0.02)
+        self.assertEqual(a["z"], b["z"])
+        # graded_segment rescales the sizes to fit the length, so the largest cell can exceed its cap by ~1 %.
+        self.assertLessEqual(max(x1 - x0 for x0, x1 in zip(a["x"], a["x"][1:])), 64.0 * 1.02)
+        self.assertGreater(max(x1 - x0 for x0, x1 in zip(a["x"], a["x"][1:])), 32.0)
+        self.assertLessEqual(max(x1 - x0 for x0, x1 in zip(b["x"], b["x"][1:])), 16.0 * 1.02)
+
+    def test_physical_top_and_top_value(self):
+        profile = profiles.make_profile(ofcase.load_case(self.CASE)["inflow"])
+        for name, top, inflow_ground in (("terrain2d_up_L1_top2000", 2000.0, 0.0),
+                                         ("terrain2d_down_L1_top500", 500.0, 32.0)):
+            tmp = tempfile.mkdtemp()
+            try:
+                spec = ofcase.build(self.CASE, name, tmp, 1)
+                with open(os.path.join(tmp, "mesh_lines.json")) as f:
+                    lines = json.load(f)
+                self.assertEqual(lines["z_top_physical"], top)
+                ter = meshmod.Terrain(lines["terrain"], lines["z_top_physical"])
+                for x in lines["x"]:
+                    self.assertAlmostEqual(ter.z(x, lines["z"][-1]), top, places=6)
+                # The fixed top value is the inflow profile at the top's height above the inflow ground.
+                with open(os.path.join(tmp, "0", "U")) as f:
+                    text = f.read()
+                block = text[text.index("    top\n"):]
+                value = re.search(r"uniform \(([^)]*)\)", block).group(1).split()
+                self.assertAlmostEqual(abs(float(value[0])), profile.U(top - inflow_ground), places=4)
+                self.assertLess(spec["mesh"]["n_cells"], 25000)
+            finally:
+                shutil.rmtree(tmp)
+
+    def test_smoke_runs_build(self):
+        for run in ofcase.runs_of(ofcase.load_case(self.CASE), smoke=True):
+            tmp = tempfile.mkdtemp()
+            try:
+                spec = ofcase.build(self.CASE, run["name"], tmp, 2, smoke=True)
+                self.assertEqual(spec["terrain"]["z_top_physical"], 1000.0)
+            finally:
+                shutil.rmtree(tmp)
 
 
 class ExportTests(unittest.TestCase):
@@ -380,6 +624,55 @@ class BudgetTests(unittest.TestCase):
             self.assertRegex(text, r"timeStart\s+5;")
         finally:
             shutil.rmtree(tmp)
+
+
+class RunScriptTests(unittest.TestCase):
+    """lib.sh process count and MPI preflight, with fake lscpu/nproc/mpirun on PATH (4 cores, 8 threads)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.bin = os.path.join(self.tmp, "bin")
+        os.mkdir(self.bin)
+        fakes = {
+            "lscpu": "#!/bin/sh\n[ \"$1\" = \"-p=CORE,SOCKET\" ] || exit 1\n"
+                     "echo '# comment'\nfor c in 0 1 2 3; do echo \"$c,0\"; echo \"$c,0\"; done\n",
+            "nproc": "#!/bin/sh\necho 8\n",
+            # Open MPI's behaviour: one slot per physical core unless --oversubscribe is given.
+            "mpirun": "#!/bin/sh\nnp=1; over=0\nwhile [ $# -gt 0 ]; do case \"$1\" in -np) np=$2; shift ;;"
+                      " --oversubscribe) over=1 ;; esac; shift; done\n"
+                      "if [ \"$np\" -gt 4 ] && [ $over -eq 0 ]; then\n"
+                      "  echo \"There are not enough slots available in the system to satisfy the $np\"; exit 1; fi\n",
+        }
+        for name, text in fakes.items():
+            path = os.path.join(self.bin, name)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, 0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def bash(self, script, **env):
+        import subprocess
+        e = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"],
+                 CASE_DIR=os.path.join(ROOT, CASES[0]), **env)
+        return subprocess.run(["bash", "-c", f'. "{COMMON}/lib.sh"; {script}'], env=e,
+                              capture_output=True, text=True)
+
+    def test_default_np_is_physical_cores(self):
+        r = self.bash("physical_cores")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "4")
+
+    def test_preflight_rejects_more_ranks_than_slots(self):
+        r = self.bash("NP=8; mpi_preflight")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--np 4", r.stdout + r.stderr)
+        self.assertIn("not enough slots", r.stdout + r.stderr)
+
+    def test_preflight_accepts_cores_and_oversubscribe(self):
+        self.assertEqual(self.bash("NP=4; mpi_preflight").returncode, 0)
+        self.assertEqual(self.bash("NP=8; mpi_preflight", MPI_ARGS="--oversubscribe").returncode, 0)
 
 
 if __name__ == "__main__":

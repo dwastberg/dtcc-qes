@@ -45,7 +45,17 @@ def runs_of(case, smoke=False):
     for run in case["smoke_runs" if smoke else "runs"]:
         r = {k: v for k, v in case.items() if k not in ("runs", "smoke_runs", "_path")}
         r.update(copy.deepcopy(run))
+        if "terrain" in case or "terrain" in run:
+            # A run's terrain entries override the case's one by one (e.g. {"slope": 0.0} for a flat control).
+            r["terrain"] = dict(copy.deepcopy(case.get("terrain") or {}), **copy.deepcopy(run.get("terrain") or {}))
+        if "domain" in run:
+            # Likewise for the domain (e.g. {"z_top": 1000.0} for a taller top).
+            r["domain"] = dict(copy.deepcopy(case["domain"]), **copy.deepcopy(run["domain"]))
         level = case["levels"][r["level"]]
+        if "level_override" in run:
+            # A run may change its level's spacing parameters (e.g. {"delta_max_h": 64.0} for coarser cells far
+            # from the core on a long domain) without defining a new level.
+            level = dict(copy.deepcopy(level), **copy.deepcopy(run["level_override"]))
         r["level_spec"] = level
         r["iterations"] = run.get("iterations", case["iterations"][r["level"]])
         r["average_window"] = run.get("average_window", case["average_window"].get(r["level"], 1000)
@@ -124,10 +134,21 @@ def write_fields(run, mesh, meta, profile, outdir):
     d = flow_dir(run["flow_angle_deg"])
     zc = mesh.cell_centres_z()
     z_top = mesh.z[-1]
+    if mesh.terrain is not None:
+        # The fixed top value is the inflow profile at the top's height above the inflow ground.
+        inflow_x = [mesh.x[0] if p == "west" else mesh.x[-1] for p, r in roles.items()
+                    if r == "inflow" and p in ("west", "east")]
+        if not inflow_x:
+            raise ValueError("terrain cases need their inflow on the west or east patch")
+        z_top = mesh.terrain.z_top - min(mesh.ground_x(x) for x in inflow_x)
     closure = run["closure"]
     z0 = profile.z0
 
     def face_values(patch, fn):
+        if mesh.terrain is not None:
+            # Profiles are functions of the height above the local ground (terrain-following inflow).
+            return [fn(mesh.face_height_above_ground(patch, i, k))
+                    for i, k in zip(meta[patch]["face_i"], meta[patch]["face_k"])]
         return [fn(zc[k]) for k in meta[patch]["face_k"]]
 
     def layer_counts():
@@ -254,8 +275,70 @@ def write_fields(run, mesh, meta, profile, outdir):
 
 
 # ---------------------------------------------------------------------------------------------- sampling
+def sampling_terrain(run, mesh):
+    """Sets that follow the ground (case 06): heights are metres above the local ground.
+
+    Flow must be along +x or -x. Stations ``s`` are flow-aligned: s < 0 upstream of the building centre.
+    """
+    angle = run["flow_angle_deg"]
+    if abs(math.sin(math.radians(angle))) > 1e-9:
+        raise ValueError("terrain cases support flow along +x or -x only")
+    sign = 1.0 if math.cos(math.radians(angle)) > 0 else -1.0
+    two_d = run["kind"] == "empty2d"
+    ter = mesh.terrain
+    g = ter.ground
+    x0, x1 = mesh.x[0], mesh.x[-1]
+    y_mid = 0.5 * (mesh.y[0] + mesh.y[-1]) if two_d else 0.0
+    b = run.get("geometry", {}).get("building") if run["kind"] == "building" else None
+    roof = ter.roof if b else None
+
+    def inside(x, y, z):
+        return bool(b) and b["x"][0] <= x <= b["x"][1] and b["y"][0] <= y <= b["y"][1] and z <= roof
+
+    def cloud(name, pts):
+        pts = [p for p in pts if x0 < p[0] < x1 and not inside(*p)]
+        if pts:
+            sets[name] = {"type": "cloud", "axis": "xyz", "points": pts}
+
+    sets, probes = {}, []
+    for s in (-250, -150, -100, -60, -30, -20, -15, -12, 0, 12, 15, 20, 25, 30, 40, 60, 100, 150, 250):
+        x = sign * s
+        if not (x0 + 0.5 < x < x1 - 0.5):
+            continue
+        base = roof if (b and not two_d and b["x"][0] < x < b["x"][1]) else g(x)
+        start, end = (x, y_mid, base + 0.05), (x, y_mid, ter.z_top - 0.05)
+        sets["vert_s%+04d" % s] = {"type": "uniform", "axis": "xyz", "start": start, "end": end,
+                                   "nPoints": int(round((end[2] - start[2]) / 0.25)) + 1}
+    xs = [x0 + 0.5 + 0.5 * n for n in range(int(round((x1 - x0 - 1.0) / 0.5)) + 1)]
+    for h in (0.5, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 15.0):
+        cloud("agl_h%04.1f" % h, [(x, y_mid, g(x) + h) for x in xs])
+    if not two_d:
+        ys = [-80.0 + 0.5 * n for n in range(321)]
+        for s in (-15, 0, 15, 25, 40, 60):
+            x = sign * s
+            for h in (1.5, 5.0):
+                cloud("across_s%+04d_h%04.1f" % (s, h), [(x, y, g(x) + h) for y in ys])
+        if b:
+            xr = [b["x"][0] - 4.0 + 0.25 * n for n in range(int(round((b["x"][1] - b["x"][0] + 8.0) / 0.25)) + 1)]
+            for dh in (0.5, 1.0, 2.0):
+                cloud("roof_dh%3.1f" % dh, [(x, 0.0, roof + dh) for x in xr])
+    for s, n, h in ((-200, 0, 10.0), (-100, 0, 10.0), (-30, 0, 1.5), (-15, 0, 1.5), (0, -15, 1.5), (20, 0, 1.5),
+                    (40, 0, 1.5), (100, 0, 5.0), (200, 0, 10.0)):
+        x, y = sign * s, (y_mid if two_d else float(n))
+        if x0 < x < x1 and not inside(x, y, g(x) + h):
+            probes.append((x, y, g(x) + h))
+    if b and not two_d:
+        probes.append((0.5 * (b["x"][0] + b["x"][1]), 0.0, roof + 2.0))
+    eps = 1e-3
+    planes = {} if two_d else {"plane_n000": ((0.0, eps, 0.0), (0.0, 1.0, 0.0))}
+    return {"sets": sets, "probes": probes, "planes": planes,
+            "patch_surfaces": ["ground"] if two_d else ["building", "ground"]}
+
+
 def sampling(run, mesh):
     """Probe locations, line sets, AIJ points and planes in the mesh frame."""
+    if mesh.terrain is not None:
+        return sampling_terrain(run, mesh)
     angle = run["flow_angle_deg"]
     two_d = run["kind"] == "empty2d"
     z_top = mesh.z[-1]
@@ -715,7 +798,7 @@ def build(case_path, run_name, outdir, np_=1, smoke=False):
     profile = profiles.make_profile(run["inflow"])
     building = run.get("geometry", {}).get("building") if run["kind"] == "building" else None
     two_d = 1.0 if run["kind"] == "empty2d" else None
-    m = meshmod.build_mesh(run["domain"], run["core"], run["level_spec"], building, two_d)
+    m = meshmod.build_mesh(run["domain"], run["core"], run["level_spec"], building, two_d, run.get("terrain"))
     os.makedirs(outdir, exist_ok=True)
     meta = m.write(os.path.join(outdir, "constant", "polyMesh"),
                    {"ground": "wall", "building": "wall"},
@@ -739,14 +822,25 @@ def build(case_path, run_name, outdir, np_=1, smoke=False):
             f.write(text)
 
     zc = m.cell_centres_z()
+    if m.terrain is not None:
+        with open(os.path.join(outdir, "terrain.csv"), "w") as f:
+            f.write("# Ground height g(x) of the terrain (constant along y), every 0.5 m; see run_spec.json.\n")
+            f.write("x_m,ground_m\n")
+            n = int(round((m.x[-1] - m.x[0]) / 0.5))
+            for q in range(n + 1):
+                xq = m.x[0] + 0.5 * q
+                f.write("%s,%s\n" % (fmt(xq), fmt(m.terrain.ground(xq))))
     with open(os.path.join(outdir, "inflow_profile.csv"), "w") as f:
         f.write("# Inflow profile evaluated at the cell-centre heights (U along the flow direction).\n")
+        if m.terrain is not None:
+            f.write("# With terrain the heights are computational; the inflow faces use the height above the "
+                    "local ground.\n")
         f.write("z_m,U_ms,k_m2s2,epsilon_m2s3,omega_1s\n")
         for z in zc:
             f.write("%s,%s,%s,%s,%s\n" % (fmt(z), fmt(profile.U(z)), fmt(profile.k(z)), fmt(profile.epsilon(z)),
                                          fmt(profile.omega(z))))
     m.write_lines(os.path.join(outdir, "mesh_lines.json"), {"patches": {p: {k: v for k, v in d.items()
-                                                                            if k != "face_k"}
+                                                                            if k not in ("face_k", "face_i")}
                                                                         for p, d in meta.items()}})
     spec = {k: v for k, v in run.items() if not k.startswith("_")}
     spec.update({
@@ -763,6 +857,10 @@ def build(case_path, run_name, outdir, np_=1, smoke=False):
                  for k, v in samp["sets"].items()},
         "planes": samp["planes"],
     })
+    if m.terrain is not None:
+        spec["terrain"] = m.terrain.describe()
+        spec["heights_note"] = ("terrain run: inflow and sample heights are metres above the local ground; "
+                                "physical point heights follow common/mesh.py Terrain.z")
     with open(os.path.join(outdir, "run_spec.json"), "w") as f:
         json.dump(spec, f, indent=1, default=list)
     return spec
@@ -774,6 +872,8 @@ def main(argv=None):
     a = sub.add_parser("list")
     a.add_argument("case")
     a.add_argument("--smoke", action="store_true")
+    a.add_argument("--all", action="store_true",
+                   help='also runs marked "default": false (run_simulation.sh passes it with --runs)')
     b = sub.add_parser("build")
     b.add_argument("case")
     b.add_argument("run")
@@ -787,7 +887,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == "list":
         for r in runs_of(load_case(args.case), args.smoke):
-            print(r["name"], r["level"], r["closure"], r["iterations"], r.get("parallel", True))
+            if r.get("default", True) or args.all:
+                print(r["name"], r["level"], r["closure"], r["iterations"], r.get("parallel", True))
         return 0
     if args.cmd == "params":
         r = {x["name"]: x for x in runs_of(load_case(args.case), args.smoke)}[args.run]

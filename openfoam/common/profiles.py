@@ -143,7 +143,16 @@ class LogProfile:
                 "reference_speed_ms": self.reference_speed, "kappa": KAPPA, "Cmu": CMU}
 
 
-def make_profile(name: str):
+def make_profile(name):
+    """A profile by name, or a log profile from a dict.
+
+    ``{"profile": "log", "z0": ..., "reference_speed": ..., "reference_height": ...}`` gives a Richards &
+    Hoxey profile with those constants (case 06 uses the dtcc-qes defaults: z0 0.1 m, 5 m/s at 10 m).
+    """
+    if isinstance(name, dict):
+        if name.get("profile") != "log":
+            raise ValueError(f"unknown inflow profile {name!r}")
+        return LogProfile(float(name["z0"]), float(name["reference_speed"]), float(name["reference_height"]))
     aij = AIJCaseAProfile()
     if name == "aij_a":
         return aij

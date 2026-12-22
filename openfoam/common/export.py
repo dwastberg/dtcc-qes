@@ -371,6 +371,13 @@ def summarise(run_dir, spec, lines, fields, errors):
 
     def first_cell_heights():
         z = lines["z"]
+        if lines.get("terrain") and spec.get("mesh", {}).get("terrain_mesh", {}).get("first_cell_height_min_m"):
+            tm = spec["mesh"]["terrain_mesh"]
+            z0 = spec.get("inflow_profile", {}).get("ground_z0_m", float("nan"))
+            s["first_cell"] = {"ground_cell_height_min_m": tm["first_cell_height_min_m"],
+                               "ground_cell_height_max_m": tm["first_cell_height_max_m"], "z0_m": z0,
+                               "centre_over_z0_min": 0.5 * tm["first_cell_height_min_m"] / z0}
+            return
         s["first_cell"] = {"ground_cell_height_m": z[1] - z[0], "ground_cell_centre_m": 0.5 * (z[1] - z[0]),
                            "z0_m": spec.get("inflow_profile", {}).get("ground_z0_m"),
                            "centre_over_z0": 0.5 * (z[1] - z[0]) / spec.get("inflow_profile", {}).get(
@@ -449,8 +456,133 @@ def _interp_z(zc, vals, z):
     return None
 
 
+def flow_metrics_terrain(s, spec, lines, fields):
+    """Headline numbers for terrain runs (case 06), at heights above the local ground.
+
+    Flow is along +x or -x; ``s`` below is the flow-aligned distance from the building centre (or x = 0).
+    """
+    ter = meshmod.Terrain(lines["terrain"], lines["z_top_physical"])
+    m = meshmod.StructuredMesh(lines["x"], lines["y"], lines["z"], tuple(lines["hole"]) if lines["hole"] else None,
+                               ter)
+    U = fields.get("UMean") or fields.get("U")
+    kf = fields.get("kMean") or fields.get("k")
+    if U is None:
+        return
+    angle = spec.get("flow_angle_deg", 0.0)
+    sign = 1.0 if math.cos(math.radians(angle)) > 0 else -1.0
+    xc = [(a + b) / 2 for a, b in zip(m.x, m.x[1:])]
+    out = {"velocity_source": "UMean" if fields.get("UMean") else "U", "heights": "metres above the local ground",
+           "s_note": "s = flow-aligned distance from x = 0 (the building centre); s < 0 is upstream"}
+    two_d = spec.get("kind") == "empty2d"
+    if two_d:
+        js = (0,)
+    else:
+        yr = [round(v, 9) for v in m.y]
+        if 0.0 not in yr:
+            return
+        j0 = yr.index(0.0)
+        js = (j0 - 1, j0)
+
+    def ux(c):
+        return sign * U[3 * c]
+
+    def speed(c):
+        return math.sqrt(U[3 * c] ** 2 + U[3 * c + 1] ** 2 + U[3 * c + 2] ** 2)
+
+    def column_at(i, h, fn):
+        """fn of the centreline column i interpolated to height h above the ground; None if not in fluid."""
+        hs, vals = [], []
+        for kk in range(m.nz):
+            cells = [m.cid[(kk * m.ny + j) * m.nx + i] for j in js]
+            if any(c < 0 for c in cells):
+                hs.append(m.cell_height_above_ground(i, kk))
+                vals.append(None)
+                continue
+            hs.append(m.cell_height_above_ground(i, kk))
+            vals.append(sum(fn(c) for c in cells) / len(cells))
+        return _interp_z(hs, vals, h)
+
+    inlet_i = 0 if sign > 0 else m.nx - 1
+    heights = (1.5, 5.0, 10.0)
+    inlet = {h: column_at(inlet_i, h, speed) for h in heights}
+    out["inlet_speed_at"] = {"%g" % h: v for h, v in inlet.items()}
+    series = {}
+    for h in heights:
+        rows = []
+        for i in range(m.nx):
+            u, sp = column_at(i, h, ux), column_at(i, h, speed)
+            if u is not None:
+                rows.append((sign * xc[i], u, sp))
+        rows.sort()
+        series[h] = rows
+    out["centreline_at_1p5m"] = [(round(a, 3), u, sp) for a, u, sp in series[1.5] if -250 <= a <= 250]
+    slope = float(lines["terrain"].get("slope", 0.0))
+    if two_d:
+        # Speed along the slope relative to the inlet, and its range in the interior of the ramp.
+        lo_x = lines["terrain"]["x_start"] + 3 * lines["terrain"]["knee_half_length"]
+        hi_x = lines["terrain"]["x_end"] - 3 * lines["terrain"]["knee_half_length"]
+        ranges = {}
+        for h in heights:
+            vals = [sp for a, _, sp in series[h] if lo_x <= sign * a <= hi_x]
+            if vals and inlet[h]:
+                ranges["%g" % h] = {"min_over_inlet": min(vals) / inlet[h], "max_over_inlet": max(vals) / inlet[h],
+                                    "max_over_min": max(vals) / min(vals)}
+        out["ramp_interior_window_x"] = [lo_x, hi_x]
+        out["ramp_interior_speed_range"] = ranges
+        if slope == 0.0 and ranges:
+            # Flat ground: the same numbers are the homogeneity (profile drift) check of the approach flow.
+            drift = max(abs(v["max_over_inlet"] - 1.0) for v in ranges.values())
+            drift = max(drift, max(abs(v["min_over_inlet"] - 1.0) for v in ranges.values()))
+            out["flat_speed_drift_max_rel"] = drift
+            s["flags"]["empty_drift_U_ok"] = drift < THRESHOLDS["empty_profile_drift_U"]
+        s["flow_metrics"] = out
+        return
+    b = spec.get("geometry", {}).get("building")
+    if b:
+        lee = sign * (b["x"][1] if sign > 0 else b["x"][0])        # flow-aligned position of the lee face
+        front = sign * (b["x"][0] if sign > 0 else b["x"][1])      # and of the windward face
+        height = b["height"]
+        for label, h in (("1p5m", 1.5), ("half_H", 0.5 * height)):
+            rows = series.get(h)
+            if rows is None:
+                rows = []
+                for i in range(m.nx):
+                    u = column_at(i, h, ux)
+                    if u is not None:
+                        rows.append((sign * xc[i], u, None))
+                rows.sort()
+            behind = [(a, u) for a, u, _ in rows if a > lee]
+            reattach = None
+            for (a0, u0), (a1, u1) in zip(behind, behind[1:]):
+                if u0 < 0 <= u1:
+                    reattach = a0 + (a1 - a0) * (-u0) / (u1 - u0)
+            out["recirculation_length_%s_m" % label] = (reattach - lee) if reattach is not None else None
+            out["recirculation_length_%s_over_H" % label] = (reattach - lee) / height if reattach is not None else None
+        ahead = [(a, u) for a, u, _ in series[1.5] if a < front]
+        reverse = [a for a, u in ahead if u < 0]
+        out["front_reverse_flow_extent_1p5m_m"] = (front - min(reverse)) if reverse else 0.0
+        hole = m.hole
+        kr = hole[5]
+        roof = []
+        for i in range(hole[0], hole[1]):
+            cells = [m.cid[(kr * m.ny + j) * m.nx + i] for j in js]
+            if all(c >= 0 for c in cells):
+                roof.append(sum(ux(c) for c in cells) / len(cells))
+        out["roof_first_cell_reverse_fraction"] = sum(1 for u in roof if u < 0) / max(len(roof), 1)
+        out["ground_at_faces_m"] = {"windward": ter.ground(sign * front), "lee": ter.ground(sign * lee),
+                                    "centre": ter.ground(0.5 * (b["x"][0] + b["x"][1])), "roof": ter.roof}
+    if inlet[1.5]:
+        best = max(((sp / inlet[1.5], a) for a, _, sp in series[1.5]), default=None)
+        out["max_centreline_speed_ratio_1p5m"] = {"ratio": best[0], "at_s": best[1]} if best else None
+    if kf is not None:
+        out["k_note"] = "kMean is in fields.npz; no k metric is summarised here"
+    s["flow_metrics"] = out
+
+
 def flow_metrics(s, spec, lines, fields):
     """Headline numbers for a quick look on site; the full analysis happens on the dtcc-qes side."""
+    if lines.get("terrain"):
+        return flow_metrics_terrain(s, spec, lines, fields)
     m = meshmod.StructuredMesh(lines["x"], lines["y"], lines["z"], tuple(lines["hole"]) if lines["hole"] else None)
     U = fields.get("UMean") or fields.get("U")
     k = fields.get("kMean") or fields.get("k")
@@ -562,7 +694,7 @@ def export(run_dir, out_dir):
     # inputs
     inputs = os.path.join(out_dir, "inputs")
     os.makedirs(inputs, exist_ok=True)
-    for rel in ("run_spec.json", "mesh_lines.json", "inflow_profile.csv", "system/controlDict.solve",
+    for rel in ("run_spec.json", "mesh_lines.json", "inflow_profile.csv", "terrain.csv", "system/controlDict.solve",
                 "system/controlDict.post", "system/controlDict.solved", "system/controlDict", "system/fvSchemes", "system/fvSolution",
                 "system/decomposeParDict", "constant/turbulenceProperties", "constant/transportProperties",
                 "constant/polyMesh/boundary", "budget.json"):

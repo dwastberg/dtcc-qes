@@ -14,6 +14,9 @@ RESULTS_DIR="$CASE_DIR/results"
 SAVE_DIR="$CASE_DIR/SAVE_THIS"
 MPIRUN="${MPIRUN:-mpirun}"
 MPI_ARGS="${MPI_ARGS:-}"
+# Stop hwloc (used by Open MPI) probing the X display for GPUs: with DISPLAY set but no X access it prints
+# "Authorization required, but no authorization protocol specified" at every launch.
+export HWLOC_COMPONENTS="${HWLOC_COMPONENTS:--gl}"
 SMOKE=0
 NP=""
 BUDGET_HOURS=""
@@ -29,11 +32,12 @@ Usage: ./run_simulation.sh [options]
 
   --smoke              Tiny meshes and ~40 iterations: checks OpenFOAM, MPI, python3 and every dictionary
                        in a few minutes. Run this first on a new machine.
-  --np N               MPI ranks for the 3D runs (default: all cores reported by nproc). 2D runs are
-                       serial and run N at a time.
+  --np N               MPI ranks for the 3D runs (default: the number of physical cores, which is what
+                       Open MPI allows without --oversubscribe). 2D runs are serial and run N at a time.
   --budget-hours H     Wall-clock budget of each solver run (default from case.json). The iteration count
                        is lowered automatically if a run would overrun it.
-  --runs "A B"         Only these runs (names from: python3 ../common/ofcase.py list case.json).
+  --runs "A B"         Only these runs (names from: python3 ../common/ofcase.py list --all case.json);
+                       runs marked "default": false in case.json run only when named here.
   --clean              Delete the raw OpenFOAM run directories after a successful export.
   -h, --help           This text.
 
@@ -44,6 +48,34 @@ EOF
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
+
+is_count() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -gt 0 ]; }
+
+logical_cpus() { nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1; }
+
+physical_cores() {  # physical CPU cores: Open MPI's default slot count (one rank per core, not per hardware thread)
+    local n="" logical
+    if command -v lscpu >/dev/null 2>&1; then
+        n="$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | sort -u | wc -l | tr -d ' ')"
+    fi
+    is_count "$n" || n="$(sysctl -n hw.physicalcpu 2>/dev/null || true)"
+    logical="$(logical_cpus)"
+    is_count "$n" || n="$logical"
+    # An affinity mask (taskset, a container cpuset) can allow fewer CPUs than the machine has.
+    if is_count "$logical" && [ "$logical" -lt "$n" ]; then n="$logical"; fi
+    echo "$n"
+}
+
+mpi_preflight() {  # start NP ranks of `true` once, so a bad rank count fails here and not after the mesh is built
+    [ "$NP" -gt 1 ] || return 0
+    local out cores
+    # shellcheck disable=SC2086
+    if ! out="$($MPIRUN $MPI_ARGS -np "$NP" true 2>&1)"; then
+        printf '%s\n' "$out" | tail -n 25
+        cores="$(physical_cores)"
+        die "$MPIRUN could not start $NP ranks (output above). If it says 'not enough slots': this machine has $cores physical cores and Open MPI starts one rank per core by default; use --np $cores, or set MPI_ARGS=--oversubscribe to place more ranks than cores."
+    fi
+}
 
 parse_args() {
     while [ $# -gt 0 ]; do
@@ -96,12 +128,14 @@ check_environment() {
         command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
     done
     if [ -z "$NP" ]; then
-        NP="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+        NP="$(physical_cores)"
     fi
-    if [ "$SMOKE" -eq 1 ] && [ "$NP" -gt 2 ]; then NP=2; fi
+    is_count "$NP" || die "--np must be a positive integer, got '$NP'"
     if [ "$NP" -gt 1 ]; then
         command -v "$MPIRUN" >/dev/null 2>&1 || die "$MPIRUN not found; install MPI or use --np 1"
     fi
+    mpi_preflight  # with the real runs' rank count, also in a smoke test (which then runs on 2 ranks)
+    if [ "$SMOKE" -eq 1 ] && [ "$NP" -gt 2 ]; then NP=2; fi
     local free_gb
     free_gb="$(df -Pk "$CASE_DIR" | awk 'NR==2 {print int($4/1048576)}')"
     if [ "${free_gb:-0}" -lt 20 ] && [ "$SMOKE" -eq 0 ]; then
@@ -124,6 +158,8 @@ write_environment() {
         echo "uname: $(uname -srm)"
         echo "cpu: $( (lscpu 2>/dev/null | grep -m1 'Model name' | sed 's/Model name:[[:space:]]*//') || true)"
         echo "cores_nproc: $(nproc 2>/dev/null || echo ?)"
+        echo "cores_physical: $(physical_cores)"
+        echo "mpi_args: $MPI_ARGS"
         echo "memory: $( (grep -m1 MemTotal /proc/meminfo 2>/dev/null) || true)"
         echo "case_json_sha256: $(sha256sum "$CASE_JSON" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$CASE_JSON" | cut -d' ' -f1)"
     } > "$RESULTS_DIR/environment.txt"
@@ -301,7 +337,9 @@ main() {
     log "OpenFOAM ${WM_PROJECT_VERSION}, $NP rank(s), solver budget $BUDGET_HOURS h per run$([ "$SMOKE" -eq 1 ] && echo ', SMOKE TEST')"
 
     local listing run level closure iters parallel
-    listing="$(python3 "$COMMON/ofcase.py" list "$CASE_JSON" $([ "$SMOKE" -eq 1 ] && echo --smoke))" \
+    # Runs marked "default": false are planned only when named with --runs.
+    listing="$(python3 "$COMMON/ofcase.py" list "$CASE_JSON" $([ "$SMOKE" -eq 1 ] && echo --smoke) \
+        $([ -n "$ONLY_RUNS" ] && echo --all))" \
         || die "cannot read $CASE_JSON"
     local serial=() parallel_runs=()
     while read -r run level closure iters parallel; do

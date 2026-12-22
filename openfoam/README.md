@@ -11,6 +11,8 @@ self-contained. Copy the whole `openfoam/` folder.
 | `03_case_a_0deg_sst` | As 02 with k-ω SST | 0.35 M, 1.4 M, 3.4 M | 2.2 h total | Closure uncertainty band; with 02, a closure × mesh matrix |
 | `04_case_a_45deg` | Case A with the wind at 45°, realizable k-ε, 2 and 1 m | 0.39 M, 1.6 M | 1.1 h total | Corner streams and speed-up for an oblique wind (no tunnel data: model to model) |
 | `05_case_a_followup` | Chosen from the 01–04 results: Case A at 4 m (the momentum plan's coarse grid), at 1 m on the smaller dtcc-qes domain, and at 2/3 m at 45° | 0.10 M, 1.0 M, 3.9 M | about 2.5 h total | The RANS ceiling on a 4 m grid; the domain error of a solver run on the dtcc-qes domain; the 45° mesh band |
+| `06_block_on_slope` | A 20 × 20 × 10 m block on a 10 % slope with the wind upslope and downslope, the same block on flat ground, and 2D runs of the terrain alone and of flat ground; realizable k-ε at 1 m and 2/3 m | 1.1–1.2 M, 2.8 M (2D: 11–21 k) | about 7–10 h total (estimated) | How a building's front vortex, roof flow and lee recirculation change on a slope; the flow the terrain alone gives; how uniform the speed above a uniform slope is (the reference for `TERRAIN_PLAN.md` milestones M0 and M1) |
+| `06b_block_on_slope_tall_top` | Case 06 with a taller top and a longer domain. Stage 1 (done 2026-12-08): the 2D top-height sweep, which picked 1000 m. Default now: the 2D domain-length sweep (terrain-only up and down, flat; x = ±300 … ±4800 m; L1, 1000 m top). With `--runs`: the block runs at the chosen top and length (L1 and L067; ±2400 m predicted) | L1 blocks 2.2 M, L067 blocks 4.7 M (2D: 16–39 k) | sweep about 10–20 min; block set about 6–9 h (estimated, 24 cores) | Case 06's 200 m fixed-value top confined the flow (16 % blockage). Stage 1 showed that the fixed-velocity inflow, 120 m from the ramp, also sits in the ramp's pressure field, which makes most of the remaining upslope/downslope difference at the block. Runs with `_x<L>` use `level_override` (cells up to 64 m far from the core) (`docs/TERRAIN_CASE06B_RESULTS.md`) |
 
 Cases 01–04 ran on 2026-11-20 (OpenFOAM v2606, 14 cores); their results are analysed in
 `../OPENFOAM_RESULTS_PLAN.md` with the tools in `analysis/`. Each solver run
@@ -30,7 +32,9 @@ Run `--smoke` once for each case first. Then run the cases in order 01 → 04. C
 `summary.json` flags drift in the empty domain, case 02-04 results need that caveat. All four cases can
 also run at the same time on different nodes.
 
-Options: `--np N`, `--budget-hours H`, `--runs "realizableKE_L1"` (a subset), `--clean` (delete the raw
+Options: `--np N` (default: the physical core count, Open MPI's default slot limit; the script starts N
+ranks of `true` once at startup, also in `--smoke`, so a rank count MPI refuses fails before any mesh is
+built), `--budget-hours H`, `--runs "realizableKE_L1"` (a subset; runs marked `"default": false` in `case.json` run only when named here), `--clean` (delete the raw
 OpenFOAM folders after export). Environment: `OPENFOAM_BASHRC` is sourced if OpenFOAM is not loaded.
 The solver is launched as `$MPIRUN $MPI_ARGS -np N simpleFoam -parallel`, so `MPIRUN` must accept `-np`
 (the default `mpirun` does; add e.g. `MPI_ARGS="--bind-to core"` as needed).
@@ -129,6 +133,40 @@ All constants were fixed before any run, from the literature or the AIJ data; no
 RANS is independent model evidence, not experimental validation. Its turbulence length scales depend on the
 closure, so agreement with them does not validate the covariance cap on its own.
 
+## Case 06: a block on a slope
+
+Written 2026-12-07 for milestone M1 of `TERRAIN_PLAN.md` (in the main checkout; the plan says what each result
+decides). **Untested here: OpenFOAM is not installed on the development machine. Run `--smoke` first.**
+
+- **Terrain.** g(x) is 0 m for x < −180, a 10 % ramp between parabolic knees (radius 400 m) centred at
+  x = −160 and 160, and 32 m for x > 180. It is constant along y (`terrain` in `case.json`; the exported
+  `inputs/terrain.csv` lists it every 0.5 m). The ground is a wall with `atmNutkWallFunction` and z0 = 0.1 m.
+- **Block.** 20 × 20 m centred at x = y = 0, 10 m above the ground at its centre (ground 16 m), so the
+  horizontal roof is at 26 m, the west wall is 11 m and the east wall 9 m. Smooth walls, as in the other cases.
+- **Mesh.** The structured generator of the other cases, with the z grid lines as computational heights that
+  `common/mesh.py` (`Terrain`) maps onto the ground: the bottom follows the ground, the top is flat at 200 m,
+  and over |x| ≤ 12 m the level at the roof is exactly horizontal, with a 40 m cosine taper back to
+  terrain-following. Columns stay vertical and every face is planar, so the block is represented exactly.
+  Cell heights stay within 0.81–1.19 of their nominal size and grid levels tilt by at most 11.7°. With zero
+  slope the mesh is the flat mesh, bit for bit.
+- **Inflow.** The Richards & Hoxey log profile with the dtcc-qes defaults: z0 = 0.1 m, 5 m/s at 10 m. It is
+  evaluated at each inflow face's height above the local ground, so the upslope run (inflow on the west, ground
+  0 m) and the downslope run (inflow on the east plateau, ground 32 m) both see the same approach flow. The
+  top takes the profile's fixed values at its height above the inflow ground (as in case 01's log runs), the
+  sides are slip, the outflow is p = 0.
+- **Runs.** `block_up_*` (wind towards +x, up the slope), `block_down_*` (towards −x, down it) and
+  `block_flat_*` (the same block and mesh with zero slope), each at 1 m and 2/3 m, and the 2D runs
+  `terrain2d_up_*`, `terrain2d_down_*` and `flat2d_*` on the same x–z mesh without the block.
+- **Outputs on top of the usual ones.** Sets that follow the ground: `agl_h<h>` (the centreline at
+  h = 0.5–15 m above the local ground, every 0.5 m), `across_s<s>_h<h>` (cross-wind lines at 1.5 and 5 m),
+  `roof_dh<d>` (above the roof), and vertical profiles `vert_s<s>` from the ground (or the roof) to the top,
+  where s is the flow-aligned distance from the block centre (s < 0 upstream). `summary.json` reports the
+  recirculation length at 1.5 m and at 0.5H above the ground, the front reverse-flow extent, the roof's
+  reverse-flow fraction and, for the 2D runs, the speed range along the interior of the ramp.
+
+To get the 1 m results first, run the L1 subset (see the header of `06_block_on_slope/run_simulation.sh`), then
+the rest.
+
 ## About the OpenCAE AIJ Case A setup
 
 [opencae/VandV.old](https://github.com/opencae/VandV.old/tree/master/OpenFOAM/AIJ-PWEAB/CaseA) reproduces
@@ -157,8 +195,9 @@ Outputs go to `analysis/output/` (ignored by git).
 
 ## Development
 
-The Python in `common/` is tested without OpenFOAM: the polyMesh topology and geometry, the inflow
-profiles, the case files, the exporter (on ESI-format outputs) and the budget monitor.
+The Python in `common/` is tested without OpenFOAM: the polyMesh topology and geometry (including the
+terrain-following meshes of case 06), the inflow profiles, the case files, the exporter (on ESI-format outputs)
+and the budget monitor.
 
 ```bash
 cd openfoam && python3 -m unittest discover -s common/tests -v
