@@ -45,10 +45,14 @@ def test_reference_speeds():
 
 @pytest.mark.parametrize("kind", inflow.KINDS)
 def test_profile_kinds_build(data, kind):
-    options = dict(canopy_roughness=0.6, blending_height=36.0) if kind == "canopy" else {}
+    # The canopy kinds take their constants from the campaign (canopy_sensitivity.py, district_background.py).
+    options = dict(canopy=dict(canopy_roughness=0.6, blending_height=36.0),
+                   canopy_exp=dict(canopy_attenuation=9.6 * 0.2, blending_height=36.0),
+                   district=dict(canopy_roughness=0.6, blending_height=36.0, district_weight=0.5)).get(kind, {})
     profile = inflow.profile(data, kind, 90.0, **options)
     assert isinstance(profile, dict(measured=MeasuredProfile, power_law=PowerLawProfile, log=LogProfile,
-                                    canopy=MeasuredProfile)[kind])
+                                    canopy=MeasuredProfile, canopy_exp=MeasuredProfile,
+                                    district=MeasuredProfile)[kind])
     assert profile.reference_height == data.reference["height"]
     assert profile.reference["direction"] == pytest.approx(90.0)
     assert inflow.reference_speed(profile) == pytest.approx(profile.reference["speed"], rel=1e-6)

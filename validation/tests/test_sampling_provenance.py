@@ -39,6 +39,7 @@ def test_missing_candidate_fails_complete_score_and_preserves_parent_target_by_i
 def test_legacy_reader_retains_unknown_support_without_changing_record_or_values(tmp_path):
     original=dict(schema='aij-run-v1',key='old',probes=probes())
     (tmp_path/'old.json').write_text(json.dumps(original))
+    np.savez(tmp_path/'old.npz')  # load() needs the record's arrays beside it
     read=runner.load(tmp_path,'old')
     assert read['schema']=='aij-run-v1' and 'sampling_provenance' not in original['probes']
     assert read['probes']['sampling_provenance']['requested_support'] is None

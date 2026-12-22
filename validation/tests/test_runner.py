@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from aij import campaigns, grids, runner, sampling
-from aij.runspec import RunSpec
+from aij.runspec import REFERENCE_PARAMETERIZATIONS, RunSpec
 from dtcc_qes import wind
 
 
@@ -53,7 +53,9 @@ def test_runspec_parameterizations():
     assert tall.parameterizations == (("high_rise", 1),) and tall.key != base.key and tall.name.endswith("high_rise1")
     assert tall.to_dict()["parameterizations"] == dict(high_rise=1) and "parameterizations" not in base.to_dict()
     assert RunSpec.from_dict(json.loads(json.dumps(tall.to_dict()))) == tall
-    assert tall.parameterization_spec() == wind.Parameterizations(high_rise=1)
+    # Specs are anchored to the reference model, not to the Python defaults (the default package).
+    assert tall.parameterization_spec() == wind.Parameterizations(**{**REFERENCE_PARAMETERIZATIONS,
+                                                                      "high_rise": 1})
     with pytest.raises(ValueError, match="wake must be nonzero"):
         campaigns.case_d(0.0, parameterizations=dict(wake=0))
 

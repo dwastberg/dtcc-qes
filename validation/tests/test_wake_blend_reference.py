@@ -161,13 +161,15 @@ def test_validation_matrix_uses_distinct_model_keys():
 def test_current_code_two_far_wake_fixture():
     from dtcc_qes import wind
     from aij import cityutil
+    from aij.runspec import REFERENCE_PARAMETERIZATIONS
     from shapely.geometry import box
 
     city = cityutil.new_city()
     city.add_building(cityutil.make_building("b", box(90, 85, 110, 115), 20.0))
     city = cityutil.qes_city(city)
 
-    settings = wind.Parameterizations(wake=2)
+    # The bare code-2 wake of the reference model: the default package's edge diffusion smooths this step.
+    settings = wind.Parameterizations(**{**REFERENCE_PARAMETERIZATIONS, "wake": 2})
     if hasattr(settings, "wake_blend"):
         assert settings.wake_blend == 0
     grid = wind.VerticalGrid.from_faces([*range(25), *range(26, 61, 2)])
