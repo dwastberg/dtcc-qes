@@ -107,7 +107,8 @@ public:
     const int lateral = int(std::ceil(2 * radius / h)) + 1;
     const int rows = int(std::ceil(2 * radius / hx)) + 2;
     const int sub = int(std::ceil(hx / h));
-    std::vector<float> sigma(std::size_t(cx) * cy, infinite), age(std::size_t(rows) * lateral);
+    std::vector<float> sigma(std::size_t(cx) * cy, infinite), age(std::size_t(rows) * lateral),
+        hit(std::size_t(rows) * lateral);
     for (const double sx : {1.0, -1.0}) {
       const auto solid_lattice = [&](double xi, double eta) {
         return solid_at(b, xc + sx * xi * b.ex + eta * qx, yc + sx * xi * b.ey + eta * qy);
@@ -118,10 +119,13 @@ public:
         if (t + 1 < lateral) up = std::min(up, age[std::size_t(n) * lateral + t + 1]);
         return double(up);
       };
-      std::fill(age.begin(), age.begin() + lateral, float(max_fetch));
+      // The solid lookups do not depend on the age, so they are done for every node at once;
+      // hit is the age at the row end when the segment from the previous row meets a solid,
+      // else negative. Only the cheap recurrence from row to row stays serial: a parallel
+      // region per row costs more than a row's work.
+#pragma omp parallel for schedule(dynamic)
       for (int n = 1; n < rows; ++n) {
         const double previous = -radius + (n - 1) * hx, row = previous + hx;
-#pragma omp parallel for schedule(static)
         for (int t = 0; t < lateral; ++t) {
           const double eta = -radius + t * h;
           double last = 0;
@@ -130,10 +134,15 @@ public:
             const double xi = previous + std::min(m * h, hx);
             if (solid_lattice(xi, eta)) last = xi, found = true;
           }
-          age[std::size_t(n) * lateral + t] =
-              float(found ? row - last : std::min(max_fetch, hx + upstream(n - 1, t)));
+          hit[std::size_t(n) * lateral + t] = found ? float(row - last) : -1.0f;
         }
+      }
+      std::fill(age.begin(), age.begin() + lateral, float(max_fetch));
+      for (int n = 1; n < rows; ++n) {
+        const float *found = &hit[std::size_t(n) * lateral];
         float *a = &age[std::size_t(n) * lateral];
+        for (int t = 0; t < lateral; ++t)
+          a[t] = found[t] >= 0 ? found[t] : float(std::min(max_fetch, hx + upstream(n - 1, t)));
         for (int t = 1; t < lateral; ++t) a[t] = std::min(a[t], float(a[t - 1] + hx));
         for (int t = lateral - 2; t >= 0; --t) a[t] = std::min(a[t], float(a[t + 1] + hx));
       }

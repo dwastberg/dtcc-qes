@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `ebf6bab94e6a62f256681ba46a5a3d63624808e0a7485cdaff549e4efede0f92`
+Native identity `d66f21f5432aefb4b9f6bc6a4e711349ff9514d1bd54562564ef0a555d5eddbb`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
@@ -30,6 +30,11 @@ inside street canyons. The default solver is now MGCG, and the `pedestrian-v1` p
     60 B/cell, so a small machine may plan fewer parallel directions.
   - At its velocity stop MGCG leaves more divergence than SOR (2.9e-5 against below 1e-5 s⁻¹ on the
     one-building case); the velocity rule bounds velocity, not divergence.
+- **Edge diffusion is faster with many threads; results unchanged.** Its shear-layer age sweep opened an
+  OpenMP region per lattice row (about 8,000 per 2 m solve), so it got slower above 8 threads. The solid
+  lookups now run for all rows in one region, and only the cheap row-to-row recurrence stays serial. Fields are
+  bitwise equal at 1 and 14 threads. On `mixed_downtown`, 14 threads (`benchmarking/EDGE_DIFFUSION_PERFORMANCE.md`):
+  a 2 m run 0.90 → 0.56 s, 16 prepared directions 13.8 → 8.4 s, a 1 m run 6.2 → 4.8 s.
 - **GCC builds contract within expressions only.** GCC's default `-ffp-contract=fast` fused multiply-adds
   across statements, so equal arithmetic in two code paths rounded differently and the native checks of
   compact against explicit operators and of monitored against plain sweeps failed (Linux CI since 2026-12-03).
