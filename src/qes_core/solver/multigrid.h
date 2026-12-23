@@ -98,6 +98,10 @@ private:
   // Fine PCG workspace vectors (padded with +/- pad0_ zeros).
   // z_ap_ is shared between Ap (SpMV) and z (preconditioned residual).
   std::vector<Real> x_, r_, p_, z_ap_;
+  // One partial sum per fine row (iy, iz), added in row order, so that inner
+  // products, and with them the iterates, do not depend on the thread team.
+  mutable std::vector<double> row_partials_;
+  double ordered_row_sum() const;
 
   dtcc_qes::ResourceAccount resources_{dtcc_qes::ResourceKind::Workspace};
 

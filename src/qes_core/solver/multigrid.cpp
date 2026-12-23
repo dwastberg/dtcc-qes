@@ -134,24 +134,29 @@ static inline double smooth0_interior4_dot(Real *__restrict__ x,
   return acc;
 }
 
+// Sums are taken per row of `row_length` values and added in row order by the
+// caller (ordered_row_sum), so they do not depend on the thread team or schedule.
 template<class Real>
-static inline void axpy_dot_update(std::size_t n, Real *__restrict__ x, Real *__restrict__ r,
-                                   const Real *__restrict__ p, const Real *__restrict__ ap,
-                                   Real alpha, double &r_norm2, double &max_p_abs) {
-  double rn2 = 0.0;
+static inline void axpy_dot_update(std::size_t rows, std::size_t row_length, Real *__restrict__ x,
+                                   Real *__restrict__ r, const Real *__restrict__ p,
+                                   const Real *__restrict__ ap, Real alpha, double *row_partials,
+                                   double &max_p_abs) {
   double mp = 0.0;
-#pragma omp parallel for schedule(static) reduction(+ : rn2) reduction(max : mp)
-  for (std::size_t i = 0; i < n; ++i) {
-    const Real pi = p[i];
-    x[i] += alpha * pi;
-    const Real ri = r[i] - alpha * ap[i];
-    r[i] = ri;
-    const double rd = double(ri);
-    rn2 += rd * rd;
-    const double pa = std::abs(double(pi));
-    if (pa > mp) mp = pa;
+#pragma omp parallel for schedule(static) reduction(max : mp)
+  for (std::size_t row = 0; row < rows; ++row) {
+    double rn2 = 0.0;
+    for (std::size_t i = row * row_length, end = i + row_length; i < end; ++i) {
+      const Real pi = p[i];
+      x[i] += alpha * pi;
+      const Real ri = r[i] - alpha * ap[i];
+      r[i] = ri;
+      const double rd = double(ri);
+      rn2 += rd * rd;
+      const double pa = std::abs(double(pi));
+      if (pa > mp) mp = pa;
+    }
+    row_partials[row] = rn2;
   }
-  r_norm2 = rn2;
   max_p_abs = mp;
 }
 
@@ -173,12 +178,20 @@ std::size_t MGCGSolver<Real>::workspace_bytes() const {
             + diag_tbl_.capacity() + inv_diag_tbl_.capacity() + dz_scale_.capacity()
             + fe_.capacity() + fn_.capacity() + fu_.capacity() + fdiag_.capacity() + finv_diag_.capacity()
             + x_.capacity() + r_.capacity() + p_.capacity() + z_ap_.capacity()) * sizeof(Real);
+  bytes += row_partials_.capacity() * sizeof(double);
   for (const auto &lv : coarse_) {
     bytes += (lv.ce.capacity() + lv.cn.capacity() + lv.cu.capacity()
               + lv.diag.capacity() + lv.inv_diag.capacity()
               + lv.b.capacity() + lv.x.capacity()) * sizeof(Real);
   }
   return bytes;
+}
+
+template<class Real>
+double MGCGSolver<Real>::ordered_row_sum() const {
+  double sum = 0.0;
+  for (const double v : row_partials_) sum += v;
+  return sum;
 }
 
 template<class Real>
@@ -195,6 +208,7 @@ void MGCGSolver<Real>::build_hierarchy(const std::vector<int> &solid_flags) {
 
   if (n0 == 0) return;
 
+  row_partials_.assign(std::size_t(ny0_) * nz0_, 0.0);
   x_.assign(n0 + 2 * pad0_, Real(0));
   r_.assign(n0 + 2 * pad0_, Real(0));
   p_.assign(n0 + 2 * pad0_, Real(0));
@@ -579,7 +593,6 @@ template<class Real>
 double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
   const int nx = nx0_, ny = ny0_, nz = nz0_;
   const std::size_t plane = std::size_t(nx) * ny;
-  double dot = 0.0;
   if (compact_fine_) {
     const std::uint8_t *mf = mask_full_.data();
     const std::uint8_t *mn = mask_nbr_.data();
@@ -587,7 +600,7 @@ double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
 #ifdef DTCC_QES_HAS_AVX2_DISPATCH
     const bool use_avx2 = cpu_supports_avx2();
 #endif
-#pragma omp parallel for collapse(2) schedule(guided, 4) reduction(+ : dot)
+#pragma omp parallel for collapse(2) schedule(guided, 4)
     for (int iz = 0; iz < nz; ++iz) {
       for (int iy = 0; iy < ny; ++iy) {
         const Real kx = kx_[iz], ky = ky_[iz], ku = ku_[iz], kd = kd_[iz];
@@ -651,11 +664,11 @@ double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
           yr[ix] = yv;
           row_dot += double(xr[ix]) * double(yv);
         }
-        dot += row_dot;
+        row_partials_[std::size_t(iz) * ny + iy] = row_dot;
       }
     }
   } else {
-#pragma omp parallel for collapse(2) schedule(guided, 4) reduction(+ : dot)
+#pragma omp parallel for collapse(2) schedule(guided, 4)
     for (int iz = 0; iz < nz; ++iz) {
       for (int iy = 0; iy < ny; ++iy) {
         const std::size_t row = std::size_t(iz) * plane + std::size_t(iy) * nx;
@@ -673,11 +686,11 @@ double MGCGSolver<Real>::apply_A0_dot(const Real *x_in, Real *y_out) const {
           y_out[idx] = yv;
           row_dot += double(x_in[idx]) * double(yv);
         }
-        dot += row_dot;
+        row_partials_[std::size_t(iz) * ny + iy] = row_dot;
       }
     }
   }
-  return dot;
+  return ordered_row_sum();
 }
 
 template<class Real>
@@ -788,12 +801,11 @@ template<class Real>
 double MGCGSolver<Real>::smooth0_dot(int color, const Real *b_in, Real *x_io) const {
   const int nx = nx0_, ny = ny0_, nz = nz0_;
   const std::size_t plane = std::size_t(nx) * ny;
-  double dot = 0.0;
   if (compact_fine_) {
     const std::uint8_t *mf = mask_full_.data();
     const std::uint8_t *mn = mask_nbr_.data();
     const Real *idtbl = inv_diag_tbl_.data();
-#pragma omp parallel for collapse(2) schedule(guided, 4) reduction(+ : dot)
+#pragma omp parallel for collapse(2) schedule(guided, 4)
     for (int iz = 0; iz < nz; ++iz) {
       for (int iy = 0; iy < ny; ++iy) {
         const Real kx = kx_[iz], ky = ky_[iz], ku = ku_[iz], kd = kd_[iz];
@@ -867,11 +879,11 @@ double MGCGSolver<Real>::smooth0_dot(int color, const Real *b_in, Real *x_io) co
             row_dot += double(br[ix]) * double(xv);
           }
         }
-        dot += row_dot;
+        row_partials_[std::size_t(iz) * ny + iy] = row_dot;
       }
     }
   } else {
-#pragma omp parallel for collapse(2) schedule(guided, 4) reduction(+ : dot)
+#pragma omp parallel for collapse(2) schedule(guided, 4)
     for (int iz = 0; iz < nz; ++iz) {
       for (int iy = 0; iy < ny; ++iy) {
         const std::size_t row = std::size_t(iz) * plane + std::size_t(iy) * nx;
@@ -893,11 +905,11 @@ double MGCGSolver<Real>::smooth0_dot(int color, const Real *b_in, Real *x_io) co
           x_io[idx] = xv;
           row_dot += double(b_in[idx]) * double(xv);
         }
-        dot += row_dot;
+        row_partials_[std::size_t(iz) * ny + iy] = row_dot;
       }
     }
   }
-  return dot;
+  return ordered_row_sum();
 }
 
 template<class Real>
@@ -1738,13 +1750,17 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
   report.rhs_seconds = steady_now() - rhs_t0;
 
   const double solve_t0 = steady_now();
-  double b_norm2 = 0.0;
-#pragma omp parallel for schedule(static) reduction(+ : b_norm2)
-  for (std::size_t i = 0; i < n0; ++i) {
-    const double v = double(r0[i]);
-    b_norm2 += v * v;
+  const std::size_t rows0 = n0 ? std::size_t(ny0_) * nz0_ : 0;  // row_partials_ is empty when n0 is 0
+#pragma omp parallel for schedule(static)
+  for (std::size_t row = 0; row < rows0; ++row) {
+    double sum = 0.0;
+    for (std::size_t i = row * nx0_, end = i + nx0_; i < end; ++i) {
+      const double v = double(r0[i]);
+      sum += v * v;
+    }
+    row_partials_[row] = sum;
   }
-  const double b_norm = std::sqrt(b_norm2);
+  const double b_norm = std::sqrt(n0 ? ordered_row_sum() : 0.0);
   if (!std::isfinite(b_norm))
     throw qes::RuntimeError("Non-finite RHS in MGCG solver");
 
@@ -1785,9 +1801,9 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
       const double alpha = rz / pAp;
       require_positive_cg_scalar("alpha", alpha, it);
 
-      double r_norm2 = 0.0;
       double max_p_abs = 0.0;
-      axpy_dot_update(n0, x0, r0, p0, za0, Real(alpha), r_norm2, max_p_abs);
+      axpy_dot_update(rows0, std::size_t(nx0_), x0, r0, p0, za0, Real(alpha), row_partials_.data(), max_p_abs);
+      const double r_norm2 = ordered_row_sum();
       if (!std::isfinite(r_norm2) || !std::isfinite(max_p_abs))
         throw qes::RuntimeError("MGCG breakdown: non-finite iterate at iteration " + std::to_string(it));
 
