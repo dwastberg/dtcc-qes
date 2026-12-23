@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `d66f21f5432aefb4b9f6bc6a4e711349ff9514d1bd54562564ef0a555d5eddbb`
+Native identity `187a42b628e6341855a9a0841680fe736fc00186a8f0f3408acd078698a4c11d`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
@@ -30,11 +30,22 @@ inside street canyons. The default solver is now MGCG, and the `pedestrian-v1` p
     60 B/cell, so a small machine may plan fewer parallel directions.
   - At its velocity stop MGCG leaves more divergence than SOR (2.9e-5 against below 1e-5 s⁻¹ on the
     one-building case); the velocity rule bounds velocity, not divergence.
-- **Edge diffusion is faster with many threads; results unchanged.** Its shear-layer age sweep opened an
-  OpenMP region per lattice row (about 8,000 per 2 m solve), so it got slower above 8 threads. The solid
-  lookups now run for all rows in one region, and only the cheap row-to-row recurrence stays serial. Fields are
-  bitwise equal at 1 and 14 threads. On `mixed_downtown`, 14 threads (`benchmarking/EDGE_DIFFUSION_PERFORMANCE.md`):
-  a 2 m run 0.90 → 0.56 s, 16 prepared directions 13.8 → 8.4 s, a 1 m run 6.2 → 4.8 s.
+- **Edge diffusion is about 2–3× faster; results unchanged.** It was 70 % of a default 2 m run once MGCG became
+  the default, and got slower above 8 threads. Every change below is exact by construction, and fields are
+  bit-for-bit equal on eleven cases (axis-aligned, oblique and 45° winds, 1 m, a veering profile, non-default
+  edge-diffusion options) at 1 and 14 threads (`benchmarking/EDGE_DIFFUSION_PERFORMANCE.md`):
+  - The shear-layer age sweep opened an OpenMP region per lattice row (about 8,000 per 2 m solve). Its solid
+    lookups now run for all rows at once; the cheap row-to-row recurrence stays serial, one thread per sweep
+    direction.
+  - A face whose stencil holds only +0 keeps its +0 without sampling: about 90 % of faces, since the
+    perturbation is local.
+  - A band keeps a face's wall distances when its width is unchanged and no cell that changed since the
+    previous band lies within reach: about 95 % of faces.
+  - Each face's Gaussian weights are computed once for both sides, from a table when the sample ratio is
+    exactly m/4.
+
+  On `mixed_downtown`, 14 threads: a 2 m run 0.90 → 0.40 s, a 1 m run 6.2 → 3.2 s, 16 prepared directions
+  13.8 → 5.7 s. One thread, 2 m initialization 1.97 → 0.59 s.
 - **GCC builds contract within expressions only.** GCC's default `-ffp-contract=fast` fused multiply-adds
   across statements, so equal arithmetic in two code paths rounded differently and the native checks of
   compact against explicit operators and of monitored against plain sweeps failed (Linux CI since 2026-12-03).
