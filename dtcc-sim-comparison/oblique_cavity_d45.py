@@ -53,7 +53,7 @@ def trace(spec, arm, xyz):
     try:
         prepared = model._prepared
         condition = wind._native_condition(prepared.domain["profile"])
-        options_n = wind._native_solver(wind.Solver(max_iterations=1))
+        options_n = wind._native_solver(wind.Solver(method="sor", max_iterations=1))  # trace control runs SOR only
         o, dx = prepared.origin, float(prepared.resolution)
         monitor = wind.MonitorSpec(region=(o[0] + 1, o[0] + 50, o[1] + 1, o[1] + 50), heights=(), frame="world",
                                    history_limit=4,

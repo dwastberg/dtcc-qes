@@ -61,9 +61,7 @@ class Parameterizations:
     the combinations the package was not validated with. Set them explicitly to
     override; ``tall_buildings=0, edge_diffusion=0, district_background=False,
     lee_cavity="legacy", along_street_projection="legacy", canyon_search="legacy",
-    along_street_profile="legacy"`` gives the QES-Winds model of earlier releases. ``pedestrian-v1`` qualifies only
-    that earlier model, so the package makes an adaptive run
-    ``unqualified_model_settings`` until the policy is re-qualified. QES's street
+    along_street_profile="legacy"`` gives the QES-Winds model of earlier releases. QES's street
     intersection model is not implemented, so it is not offered.
 
     ``wake=3`` keeps the code-2 cavity but replaces its far wake: each

@@ -83,11 +83,11 @@ def test_courtyard_district_is_translation_invariant():
     bounds = (0, 0, 0, 560, 360, 80)
     footprints = wind.Footprints(min_detail=0.01)
     a = wind.run(build_district(0.0), speed=5.0, direction=270.0, resolution=4.0,
-                 bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=ON)
+                 bounds=bounds, footprints=footprints, solver=wind.Solver(method="sor", max_iterations=1), parameterizations=ON)
     off = wind.run(build_district(0.0), speed=5.0, direction=270.0, resolution=4.0,
-                   bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=OFF)
+                   bounds=bounds, footprints=footprints, solver=wind.Solver(method="sor", max_iterations=1), parameterizations=OFF)
     b = wind.run(build_district(200.0), speed=5.0, direction=270.0, resolution=4.0,
-                 bounds=bounds, footprints=footprints, solver=wind.Solver(max_iterations=1), parameterizations=ON)
+                 bounds=bounds, footprints=footprints, solver=wind.Solver(method="sor", max_iterations=1), parameterizations=ON)
     # 200 m shift at 4 m resolution = 50 cells in x; compare the central district street layer.
     patch_a = a.velocity[0, 30:60, 30:60]
     patch_off = off.velocity[0, 30:60, 30:60]

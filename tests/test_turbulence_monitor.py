@@ -19,7 +19,7 @@ def test_turbulence_monitor_matches_final_fields_without_changing_solve(precisio
         receptors=tuple(wind.Receptor(str(i), *p, required=False) for i, p in enumerate(points)),
         global_mass=True, turbulence=True)
     settings = dict(tolerance=1.2e-7 if precision=='float32' else 1e-12, max_iterations=75, precision=precision)
-    plain = wind.run(city, **condition, **grid, turbulence=wind.Turbulence(), solver=wind.Solver(**settings))
+    plain = wind.run(city, **condition, **grid, turbulence=wind.Turbulence(), solver=wind.Solver(method="sor", **settings))
     observed = wind.run(city, **condition, **grid, turbulence=wind.Turbulence(),
         solver=wind.Solver(**settings, max_solve_seconds=60, checkpoint_interval=25, monitor=monitor))
     np.testing.assert_array_equal(plain.velocity, observed.velocity)

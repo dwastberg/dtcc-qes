@@ -13,7 +13,6 @@ from dtcc_qes import wind, _qes
 from fixtures.cases import ONE_BUILDING
 from fixtures.cities import city_case
 from fixtures.condition_state import configuration, prepare
-from fixtures.specs import pedestrian_solver
 
 
 def _legacy_options(iterations, precision="float32", relaxation=None):
@@ -69,21 +68,10 @@ def test_native_invalid_relaxation_rejected(value):
     assert runner.solve(_qes.WindCondition(), _legacy_options(2))["diagnostics"]["iterations"] == 2
 
 
-@pytest.mark.parametrize("change", [dict(relaxation=1.85), dict(stop_rule="velocity"), dict(stop_rule="fixed")])
-def test_native_adaptive_control_rejects_relaxation_and_stop_rules(change):
-    runner = prepare(configuration())
-    control = replace(pedestrian_solver(), max_iterations=2)._native((0, 0, 0), None)
-    options = _legacy_options(2)
-    for name, value in change.items():
-        setattr(options, name, value)
-    with pytest.raises(ValueError, match="relaxation|stop"):
-        runner.solve(_qes.WindCondition(), options, control=control)
-
-
 def test_method_label_follows_relaxation():
     assert _qes._sor_method_id(0) == _qes.legacy_method_id
     assert _qes._sor_method_id(1.78) == _qes.legacy_method_id
-    assert _qes._sor_method_id(1.9) == _qes.pedestrian_method_id
+    assert _qes._sor_method_id(1.9) == "s5c-rb-sor-float-omega-v1-omega-1.90"
     assert _qes._sor_method_id(1.85) == "s5c-rb-sor-float-omega-v1-omega-1.85"
     assert _qes._sor_method_id(1.925) == "s5c-rb-sor-float-omega-v1-omega-1.925"
 
@@ -91,8 +79,9 @@ def test_method_label_follows_relaxation():
 # --- Public path ----------------------------------------------------------
 
 def _public(solver):
+    """Run with SOR, the method these stop-rule tests cover; left-out settings resolve for it."""
     city, condition, grid, _ = city_case(ONE_BUILDING)
-    return wind.run(city, **condition, **grid, solver=solver)
+    return wind.run(city, **condition, **grid, solver=replace(solver, method="sor"))
 
 
 def test_public_relaxation_reaches_native_and_is_reported():
@@ -205,13 +194,6 @@ def test_invalid_stop_fields_rejected(change):
         wind.Solver(**change)
 
 
-@pytest.mark.parametrize("change", [dict(stop="velocity"), dict(stop="fixed"), dict(velocity_tolerance=1e-4),
-                                    dict(relaxation=1.9)])
-def test_stop_fields_and_relaxation_rejected_for_adaptive_policy(change):
-    with pytest.raises(ValueError, match="stop|velocity_tolerance|relaxation"):
-        replace(pedestrian_solver(), **change)
-
-
 def test_public_velocity_rule_reports_its_estimate(caplog):
     result = _public(wind.Solver(stop="velocity", max_iterations=5000))
     estimate = result.solver["stop_estimate"]
@@ -272,7 +254,7 @@ def test_grid_relaxation_spec_and_validation():
     with pytest.raises(ValueError, match="relaxation"):
         wind.Solver(relaxation="auto")
     with pytest.raises(ValueError, match="relaxation"):
-        replace(pedestrian_solver(), relaxation="grid")
+        wind.Solver(method="mgcg", relaxation="grid")
     with pytest.raises(ValueError, match="relaxation"):
         options = _legacy_options(8, relaxation=1.9)
         options.grid_relaxation = True
@@ -297,31 +279,38 @@ def test_public_grid_relaxation_resolves_from_the_domain():
 
 # The payload every Solver() wrote before stage 2; it must keep its meaning.
 LEGACY_PAYLOAD = dict(schema_version=1, tolerance=1e-4, max_iterations=1000, precision="float32",
-                      max_solve_seconds=None, monitor=None, policy=None, checkpoint_interval=25,
+                      max_solve_seconds=None, monitor=None, checkpoint_interval=25,
                       residual_interval=0, raise_on_failure=False)
+FORMER_DEFAULT = wind.Solver(method="sor", stop="multiplier_change")
 
 
-def test_default_solver_uses_the_velocity_rule():
+def test_default_solver_uses_mgcg_and_the_velocity_rule():
     solver = wind.Solver()
-    assert (solver.stop, solver.relaxation, solver.velocity_tolerance, solver.max_iterations) == (
-        "velocity", "grid", 1e-3, 20000)
-    assert solver == wind.Solver(stop="velocity", relaxation="grid", velocity_tolerance=1e-3, max_iterations=20000)
+    assert (solver.method, solver.stop, solver.relaxation, solver.velocity_tolerance, solver.max_iterations) == (
+        "mgcg", "velocity", None, 1e-3, 20000)
+    assert solver == wind.Solver(method="mgcg", stop="velocity", velocity_tolerance=1e-3, max_iterations=20000)
     payload = solver.to_dict()
-    assert (payload["stop"], payload["relaxation"], payload["max_iterations"]) == ("velocity", "grid", 20000)
+    assert (payload["method"], payload["stop"], payload["max_iterations"]) == ("mgcg", "velocity", 20000)
+    assert "relaxation" not in payload
     assert wind.Solver.from_dict(json.loads(json.dumps(payload))) == solver
+    sor = wind.Solver(method="sor")
+    assert (sor.stop, sor.relaxation, sor.max_iterations) == ("velocity", "grid", 20000)
 
 
 def test_explicit_multiplier_rule_is_the_former_default():
-    legacy = wind.Solver(stop="multiplier_change")
-    assert (legacy.relaxation, legacy.max_iterations) == (None, 1000)
-    assert legacy.to_dict() == LEGACY_PAYLOAD
+    assert (FORMER_DEFAULT.relaxation, FORMER_DEFAULT.max_iterations) == (None, 1000)
+    assert FORMER_DEFAULT.to_dict() == LEGACY_PAYLOAD
     assert wind.Solver(stop="fixed").max_iterations == 1000 and wind.Solver(stop="fixed").relaxation is None
 
 
 def test_payloads_without_stop_keep_the_multiplier_rule():
-    assert wind.Solver.from_dict(LEGACY_PAYLOAD) == wind.Solver(stop="multiplier_change")
+    assert wind.Solver.from_dict(LEGACY_PAYLOAD) == FORMER_DEFAULT
+    # Payloads written while pedestrian-v1 existed carry policy=None.
+    assert wind.Solver.from_dict(LEGACY_PAYLOAD | dict(policy=None)) == FORMER_DEFAULT
+    with pytest.raises(ValueError, match="pedestrian-v1"):
+        wind.Solver.from_dict(LEGACY_PAYLOAD | dict(policy="pedestrian-v1"))
     partial = dict(schema_version=1, precision="float64")
-    assert wind.Solver.from_dict(partial) == wind.Solver(stop="multiplier_change", precision="float64")
+    assert wind.Solver.from_dict(partial) == replace(FORMER_DEFAULT, precision="float64")
 
 
 def test_explicit_choices_are_kept():
@@ -330,13 +319,10 @@ def test_explicit_choices_are_kept():
     assert wind.Solver(stop="velocity", relaxation=None).relaxation is None
 
 
-def test_policy_and_bounded_defaults():
-    adaptive = pedestrian_solver()
-    assert (adaptive.stop, adaptive.relaxation) == ("multiplier_change", None)
-    assert "stop" not in adaptive.to_dict()
+def test_bounded_defaults():
     bounded = wind.Solver(max_solve_seconds=5, monitor=wind.MonitorSpec((0, 10, 0, 10)))
-    assert (bounded.mode, bounded.stop, bounded.relaxation, bounded.max_iterations) == (
-        "bounded", "velocity", "grid", 20000)
+    assert (bounded.mode, bounded.method, bounded.stop, bounded.relaxation, bounded.max_iterations) == (
+        "bounded", "sor", "velocity", "grid", 20000)
 
 
 def test_public_default_run_stops_on_its_estimate():
@@ -345,9 +331,11 @@ def test_public_default_run_stops_on_its_estimate():
     estimate = result.solver["stop_estimate"]
     assert estimate["termination"] in ("velocity_estimate", "precision_floor")
     assert result.diagnostics.converged and result.diagnostics.iterations < 20000
-    assert result.solver["relaxation"] == _qes._grid_relaxation(min(result.velocity.shape[1:3]))
+    assert "relaxation" not in result.solver and result.qualification["solver"]["method"] == "mgcg"
     assert result.qualification["solver"]["termination_reason"] == estimate["termination"]
-    legacy = wind.run(city, **condition, **grid, solver=wind.Solver(stop="multiplier_change"))
+    sor = wind.run(city, **condition, **grid, solver=wind.Solver(method="sor"))
+    assert sor.solver["relaxation"] == _qes._grid_relaxation(min(sor.velocity.shape[1:3]))
+    legacy = wind.run(city, **condition, **grid, solver=FORMER_DEFAULT)
     assert "stop_estimate" not in legacy.solver and "relaxation" not in legacy.solver
     assert legacy.qualification["solver"]["method"] == _qes.legacy_method_id
 
@@ -355,23 +343,28 @@ def test_public_default_run_stops_on_its_estimate():
 def test_calm_wind_uses_the_multiplier_rule_under_the_default():
     city, condition, grid, _ = city_case(ONE_BUILDING)
     result = wind.run(city, **grid, speed=0, direction=270)
-    assert result.solver["calm_stop"] == "multiplier_change" and "stop_estimate" not in result.solver
+    assert result.solver["calm_stop"] == "multiplier_change"
+    assert result.qualification["solver"]["termination_reason"] == "exact_solution"  # MGCG: zero RHS
     assert np.all(result.velocity == 0)
+    sor = wind.run(city, **grid, speed=0, direction=270, solver=wind.Solver(method="sor"))
+    assert sor.solver["calm_stop"] == "multiplier_change" and "stop_estimate" not in sor.solver
     assert "calm_stop" not in wind.run(city, **condition, **grid).solver
 
 
 def test_replace_resolves_left_out_settings_for_the_new_mode():
     monitor = wind.MonitorSpec((0, 10, 0, 10), history_limit=8)
-    adaptive = replace(wind.Solver(max_iterations=2000, tolerance=1e-5), max_solve_seconds=5, monitor=monitor,
-                       policy="pedestrian-v1")
-    assert (adaptive.stop, adaptive.relaxation, adaptive.max_iterations) == ("multiplier_change", None, 2000)
+    bounded = replace(wind.Solver(max_iterations=2000, tolerance=1e-5), max_solve_seconds=5, monitor=monitor)
+    # MGCG's resolved relaxation (None) cannot be marked, so it stays None (SOR 1.78) after replace.
+    assert (bounded.method, bounded.stop, bounded.relaxation, bounded.max_iterations) == ("sor", "velocity", None, 2000)
+    sor = replace(wind.Solver(method="sor", max_iterations=2000), max_solve_seconds=5, monitor=monitor)
+    assert sor.relaxation == "grid"
     legacy = replace(wind.Solver(), stop="multiplier_change")
     assert (legacy.relaxation, legacy.max_iterations) == (None, 1000)
     assert legacy == wind.Solver(stop="multiplier_change")
     explicit = replace(wind.Solver(stop="velocity", relaxation="grid"), stop="fixed")
-    assert explicit.relaxation == "grid" and explicit.max_iterations == 1000
-    with pytest.raises(ValueError, match="stop"):
-        replace(wind.Solver(stop="velocity"), max_solve_seconds=5, monitor=monitor, policy="pedestrian-v1")
+    assert explicit.relaxation == "grid" and explicit.max_iterations == 1000 and explicit.method == "sor"
+    with pytest.raises(ValueError, match="mgcg"):
+        replace(wind.Solver(method="mgcg"), max_solve_seconds=5, monitor=monitor)
     # Resolved defaults behave as plain values.
     solver = wind.Solver()
     assert type(json.loads(json.dumps(solver.to_dict()))["max_iterations"]) is int

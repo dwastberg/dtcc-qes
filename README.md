@@ -182,13 +182,13 @@ smoothing at zone edges and a wind-speed reduction in dense districts.
 [Default model and validation](docs/validation.md#default-model-package) ·
 [Experimental spreading wake](docs/spreading-wake.md)
 
-`wind.Solver()` uses float32 successive over-relaxation (SOR) with a
-grid-dependent relaxation factor. Its default target is an estimated remaining
-velocity error of 0.001 times the reference speed, with a rounding-floor stop
-and a cap of 20,000 sweeps. Inspect `result.diagnostics` for convergence.
-Float64 workspaces and a multigrid-preconditioned conjugate-gradient solver
-(`method="mgcg"`) are available. The experimental `pedestrian-v1` adaptive
-policy is unqualified on the current build. [Solver options and stop rules](docs/solver-control.md)
+`wind.Solver()` uses a float32 multigrid-preconditioned conjugate-gradient
+solver (MGCG). Its default target is an estimated remaining velocity error of
+0.001 times the reference speed, with a rounding-floor stop and a cap of 20,000
+iterations. Inspect `result.diagnostics` for convergence. Red-black successive
+over-relaxation (`method="sor"`, the default before 2026-12-22) and float64
+workspaces are available; time-budgeted, monitored solves run SOR.
+[Solver options and stop rules](docs/solver-control.md)
 
 Optional `wind.Turbulence()` computes algebraic QES-Turb stresses using an
 8 m horizontal gradient span by default. `result.physical_k` is half the

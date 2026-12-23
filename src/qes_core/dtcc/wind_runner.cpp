@@ -5,7 +5,6 @@
 #include "solver/solver.h"
 #include "solver/multigrid.h"
 #include "solver_control.h"
-#include "pedestrian_policy.h"
 #include "util/QESException.h"
 #include "turbulence.h"
 #include "winds/TURBGeneralData.h"
@@ -359,8 +358,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   const auto steady_now = [] {return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
   const double native_started=steady_now();
   ControlTimings legacy_timings;
-  if(control && control->mode=="adaptive" && !(condition.speed>0))
-    throw qes::InputError("Adaptive pedestrian acceptance is unavailable for calm wind");
   std::optional<SolverController> controller;
   if (control) controller.emplace(*control,native_test_clock);
   const std::lock_guard<std::mutex> operation(operation_mutex_);
@@ -396,7 +393,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   } omp_thread_scope{plane ? plane->num_threads : 0};
   if(trace && (experiment || !control || control->mode!="bounded" || !state.turbulence))
     throw qes::InputError("Read-only trace requires bounded legacy-physics turbulence and no research settings");
-  if(control && control->monitor.turbulence && (!state.turbulence || control->mode=="adaptive"))
+  if(control && control->monitor.turbulence && !state.turbulence)
     throw qes::InputError("Turbulence monitoring requires enabled turbulence and bounded solver control");
   if(experiment && control) throw qes::InputError("Research settings cannot inherit a solver qualification");
   if(experiment) validate_canyon_contract(*experiment,state.model,state.inputs.turbulence_enabled,
@@ -454,12 +451,11 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   }
   const double tolerance = solver_tolerance(options);
   const int short_side_cells = std::min(data.domain.nx(), data.domain.ny())-1;
-  const float resolved_relaxation = solver_relaxation(options, control && control->mode=="adaptive", short_side_cells);
-  validate_stop_rule(options, control && control->mode=="adaptive", condition.speed);
+  const float resolved_relaxation = solver_relaxation(options, short_side_cells);
+  validate_stop_rule(options, condition.speed);
   if (controller && (options.relaxation != 0 || options.grid_relaxation))
     controller->record.method = sor_method_id(resolved_relaxation);
   if (options.grid_relaxation) result.relaxation = double(resolved_relaxation);
-  // Adaptive requests are validated to "multiplier_change"; their fixed sweeps are chosen below.
   solver::EstimateOptions estimate;
   if (options.stop_rule != "multiplier_change" && condition.speed > 0) {
     estimate.enabled = true; estimate.reference_speed = condition.speed;
@@ -520,9 +516,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   }
   progress_phase("initialization");
   state.inputs.set_condition(condition);
-  if(controller && control->mode=="adaptive")
-    controller->configure_adaptive(pedestrian_exclusions(state.grid,state.model,state.inputs,options,
-      controller->record.effective_monitor,controller->record.actual_threads));
   data.resetICellFlag();
   data.applyWindProfile(state.inputs.inflow);
   if(data.research_canyon_model==CanyonModel::JoinedV1) {
@@ -592,13 +585,12 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       ? std::optional<solver::FaceDestination>(solver::FaceDestination(data))
       : std::nullopt;
   solver::SolveDiagnostics diagnostics;
-  try {
+  {
     const auto run = [&](auto &workspace) {
       progress_phase("rhs");
       phase_started = now();
       if (controller) controller->check("before_rhs");
-      const auto rule = controller && controller->adaptive_enabled() ? solver::StopRule::FixedSweeps
-        : options.stop_rule == "velocity" ? solver::StopRule::VelocityEstimate
+      const auto rule = options.stop_rule == "velocity" ? solver::StopRule::VelocityEstimate
         : options.stop_rule == "fixed" ? solver::StopRule::FixedSweeps : solver::StopRule::LegacyTolerance;
       workspace.begin(solver::ConditionInputs(data),options.max_iterations,rule,&completed_sweeps_,estimate);
 
@@ -709,7 +701,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     } else {
       state.mgcg_solver.reset();
       state.mgcg_precision_solver.reset();
-      const float relaxation=solver_relaxation(options,controller && controller->adaptive_enabled(),short_side_cells);
+      const float relaxation=solver_relaxation(options,short_side_cells);
       // Keep one workspace of the requested precision; reuse it while its settings match.
       const auto solve_with=[&](auto &active, auto &other) {
         using Workspace=typename std::remove_reference_t<decltype(active)>::element_type;
@@ -728,9 +720,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       state.tolerance = tolerance;
       state.relaxation = relaxation;
     }
-  } catch (const qes::RuntimeError &error) {
-    if(controller && control->mode=="adaptive")controller->numerical_failure(error.what());
-    throw;
   }
 
   if(!controller)timings.solve_seconds=steady_now()-native_started;

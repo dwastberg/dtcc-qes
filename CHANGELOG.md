@@ -4,15 +4,44 @@ Versions before 0.1.0b2 were not released. Their features (unified `run()` API, 
 
 Plan and result documents named below (for example `SOLVER_STOP_RULE.md`) are internal records kept with the archived qualification evidence; they are not part of the source distribution.
 
-Every version below changes default results. Each one states what changes, how it was checked, and how to keep the previous behaviour where that is possible. The native identity is the qualified source and arithmetic identity of the build. Adaptive `pedestrian-v1` acceptance needs the build to report it as supported.
+Every version below changes default results. Each one states what changes, how it was checked, and how to keep the previous behaviour where that is possible. The native identity is the source and arithmetic identity of the build (`_qes.solver_policy_revision`).
 
 ## Unreleased
 
-Native identity `c33b816265d3fe4b551066e5c60055337a63cf2e359c43a104a680d3ec150c4b`
+Native identity `242fea5232716f409d7e50492236c94e324856c3c861f0fa8bab78ec39956a00`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
-inside street canyons. `pedestrian-v1` remains unqualified, as since 0.1.0b5.
+inside street canyons. The default solver is now MGCG, and the `pedestrian-v1` policy is removed.
+
+- **MGCG is the default solver; changes default results.** `wind.Solver()` now resolves `method="mgcg"`, and
+  the comfort and wind datasets use it. Bounded (time-budgeted, monitored) solves run SOR only, so with a
+  budget and monitor, and with an explicit `relaxation`, a left-out method resolves to `"sor"`;
+  `method="mgcg"` with a relaxation is rejected. `Solver(method="sor")` restores the previous default
+  (`Solver(method="sor", stop="multiplier_change")` the one before the stop rule), and a stored spec without
+  `method` still reads as SOR. Checked against SOR (`benchmarking/SOLVER_METHOD_COMPARISON.md`):
+  - Fields on `mixed_downtown`: both within 4e-4 of the inflow speed of a float64 reference everywhere; MGCG
+    is 4–14× closer to it (rms 6e-6 against 3e-5–1e-4).
+  - AIJ A–E, 92 configurations at 2 m and 1 m: every score identical to three decimals; probe speed-ups
+    differ by at most 7.3e-5; the revised gates show no harm.
+  - Work at 1 m (51 M cells): 33 iterations and 1.4 s of solve against 1,575 sweeps and 8.4 s; whole run
+    6.1 s against 13.0 s. On small grids the two are about equal (AIJ Case E, about 400 ms each).
+  - Memory: the MGCG workspace is 21.4 B/cell against 12.1; the comfort worker estimate rises from 48 to
+    60 B/cell, so a small machine may plan fewer parallel directions.
+  - At its velocity stop MGCG leaves more divergence than SOR (2.9e-5 against below 1e-5 s⁻¹ on the
+    one-building case); the velocity rule bounds velocity, not divergence.
+- **MGCG is reproducible.** Its inner products are now summed per grid row in a fixed order instead of by an
+  OpenMP reduction, whose combining order varies. Repeated solves and different thread counts give
+  bit-identical iterates (previously the last bits of the double-precision CG scalars varied between runs).
+  Cost per iteration on `mixed_downtown`: +1.9 % at 1 m (43.1 → 43.9 ms); at 2 m the fastest of three is
+  unchanged (5.22 ms) and the median noisier on a busy machine.
+- **`pedestrian-v1` removed.** The adaptive policy had been unqualified on every build since 0.1.0b5. Removed:
+  `Solver(policy=...)`, adaptive mode, `UnacceptedResultError`, `NumericalFailureError`, preflight eligibility
+  (`preview_grid(solver=...)` and `GridPreview.eligibility`), the `assessment*` and `exclusions` fields of
+  `result.qualification` and of bounded records, `_qes.solver_policy_build_supported`, the native policy and
+  its qualification header, and the policy tools (`validate_solver_policy.py`, `check_policy_compatibility.py`,
+  `validate_solver_release.py` and the rest). `_qes.solver_policy_revision` stays as the native identity.
+  Stored solver specs and dataset requests with `policy: null` still load; a stored adaptive spec raises.
 
 - **Signed street tangent with the along-street bound in the default package; changes default results.** With
   the default `wake=2` (without `wake_blend`), `street_canyon=1` and no `canyon_end_fade`,

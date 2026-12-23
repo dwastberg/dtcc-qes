@@ -39,7 +39,8 @@ def test_monitoring_and_turbulence_preserve_mean_wind_at_fixed_work(profile, gri
         bounds=(*base["bounds"][:5], float(faces[-1])),
         vertical_grid=wind.VerticalGrid.from_faces(faces),
     )
-    solver = wind.Solver(tolerance=float(np.finfo(np.float32).eps), max_iterations=8)
+    # Bounded control runs SOR, so the unmonitored solve uses it too.
+    solver = wind.Solver(method="sor", tolerance=float(np.finfo(np.float32).eps), max_iterations=8)
     monitor = wind.MonitorSpec((0, 80, 0, 60))
     monitored = wind.Solver(
         tolerance=solver.tolerance,
@@ -69,8 +70,6 @@ def test_monitoring_and_turbulence_preserve_mean_wind_at_fixed_work(profile, gri
         np.testing.assert_array_equal(
             getattr(b.turbulence, field), getattr(c.turbulence, field)
         )
-    assert c.qualification["solver"]["assessment"] == "not_requested"
-    assert c.solver["record"]["accuracy_status"] == "not_assessed"
     json.dumps(c.metadata, allow_nan=False)
 
 
@@ -136,34 +135,6 @@ def test_disabled_features_do_not_construct_native_options(monkeypatch):
     assert result.turbulence is None and result.solver["record"] is None
 
 
-@pytest.mark.parametrize(
-    "profile,precision,turbulence",
-    [
-        (PROFILES[1], "float32", None),
-        (PROFILES[0], "float64", None),
-        (PROFILES[0], "float32", wind.Turbulence()),
-    ],
-)
-def test_excluded_adaptive_raises_before_native_allocation(
-    profile, precision, turbulence, monkeypatch
-):
-    city, _, grid, _ = city_case(ONE_BUILDING)
-    solver = wind.Solver(
-        max_solve_seconds=60,
-        monitor=wind.MonitorSpec((0, 80, 0, 60)),
-        policy="pedestrian-v1",
-        precision=precision,
-        raise_on_failure=True,
-    )
-    monkeypatch.setattr(
-        _qes, "WindRunner", lambda: pytest.fail("allocated native runner")
-    )
-    with pytest.raises(wind.UnacceptedResultError) as error:
-        wind.run(city, profile, solver=solver, turbulence=turbulence, **grid)
-    assert error.value.diagnostics is None and error.value.record is None
-    assert error.value.exclusions
-
-
 @pytest.mark.parametrize("converged", [False, True])
 def test_completed_work_deadline_turbulence_warning_and_wind_basis(
     converged, monkeypatch, caplog
@@ -196,7 +167,6 @@ def test_completed_work_deadline_turbulence_warning_and_wind_basis(
     )
     basis = result.qualification["turbulence"]["wind_basis"]
     assert basis["execution"] == "time_limit" and basis["legacy_converged"] == converged
-    assert basis["assessment"] == "not_requested"
     warnings = [
         r for r in caplog.records if r.name == "dtcc-qes" and r.levelname == "WARNING"
     ]

@@ -7,7 +7,6 @@
 #include <nanobind/stl/vector.h>
 #include "build_info.h"
 #include "wind_runner.h"
-#include "preflight.h"
 #include "turbulence_reference.h"
 #include "control_bindings.h"
 #include "wake_model.h"
@@ -343,12 +342,10 @@ NB_MODULE(_qes, m)
   m.attr("cpu_sweep_order") = dtcc_qes::cpu_sweep_order();
   m.attr("fp_contract") = dtcc_qes::fp_contract();
   m.attr("solver_policy_revision") = dtcc_qes::solver_policy_revision();
-  m.attr("solver_policy_build_supported") = dtcc_qes::solver_policy_build_supported();
   m.attr("compiler_id") = DTCC_QES_COMPILER_ID;
   m.attr("compiler_version") = DTCC_QES_COMPILER_VERSION;
   m.attr("build_type") = DTCC_QES_BUILD_TYPE;
   m.attr("legacy_method_id") = legacy_method_id;
-  m.attr("pedestrian_method_id") = pedestrian_method_id;
   m.def("_sor_method_id", &sor_method_id, "relaxation"_a);
   m.def("_grid_relaxation", &grid_relaxation, "short_side_cells"_a);
   m.def("_core_grid_shape", &dtcc_qes::core_grid_shape);
@@ -432,24 +429,6 @@ NB_MODULE(_qes, m)
     return BuildingArrays{copy_input(vertices),copy_input(offsets),copy_input(ids),copy_input(heights),
       copy_input(base_heights),ring_offsets.is_valid()?copy_input(ring_offsets):std::vector<std::int64_t>{}};
   };
-  m.def("_pedestrian_input_exclusions", &pedestrian_input_exclusions,
-        "kind"_a,"options"_a,"turbulence"_a,"threads"_a=nb::none());
-  m.def("_pedestrian_preflight", [snapshot_grid,snapshot_buildings](const GridConfig &grid,const ModelSettings &model,
-      const WindCondition &condition,const SolverOptions &options,nb::dict control,
-      Vertices vertices,Integers offsets,Floats heights,Floats base_heights,Integers ids,
-      Floats dz_layers,const TurbulenceSettings *turbulence,Integers ring_offsets,std::optional<int> threads) {
-    const GridConfig g=snapshot_grid(grid,dz_layers);
-    const ModelSettings m=model;const WindCondition c=condition;const SolverOptions o=options;
-    const auto t=turbulence?*turbulence:TurbulenceSettings{};
-    const BuildingArrays b=snapshot_buildings(vertices,offsets,heights,base_heights,ids,ring_offsets);
-    const auto spec=control_binding::parse(control);
-    const auto value=native_call([&](Messages &) {return pedestrian_preflight(g,m,b,t,c,o,spec.monitor,threads);});
-    nb::dict out;out["exclusions"]=value.exclusions;out["pending_runtime_checks"]=value.pending_runtime_checks;return out;
-  },"grid"_a,"model"_a,"condition"_a,"options"_a,"control"_a,
-     nb::arg("vertices").noconvert(),nb::arg("offsets").noconvert(),nb::arg("heights").noconvert(),
-     nb::arg("base_heights").noconvert(),nb::arg("ids").noconvert(),nb::kw_only(),
-     nb::arg("dz_layers").noconvert().none()=nb::none(),nb::arg("turbulence").none()=nb::none(),
-     nb::arg("ring_offsets").noconvert().none()=nb::none(),"threads"_a=nb::none());
   nb::class_<WindRunner>(m, "WindRunner")
     .def(nb::init<>())
     .def_prop_ro("_progress", &progress_record)
@@ -552,8 +531,6 @@ NB_MODULE(_qes, m)
         }));
       } catch (const BudgetExhausted &failure) {
         raise_control_error("BudgetExhaustedError",failure.record);
-      } catch (const NumericalFailure &failure) {
-        raise_control_error("NumericalFailureError",failure.record);
       }
     }, "condition"_a, "options"_a = SolverOptions{}, nb::kw_only(),
        "control"_a = nb::none(), "_test_clock_steps"_a = nb::none(),

@@ -19,5 +19,6 @@ def city_case(case, translation=(0.0, 0.0, 0.0)):
     extent = case.extent
     bounds = (*translation, *(translation[i] + extent[i] for i in range(3)))
     grid = dict(resolution=case.grid.cell_size, bounds=bounds)
-    solver = dict(solver=wind.Solver(tolerance=case.solver.tolerance, max_iterations=case.solver.max_iterations))
+    # The cases and their stored references were made with SOR.
+    solver = dict(solver=wind.Solver(method="sor", tolerance=case.solver.tolerance, max_iterations=case.solver.max_iterations))
     return city, condition, grid, solver

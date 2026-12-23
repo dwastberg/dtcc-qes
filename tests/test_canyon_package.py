@@ -49,7 +49,8 @@ def prepare(angle, parameterizations):
     resolution = PROVENANCE["resolution"]
     model = wind.prepare(city, profile, resolution=resolution, bounds=tuple(domain), terrain=domain[2],
                          footprints=wind.Footprints(fallback="tallest"), height_policy="allow_estimated",
-                         parameterizations=parameterizations, solver=wind.Solver(raise_on_failure=True))
+                         parameterizations=parameterizations,
+                         solver=wind.Solver(method="sor", raise_on_failure=True))  # the prototype references used SOR
     return model, profile
 
 
@@ -210,7 +211,7 @@ def test_solver_lifecycle():
         with pytest.raises(Exception):
             model.run(profile, solver=wind.Solver(max_iterations=1, raise_on_failure=True))
         np.testing.assert_array_equal(model.run(profile).velocity, volume.velocity)
-        for solver in (wind.Solver(precision="float64", raise_on_failure=True),
+        for solver in (wind.Solver(method="sor", precision="float64", raise_on_failure=True),
                        wind.Solver(method="mgcg", raise_on_failure=True)):
             other = model.run(profile, solver=solver)
             assert other.metadata["canyon_circulation"]["loops"] == loops
@@ -219,7 +220,7 @@ def test_solver_lifecycle():
     with wind.prepare(city, profile, resolution=PROVENANCE["resolution"], bounds=tuple(domain), terrain=domain[2],
                       footprints=wind.Footprints(fallback="tallest"), height_policy="allow_estimated",
                       parameterizations=PACKAGE, turbulence=wind.Turbulence(),
-                      solver=wind.Solver(raise_on_failure=True)) as turbulent:
+                      solver=wind.Solver(method="sor", raise_on_failure=True)) as turbulent:
         np.testing.assert_array_equal(turbulent.run(profile).velocity, volume.velocity)
 
 

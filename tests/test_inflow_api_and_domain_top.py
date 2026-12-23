@@ -22,7 +22,7 @@ def test_final_entry_point_signatures_and_removed_arguments(operation, monkeypat
     assert parameters["parameterizations"].default == wind.Parameterizations()
     assert "reference_height" not in parameters and "roughness_length" not in parameters
     if operation is wind.preview_grid:
-        assert parameters["solver"].default is None  # Native eligibility is opt-in.
+        assert "solver" not in parameters  # Preview needs no solver since pedestrian-v1 was removed.
     monkeypatch.setattr(wind,"extract_city",lambda *a,**kw:pytest.fail("extracted geometry"))
     for removed in ("reference_height","roughness_length"):
         with pytest.raises(TypeError,match=removed):

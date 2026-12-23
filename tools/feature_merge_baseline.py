@@ -65,11 +65,8 @@ def cases():
              dict(rows[0], id="empty", geometry="empty"),
              dict(rows[0], id="empty-turbulence", geometry="empty", turbulence="height", precision="float64"),
              dict(rows[0], id="canonical-footprints", geometry="contacts", mode="bounded", turbulence="height"),
-             dict(rows[0], id="turbulence-extended", grid="auto", turbulence="height"),
-             dict(rows[0], id="adaptive", mode="adaptive"),
-             dict(rows[0], id="adaptive-profile", mode="adaptive", profile="uniform"),
-             dict(rows[0], id="adaptive-turbulence", mode="adaptive", turbulence="height"),
-             dict(rows[0], id="adaptive-double", mode="adaptive", precision="float64")]
+             dict(rows[0], id="turbulence-extended", grid="auto", turbulence="height")]
+    # The adaptive rows (pedestrian-v1) were dropped when the policy was removed.
     return rows
 
 
@@ -90,14 +87,17 @@ def profile(wind, kind):
 
 
 def legacy_solver(wind, **settings):
-    """``wind.Solver`` on the multiplier rule, the default before SOLVER_STOP_RULE.md stage 2.
+    """``wind.Solver`` on SOR and the multiplier rule, the default before SOLVER_STOP_RULE.md stage 2.
 
     These cases were frozen with that rule. Packages before the stop rules have
-    no ``stop`` option and use it anyway; the pedestrian-v1 policy resolves it.
+    no ``stop`` option and use it anyway; packages before MGCG have no ``method``.
     """
     import dataclasses
-    if "stop" in {f.name for f in dataclasses.fields(wind.Solver)} and settings.get("policy") is None:
+    fields = {f.name for f in dataclasses.fields(wind.Solver)}
+    if "stop" in fields and settings.get("policy") is None:
         settings.setdefault("stop", "multiplier_change")
+    if "method" in fields:
+        settings.setdefault("method", "sor")
     return wind.Solver(**settings)
 
 
@@ -127,8 +127,6 @@ def execute(wind, city, row, api):
         settings = dict(tolerance=1e-5,max_iterations=600 if adaptive else 30, precision=row["precision"])
         if row["mode"] != "legacy":
             settings.update(max_solve_seconds=60., monitor=monitor)
-        if adaptive:
-            settings["policy"] = "pedestrian-v1"
         options["solver"] = legacy_solver(wind, **settings)
         if turbulence is not None:
             options["turbulence"] = turbulence
@@ -458,18 +456,7 @@ def native_consolidation_cases(case_rows,identity,*,baseline=False):
             if solver["spec"]["policy"] is None:
                 record["exclusions"]=[]
             else:
-                request=row["request"]
-                if not _qes.solver_policy_build_supported:
-                    raise ValueError("Adaptive compatibility requires the isolated qualified candidate")
-                if request.get("id") not in {r["id"] for r in cases() if r["mode"]=="adaptive"}:
-                    raise ValueError("Undeclared adaptive baseline protocol")
-                city=make_city([(22,22,12,12,7.9),(42,22,12,12,7.9),
-                                (22,42,12,12,7.9),(42,42,12,12,23.7)])
-                inflow=profile(wind,request["profile"]) or wind.LogProfile(5,270)
-                spec=wind.Solver.from_dict(solver["spec"])
-                preview=wind.preview_grid(city,inflow,bounds=(0,0,0,160,160,64),solver=spec,
-                    turbulence=None if request["turbulence"] is None else wind.Turbulence(request["turbulence"]))
-                record["exclusions"]=preview.eligibility["exclusions"]
+                raise ValueError("pedestrian-v1 was removed; adaptive baselines can no longer be normalised")
     return result
 
 

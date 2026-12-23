@@ -25,7 +25,6 @@ def test_qualification_is_a_snapshot_independent_of_the_simulation_record_and_ti
     step=realization(obj)
     simulation=step["simulation"]
     assert "qualification" not in simulation
-    assert step["qualification"]["solver"]["assessment"]=="not_requested"
     assert simulation["timings"]["public_call_seconds"] is None
     assert simulation["timings"]["city_preparation_seconds"]>=0
     assert simulation["timings"]["native"] is not None

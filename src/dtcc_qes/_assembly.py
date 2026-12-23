@@ -50,8 +50,7 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
         versions=dict(dtcc_qes=__version__, qes=dict(version=_qes.qes_version, revision=_qes.qes_revision),
                       dtcc_core=_dtcc_version(), native_build=dict(compiler_id=_qes.compiler_id,
                           compiler_version=_qes.compiler_version, build_type=_qes.build_type,
-                          openmp_enabled=_qes.openmp_enabled, fp_contract=_qes.fp_contract,
-                          solver_policy_build_supported=_qes.solver_policy_build_supported)),
+                          openmp_enabled=_qes.openmp_enabled, fp_contract=_qes.fp_contract)),
         buildings=[dict(native_id=i, source_id=source_id, height=height, height_source=source,
                         original_base_range=base_range, redundant_vertices_removed=removed)
                    for i, (source_id, height, source, base_range, removed) in enumerate(zip(

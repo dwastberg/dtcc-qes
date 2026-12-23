@@ -95,13 +95,11 @@ def test_city_and_bounds_are_snapshots_and_new_preparation_uses_edits():
     assert actual.velocity.shape != expected.velocity.shape
 
 
-@pytest.mark.parametrize("mode", ["bounded", "adaptive"])
-def test_control_and_monitoring_reset_between_conditions(mode):
+def test_control_and_monitoring_reset_between_conditions():
     source, condition, grid, _ = city_case(ONE_BUILDING)
     profile = condition["profile"]
     solver = wind.Solver(max_iterations=300, max_solve_seconds=30,
-        monitor=wind.MonitorSpec((0, 80, 0, 60), history_limit=20),
-        policy="pedestrian-v1" if mode == "adaptive" else None)
+        monitor=wind.MonitorSpec((0, 80, 0, 60), history_limit=20))
     with wind.prepare(source, profile, **grid, solver=solver) as model:
         for direction in (270, 45, 270):
             current = profile.with_direction(direction)
@@ -207,11 +205,11 @@ def test_preflight_exception_does_not_keep_closed_native_model_alive(monkeypatch
     before = resource_objects()
     source, condition, grid, _ = city_case(ONE_BUILDING)
     def fail(*args, **kwargs):
-        raise ValueError("Injected preflight failure")
+        raise ValueError("Injected preflight failure")  # before the native solve
     with pytest.raises(ValueError, match="preflight failure") as retained:
         with wind.prepare(source, **condition, **grid) as model:
             # Exercise a pre-solve failure regardless of build qualification.
-            monkeypatch.setattr(wind, "_preflight_eligibility", fail)
+            monkeypatch.setattr(wind, "_native_solver", fail)
             model.run(**condition)
     assert retained.value is not None
     assert model.closed and resource_objects() == before

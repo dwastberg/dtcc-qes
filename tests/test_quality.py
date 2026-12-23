@@ -30,7 +30,7 @@ def test_snapshot_is_deeply_independent():
     source.metadata['turbulence']['cap']['computed_cells'] = -7
     source.turbulence.stress[:] = np.nan
     assert report.to_dict() == before
-    changed = report.to_dict(); changed['solver']['exclusions'].append('edited')
+    changed = report.to_dict(); changed['solver']['termination_reason'] = 'edited'
     assert report.to_dict() == before
     with pytest.raises(FrozenInstanceError):
         report._json = '{}'

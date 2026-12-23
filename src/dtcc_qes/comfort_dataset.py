@@ -186,7 +186,9 @@ class QESWindComfortDataset(SolvedDataset):
         return result
 
 
-_WORKER_BYTES_PER_CELL = 48  # Measured ~41 B/cell after sharing immutable wind/turb arrays across workers; kept conservative.
+# Native-accounted cost of one cloned worker after sharing immutable wind/turb arrays: ~41 B/cell with SOR,
+# ~50 B/cell with MGCG, whose workspace is 21.4 against 12.1 B/cell (2026-12-22, mixed_downtown at 2 m and 1 m).
+_WORKER_BYTES_PER_CELL = 60  # kept conservative, as 48 was for SOR
 _MIN_EXTRA_WORKER_BYTES = 1536 * 1024 * 1024  # Floor: never fewer workers than the original fixed budget.
 _PHYSICAL_MEMORY_FRACTION = 0.25
 _AVAILABLE_MEMORY_FRACTION = 0.5

@@ -1,11 +1,11 @@
-"""Building parameterization settings reach native preparation, metadata and eligibility."""
+"""Building parameterization settings reach native preparation and metadata."""
 import json
 
 import numpy as np
 import pytest
 from dtcc_qes import _qes, wind
 from fixtures.geometry import tower_city
-from fixtures.specs import REFERENCE_PACKAGE, pedestrian_solver, reference_parameterizations
+from fixtures.specs import REFERENCE_PACKAGE, reference_parameterizations
 from fixtures.turbulence_domain import blocks
 
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
@@ -120,35 +120,6 @@ def test_each_setting_reaches_the_solver_and_is_recorded(changes, reference_run)
     assert wind.Parameterizations.from_dict(model["parameterizations"]) == spec
     assert model["high_rise_flag"] == spec.high_rise and model["wall_roughness"] == spec.wall_roughness
     json.dumps(result.metadata, allow_nan=False)
-
-
-POLICY = dict(speed=5, direction=270, bounds=BOUNDS, solver=pedestrian_solver())
-
-
-def test_the_reference_model_is_inside_pedestrian_policy():
-    preview = wind.preview_grid(tower_city(), **POLICY, parameterizations=reference_parameterizations())
-    assert "unqualified_model_settings" not in preview.eligibility["exclusions"]
-
-
-@pytest.mark.parametrize("spec", [wind.Parameterizations(), wind.Parameterizations(wake=3),
-                                  reference_parameterizations(high_rise=1),
-                                  reference_parameterizations(wall_roughness=0.002),
-                                  *(reference_parameterizations(**changes) for changes, _ in OPT_INS.values())],
-                         ids=["package", "wake3", "high_rise", "wall_roughness", *OPT_INS])
-def test_every_other_model_is_outside_pedestrian_policy(spec):
-    preview = wind.preview_grid(tower_city(), **POLICY, parameterizations=spec)
-    assert "unqualified_model_settings" in preview.eligibility["exclusions"]
-
-
-def test_an_unqualified_model_is_rejected_before_native_allocation(monkeypatch):
-    monkeypatch.setattr(_qes, "WindRunner", lambda: pytest.fail("allocated native fields"))
-    with pytest.raises(wind.UnacceptedResultError) as error:
-        wind.run(tower_city(), **dict(POLICY, solver=pedestrian_solver(raise_on_failure=True)),
-                 parameterizations=reference_parameterizations(high_rise=1))
-    # An experimental native build is rejected at input preflight, before the
-    # prepared-model check. It must not inherit qualification.
-    expected = "unqualified_model_settings" if _qes.solver_policy_build_supported else "unqualified_build"
-    assert expected in error.value.exclusions
 
 
 @pytest.mark.parametrize("operation", [wind.run, wind.preview_grid])

@@ -70,11 +70,8 @@ def test_invalid_or_exhausted_capture_does_not_poison_reused_runner(change):
     np.testing.assert_array_equal(actual['turbulence']['stress'],expected['turbulence']['stress'])
 
 
-def test_trace_rejects_adaptive_or_disabled_turbulence_without_solver_work():
-    c,options,control=inputs();runner=prepare(configuration(),0)
-    changed={**control,'mode':'adaptive','policy':'pedestrian-v1','checkpoint_interval':25}
-    with pytest.raises(ValueError,match='Read-only trace requires'):
-        runner._solve_trace(c,options,control=changed,tensor_cells=[[5,10,1]])
+def test_trace_rejects_disabled_turbulence_without_solver_work():
+    c,options,control=inputs()
     runner=prepare(configuration())
     with pytest.raises(ValueError,match='Read-only trace requires'):
         runner._solve_trace(c,options,control=control,tensor_cells=[[5,10,1]])

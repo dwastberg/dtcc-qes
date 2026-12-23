@@ -51,7 +51,7 @@ def wake_faces(case, px, py, pz, lee):
     try:
         prepared = model._prepared
         condition = wind._native_condition(prepared.domain["profile"])
-        options_n = wind._native_solver(wind.Solver(max_iterations=1))
+        options_n = wind._native_solver(wind.Solver(method="sor", max_iterations=1))  # trace control runs SOR only
         b = case["domain"]
         monitor = wind.MonitorSpec(region=(float(b[0]), float(b[3]), float(b[1]), float(b[4])), heights=(),
                                    frame="world", history_limit=4,

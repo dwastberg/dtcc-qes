@@ -30,7 +30,10 @@ def test_covariance_cap_with_production_stopping(precision, stop, method, stretc
     np.testing.assert_array_equal(actual.cell_flags, mean_only.cell_flags)
     assert actual.diagnostics == mean_only.diagnostics
     if stop == "fixed":
-        assert actual.diagnostics.iterations == 64
+        # MGCG's fixed work ends early at the arithmetic floor (docs/solver-control.md).
+        assert actual.diagnostics.iterations == 64 or (
+            solver.method == "mgcg"
+            and actual.qualification["solver"]["termination_reason"] == "precision_floor")
     else:
         assert actual.diagnostics.converged
         assert actual.diagnostics.iterations < solver.max_iterations

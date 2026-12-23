@@ -2,25 +2,40 @@
 
 The current API uses `wind.Solver`. See the [user guide and migration table](../README.md#api-migration).
 
-| Requested configuration | Mode | Assessment | Method |
-| --- | --- | --- | --- |
-| `Solver()` | legacy | not_requested | 2 − 16/N (`"grid"`) |
-| `Solver(stop="multiplier_change")` (former default) | legacy | not_requested | 1.78 |
-| Budget and monitor | bounded | not_requested | 2 − 16/N (`"grid"`) |
-| Budget, monitor and `policy="pedestrian-v1"`, eligible | adaptive | accepted/unaccepted | 1.90 |
-| Adaptive request excluded from scope | adaptive | not_assessed | 1.78 |
-| Legacy or bounded with `relaxation=ω` | legacy/bounded | not_requested | ω |
+| Requested configuration | Mode | Method |
+| --- | --- | --- |
+| `Solver()` | legacy | MGCG |
+| `Solver(method="sor")` | legacy | SOR, 2 − 16/N (`"grid"`) |
+| `Solver(method="sor", stop="multiplier_change")` (the default before the stop rule) | legacy | SOR, 1.78 |
+| Budget and monitor | bounded | SOR, 2 − 16/N (`"grid"`) |
+| `relaxation=ω` (legacy or bounded) | legacy/bounded | SOR, ω |
 
-Legacy and bounded defaults are `stop="velocity"`, `velocity_tolerance=1e-3`,
-`relaxation="grid"`, iteration limit 20,000, float32 (SOLVER_STOP_RULE.md,
-stage 2). Settings left out follow the rule: `"multiplier_change"` and
-`"fixed"` use 1.78 and 1,000 sweeps, so `Solver(stop="multiplier_change")`
-reproduces the former default (tolerance `1e-4`, 1,000 sweeps, 1.78) exactly.
-`to_dict` omits the rule options at those former values and `from_dict` reads
-missing ones as them, so stored specs keep their meaning. Choose explicit
-settings when reproducing older work.
+The default is `method="mgcg"`, `stop="velocity"`, `velocity_tolerance=1e-3`,
+iteration limit 20,000, float32. Bounded execution runs SOR only, so with a
+budget and monitor a left-out method resolves to `"sor"`; so does an explicit
+`relaxation`, which is an SOR setting (`method="mgcg"` with a relaxation is
+rejected). Other settings left out follow the rule: SOR's `"velocity"` rule uses
+`relaxation="grid"`; `"multiplier_change"` and `"fixed"` use 1.78 and 1,000
+sweeps, so `Solver(method="sor", stop="multiplier_change")` reproduces the
+default before the stop rule (tolerance `1e-4`, 1,000 sweeps, 1.78) exactly.
+`to_dict` omits the options at those former values (`method="sor"` included)
+and `from_dict` reads missing ones as them, so stored specs keep their meaning:
+a stored spec without `method` is SOR. Choose explicit settings when
+reproducing older work.
 
-Differences from the former default:
+**MGCG as the default (2026-12-22).** SOR and MGCG solve the same equation; the
+comparison in `benchmarking/SOLVER_METHOD_COMPARISON.md` found:
+
+- **Fields.** On the `mixed_downtown` benchmark city, both stop within 4e-4 of
+  the inflow speed of a float64 reference everywhere; MGCG is 4–14× closer to
+  it (rms 6e-6 against 3e-5–1e-4).
+- **AIJ.** All 92 configurations at 2 m and 1 m score identically to three
+  decimals; probe speed-ups differ by at most 7.3e-5 (the 2 m → 1 m change is
+  0.04–0.12).
+- **Work.** On `mixed_downtown` at 1 m (51 M cells), 33 iterations and 1.4 s
+  against 1,575 sweeps and 8.4 s; about 0.5 GB more peak memory.
+
+Differences of the velocity rule from the earlier multiplier default (SOR):
 
 - **Accuracy.** On AIJ Cases D and E the default stops within 1.9e-4 in K of a
   float64 reference at every probe (at 1 m, 1,000 multiplier sweeps left p95
@@ -35,9 +50,8 @@ Differences from the former default:
 
 ## Stop rules
 
-Legacy and bounded solves accept three stop rules; the pedestrian-v1 policy
-uses the multiplier rule with its own sweeps and rejects the others, and
-`relaxation`.
+Legacy and bounded solves accept three stop rules. The description below is
+for SOR; MGCG's iterations and stops follow it.
 
 | `stop` | Ends when | `termination_reason` |
 | --- | --- | --- |
@@ -90,48 +104,30 @@ For the multiplier rule, the record's `tolerance` is still `velocity_tolerance`.
 ## Outcomes and failure policy
 
 `result.solver` stores `spec`, the verbatim native `record` (None for legacy),
-and `environment`. A fresh `result.qualification` derives execution,
-legacy convergence, assessment, scope and model caveats. An accepted result
-may fail legacy tolerance, and a converged result may carry a deadline.
-No single summary enum replaces those facts. Cell masks remain independent.
+and `environment`. A fresh `result.qualification` derives mode, method,
+execution, termination and legacy convergence, plus profile, turbulence and
+grid caveats. A converged result may carry a deadline. Cell masks remain
+independent.
 
 `raise_on_failure=False` returns completed work and emits at most one solver
 outcome warning. Requested turbulence is included in that warning as screening
 based on the returned mean wind. Independent profile caveats still apply.
-With `raise_on_failure=True`, legacy/bounded non-convergence raises
-`ConvergenceError`; adaptive unaccepted/not-assessed output raises
-`UnacceptedResultError`. A known input exclusion raises before native
-preparation with `diagnostics=None`. Invalid inputs and numerical breakdown
-always raise. `BudgetExhaustedError` means zero completed sweeps and no field;
+With `raise_on_failure=True`, non-convergence raises `ConvergenceError`.
+Invalid inputs and numerical breakdown always raise. `BudgetExhaustedError` means zero completed sweeps and no field;
 a converged field at a completed-work deadline can return normally.
 Exceptions expose the native `.record`.
 
-## Scope and monitoring
+## Monitoring
 
-Adaptive eligibility depends on the qualified source/arithmetic build, analytic
-Log inflow, actual thread team, float32 precision, no turbulence, supported grid,
-model flags, geometry and observables. An exclusion remains an adaptive request;
-1.78 fallback never inherits numerical acceptance. Turbulence explicitly gives
-`turbulence_outside_assessment_scope`. All final exclusions are stored in native check order in
-`result.solver["record"]["exclusions"]`. The first remains `assessment_reason`.
-`preview_grid(..., solver=solver)` reports provisional eligibility without
-allocating native fields. Adaptive preview requires explicit inflow and leaves
-`actual_thread_team` pending. Preflight and runtime share float32 narrowing and
-policy predicates. Strict requests reject known exclusions before preparation.
-
-
-`MonitorSpec` defines a half-open pedestrian ROI, heights, optional required
-`Receptor`s and bounded history. The policy requires required receptors at
-1.5 and 1.75 m, cadence 25 and sufficient history. Coordinates use the declared
-local/world frame. Histories summarize completed iterates, without full-field
-checkpoint copies. Numerical acceptance is restricted to the declared ROI and
-receptors; full-volume, grid-independent, turbulence and physical accuracy are
-outside that scope.
+`MonitorSpec` defines a half-open ROI, heights, optional `Receptor`s and
+bounded history. Coordinates use the declared local/world frame. Histories
+summarize completed iterates, without full-field checkpoint copies; they record
+convergence, not accuracy.
 
 For bounded runs with turbulence enabled, `MonitorSpec(turbulence=True)` adds
 stress, the native velocity gradient, mixing length, TKE, reconstructed uncapped
 TKE and stress-validity information to each receptor checkpoint. It defaults to
-false and is rejected for adaptive runs. Each requested checkpoint reruns the
+false. Each requested checkpoint reruns the
 turbulence calculation on the completed mean-flow iterate, so it adds work and
 can consume a time budget sooner. It does not change the fixed-work trajectory
 or establish turbulence accuracy. Receptor payloads count toward the monitor's
@@ -160,21 +156,23 @@ investigations and is not a supported alternative physics model.
 ## Timings and reproduction
 
 `metadata["timings"]` documents nested public-call, preparation and native
-measurements. Parent totals include children. Native phases are measured for legacy, bounded and adaptive execution. Legacy
+measurements. Parent totals include children. Native phases are measured for legacy and bounded execution. Legacy
 records remain None; their phase timers live in `metadata["timings"]["native"]`. Budgets are native cooperative
 limits; process wall time also includes preparation, output and cleanup.
 Time-budgeted dataset realizations preserve their actual work and declare
 `execution_deterministic=False`.
 
-Use the [existing isolated requalification procedure](solver-control-requalification.md)
-after native changes. Frozen S7 workers compare fields, convergence, method,
-assessment and histories exactly, excluding validated elapsed-time values.
-`validate_solver_release.py` verifies the immutable S9 archive and deliberately
-requires its original identity; it is not the requalification entry point.
-
 ## Historical S5–S9 milestone notes
 
-> Historical narrative and commands below retain their original API and identities. Use the current [migration table](../README.md#api-migration) for live calls; reproduce frozen campaigns from archived drivers.
+> The opt-in `pedestrian-v1` adaptive policy described below was removed on
+> 2026-12-22, with its native implementation, preflight eligibility,
+> `UnacceptedResultError`, `NumericalFailureError` and the policy tools
+> (`validate_solver_policy.py`, `check_policy_compatibility.py`,
+> `validate_solver_release.py` and the rest). It had been unqualified on every
+> build since 0.1.0b5. `_qes.solver_policy_revision` remains as the native
+> source and arithmetic identity. Stored solver specs with `policy: null` still
+> load; ones with a policy raise. The narrative below and the archived evidence
+> under `docs/data/` are kept as history; their commands no longer run.
 
 Completed-iterate residual diagnostics, bounded hotspot investigation and two
 qualified small same-grid references are documented in the
@@ -207,9 +205,3 @@ policy is promoted. S8a measured modest preparation
 reuse savings and deferred a public reuse API; S8b comfort sensitivity is
 explicitly deferred. Large-domain accuracy, grid independence and physical
 comfort/gust qualification remain separate work.
-
-```sh
-# Build and run the complete release verification in a new directory.
-.venv/bin/python tools/validate_solver_release.py --output build/solver-release-check
-```
-

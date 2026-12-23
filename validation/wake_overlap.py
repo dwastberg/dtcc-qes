@@ -52,7 +52,7 @@ def trace(spec):
         use = np.nonzero(inside)[0]
         unique, back = np.unique(cells[use], axis=0, return_inverse=True)  # probes sharing a cell
         condition = wind._native_condition(model._prepared.domain["profile"])
-        options = wind._native_solver(wind.Solver(max_iterations=1))
+        options = wind._native_solver(wind.Solver(method="sor", max_iterations=1))  # trace control runs SOR only
         xy = np.asarray(args["probes"].xyz, dtype=np.float64)
         region = (float(xy[:, 0].min() - 10), float(xy[:, 0].max() + 10), float(xy[:, 1].min() - 10), float(xy[:, 1].max() + 10))
         monitor = wind.MonitorSpec(region=region, heights=(), frame="world", history_limit=4,

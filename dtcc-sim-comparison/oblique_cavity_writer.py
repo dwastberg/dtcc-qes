@@ -34,7 +34,7 @@ def writers(case, pts):
         cells = np.column_stack([i, j, k])
         unique, back = np.unique(cells, axis=0, return_inverse=True)
         condition = wind._native_condition(prepared.domain["profile"])
-        options_n = wind._native_solver(wind.Solver(max_iterations=1))
+        options_n = wind._native_solver(wind.Solver(method="sor", max_iterations=1))  # trace control runs SOR only
         lo, hi = xyz[:, :2].min(0) - 10, xyz[:, :2].max(0) + 10
         monitor = wind.MonitorSpec(region=(float(lo[0]), float(hi[0]), float(lo[1]), float(hi[1])), heights=(), frame="world",
                                    history_limit=4, receptors=(wind.Receptor("p", *map(float, xyz[0]), required=False),))

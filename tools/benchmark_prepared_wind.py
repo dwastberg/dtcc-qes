@@ -35,7 +35,7 @@ def worthwhile(series):
     return all(r['parity'] for r in series.values()) and all(
         series[f'{mode}-4']['saving_fraction'] >= -.05 and
         (series[f'{mode}-8']['saving_fraction'] >= .1 or series[f'{mode}-8']['saving_seconds'] >= .1)
-        for mode in ('legacy','adaptive'))
+        for mode in ('legacy','bounded'))
 
 
 def write(path, value):
@@ -109,11 +109,11 @@ def worker(args):
         runner.prepare = native_prepare
         _qes.WindRunner = lambda: runner
     control = None
-    if args.mode == 'adaptive':
+    if args.mode == 'bounded':
         control = wind.Solver(max_solve_seconds=5, monitor=wind.MonitorSpec((20,130,20,145), receptors=tuple(
             wind.Receptor(f'p{i}-h{h}', x, y, h)
             for i,(x,y) in enumerate([(32,37),(52,59),(72,81),(92,103),(112,125)])
-            for h in (1.5,1.75))), policy="pedestrian-v1")
+            for h in (1.5,1.75))))
     options = dict(bounds=(0,0,0,160,160,64))
     solve_options = dict(solver=replace(control or wind.Solver(), max_iterations=600 if control else 500))
     records = []
@@ -140,7 +140,7 @@ def worker(args):
         c = result.solver["record"]
         records.append(dict(direction=direction, fields={k:dict(dtype=str(v.dtype),shape=list(v.shape),sha256=digest(v.tobytes())) for k,v in arrays.items()},
             diagnostics=asdict(result.diagnostics),
-            control=None if c is None else {k:c[k] for k in ('accepted','accuracy_status','termination_reason','method','policy','assessment','assessment_history','checkpoint_history','counters','effective_monitor') if k in c},
+            control=None if c is None else {k:c[k] for k in ('termination_reason','method','checkpoint_history','counters','effective_monitor') if k in c},
             output_bytes=sum(v.nbytes for v in arrays.values())))
         del result, samples, arrays
     elapsed = time.perf_counter()-start
@@ -162,7 +162,7 @@ def worker(args):
 
 def study(args):
     args.output.mkdir(parents=True,exist_ok=False)
-    protocol = dict(directions=DIRECTIONS,repetitions=3,modes=['legacy','adaptive'],counts=[4,8],
+    protocol = dict(directions=DIRECTIONS,repetitions=3,modes=['legacy','bounded'],counts=[4,8],
         primary_gate='8-direction median saving >=10% OR >=0.10 seconds, with neither 4-direction mode slower by >5%; exact fields, diagnostics and control decisions required.',
         worker_timeout_seconds=30,worker_limit=24,threads=4,dynamic=False,
         case='20 rectangular buildings, staggered heights 10..22m, passages, 160x160x64m at 2m; Uref=5m/s at 10m, z0=0.1m',
@@ -196,7 +196,7 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--kind',choices=['fresh','prototype'],default='prototype')
-    ap.add_argument('--mode',choices=['legacy','adaptive'],default='legacy')
+    ap.add_argument('--mode',choices=['legacy','bounded'],default='legacy')
     ap.add_argument('--count',type=int,choices=[4,8],default=4)
     ap.add_argument('--worker',action='store_true')
     ap.add_argument('--memory',action='store_true',help='Trace allocations in a separate untimed worker')

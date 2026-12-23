@@ -22,8 +22,8 @@ def _make_city(buildings):
 
 def test_solver_method_validation_and_serialization():
     default = wind.Solver()
-    assert default.method == "sor"
-    assert "method" not in default.to_dict()
+    assert default.method == "mgcg" and default.to_dict()["method"] == "mgcg"
+    assert "method" not in wind.Solver(method="sor").to_dict()  # the former default
 
     mg = wind.Solver(method="mgcg")
     payload = mg.to_dict()
@@ -33,8 +33,8 @@ def test_solver_method_validation_and_serialization():
     with pytest.raises(ValueError, match="method"):
         wind.Solver(method="cg")
 
-    with pytest.raises(ValueError, match="method"):
-        wind.Solver(policy="pedestrian-v1", method="mgcg")
+    with pytest.raises(ValueError, match="relaxation"):
+        wind.Solver(method="mgcg", relaxation=1.9)
 
     with pytest.raises(ValueError, match="mgcg"):
         wind.Solver(max_solve_seconds=10.0, method="mgcg")
@@ -221,3 +221,29 @@ def test_mgcg_floor_stop_message_names_the_floor():
     # Unconverged: the float32 floor lies above the requested multiplier change.
     assert not caught.value.diagnostics.converged
     assert caught.value.diagnostics.max_lagrange_multiplier_change > 2e-7
+
+
+def test_mgcg_is_reproducible_across_runs_and_thread_teams():
+    """Inner products are summed per row in a fixed order, so neither repetition nor
+    the OpenMP team changes the iterates (an OpenMP reduction combines in any order)."""
+    import hashlib, os, subprocess, sys
+    script = (
+        "import hashlib, sys; sys.path.insert(0, 'tests')\n"
+        "from dtcc_qes import wind\n"
+        "from fixtures.cities import city_case\n"
+        "from fixtures.cases import ONE_BUILDING\n"
+        "city, condition, grid, _ = city_case(ONE_BUILDING)\n"
+        "for precision in ('float32', 'float64'):\n"
+        "    for _ in range(2):\n"
+        "        r = wind.run(city, **condition, **grid, solver=wind.Solver(method='mgcg', precision=precision))\n"
+        "        print(precision, repr(r.diagnostics.max_lagrange_multiplier_change), r.diagnostics.iterations,\n"
+        "              hashlib.sha256(r.velocity.tobytes()).hexdigest())\n")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    outputs = []
+    for threads in ("1", "3"):
+        out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True, cwd=root,
+                             timeout=120, env=os.environ | {"OMP_NUM_THREADS": threads, "OMP_DYNAMIC": "FALSE"})
+        lines = out.stdout.split("\n")
+        assert lines[0] == lines[1] and lines[2] == lines[3]  # repeated solves
+        outputs.append(out.stdout)
+    assert outputs[0] == outputs[1]  # thread teams

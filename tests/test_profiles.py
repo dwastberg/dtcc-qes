@@ -15,15 +15,6 @@ from runner_cases import prepared
 pytestmark = pytest.mark.usefixtures("dtcc_logger")
 
 
-@pytest.mark.parametrize("profile", [wind.LogProfile(0,270), wind.UniformProfile(0,270)])
-def test_adaptive_calm_profile_uses_evaluated_reference_before_geometry(profile):
-    control=wind.Solver(max_solve_seconds=1, monitor=wind.MonitorSpec((0,24,0,24)), policy="pedestrian-v1")
-    with pytest.raises(ValueError,match="calm"):
-        wind.run(None, profile=profile, solver=control)
-    with pytest.raises(ValueError,match="calm"):
-        QESWindArgs(bounds=[0,0,24,24], profile=profile.to_dict(), solver=replace(control, tolerance=1e-4, max_iterations=1000).to_dict())
-
-
 def measured(**kwargs):
     return wind.MeasuredProfile([2,5,10,20,40],[2,4,5,3,7],direction=270,reference_height=10,below="log",**kwargs)
 
