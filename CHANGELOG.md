@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `242fea5232716f409d7e50492236c94e324856c3c861f0fa8bab78ec39956a00`
+Native identity `ebf6bab94e6a62f256681ba46a5a3d63624808e0a7485cdaff549e4efede0f92`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
@@ -30,6 +30,12 @@ inside street canyons. The default solver is now MGCG, and the `pedestrian-v1` p
     60 B/cell, so a small machine may plan fewer parallel directions.
   - At its velocity stop MGCG leaves more divergence than SOR (2.9e-5 against below 1e-5 s⁻¹ on the
     one-building case); the velocity rule bounds velocity, not divergence.
+- **GCC builds contract within expressions only.** GCC's default `-ffp-contract=fast` fused multiply-adds
+  across statements, so equal arithmetic in two code paths rounded differently and the native checks of
+  compact against explicit operators and of monitored against plain sweeps failed (Linux CI since 2026-12-03).
+  GCC now uses `-ffp-contract=on`, Clang's default, unless the build flags choose a mode. The canyon core and
+  wedge helpers keep every operand valid on the branch not taken, since `-fno-trapping-math` lets GCC
+  evaluate it. Clang builds give unchanged results.
 - **MGCG is reproducible.** Its inner products are now summed per grid row in a fixed order instead of by an
   OpenMP reduction, whose combining order varies. Repeated solves and different thread counts give
   bit-identical iterates (previously the last bits of the double-precision CG scalars varied between runs).

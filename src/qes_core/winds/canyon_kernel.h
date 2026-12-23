@@ -33,11 +33,14 @@ inline Bounds rectangle(const std::vector<std::array<double,2>>& points,
   b.valid=horizontal==2 && vertical==2;
   return b;
 }
+// With -fno-trapping-math a compiler may evaluate both sides of a branch, so every operand stays
+// valid on the branch not taken: a positive divisor and a base in [0, 1].
 inline double core(double x, double y, double width) {
   const double half=.5*width-.2*x;
   // This factor is needed only in the interior; wedges overwrite outside it.
-  if (!(half>0) || std::abs(y)>=half) return 0.;
-  return std::pow(1.-std::abs(y)/half,.25);
+  const bool inside=half>0 && std::abs(y)<half;
+  const double ratio=std::min(std::abs(y)/(half>0 ? half : 1.),1.);
+  return inside ? std::pow(1.-ratio,.25) : 0.;
 }
 inline bool lateral(double x,double y,double width) {
   return x>0 && std::abs(y)>=.5*width-.2*x;
@@ -46,7 +49,8 @@ inline bool vertical(double x,double roof_distance) {
   return x>0 && roof_distance<=.2*x;
 }
 inline double wedge(double x,double distance_from_inner_edge) {
-  if (!(x>0)) return 0.;
-  return std::tanh(distance_from_inner_edge/(.2*x))/std::tanh(1.);
+  const double scale=x>0 ? .2*x : 1.;
+  const double value=std::tanh(distance_from_inner_edge/scale)/std::tanh(1.);
+  return x>0 ? value : 0.;
 }
 }
