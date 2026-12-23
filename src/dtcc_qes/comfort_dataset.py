@@ -186,9 +186,10 @@ class QESWindComfortDataset(SolvedDataset):
         return result
 
 
-# Native-accounted cost of one cloned worker after sharing immutable wind/turb arrays: ~41 B/cell with SOR,
-# ~50 B/cell with MGCG, whose workspace is 21.4 against 12.1 B/cell (2026-12-22, mixed_downtown at 2 m and 1 m).
-_WORKER_BYTES_PER_CELL = 60  # kept conservative, as 48 was for SOR
+# Peak heap of one extra cloned worker in a Lawson comfort build with MGCG: 39-41 B/cell (2026-12-23, the
+# demo-size grid at 1 m, 1 to 4 workers). Plane solves free the MGCG iterates and the volume faces between
+# directions and read the tall-building weights on the output layer only; before that it was 61-63 B/cell.
+_WORKER_BYTES_PER_CELL = 44  # about 10 % above the measured peak
 _MIN_EXTRA_WORKER_BYTES = 1536 * 1024 * 1024  # Floor: never fewer workers than the original fixed budget.
 _PHYSICAL_MEMORY_FRACTION = 0.25
 _AVAILABLE_MEMORY_FRACTION = 0.5

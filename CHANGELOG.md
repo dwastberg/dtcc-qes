@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `187a42b628e6341855a9a0841680fe736fc00186a8f0f3408acd078698a4c11d`
+Native identity `9d3691382db5b9f1bd6a095e401cf13b9b82bf144f84e209984084fe7897002a`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
@@ -46,6 +46,14 @@ inside street canyons. The default solver is now MGCG, and the `pedestrian-v1` p
 
   On `mixed_downtown`, 14 threads: a 2 m run 0.90 → 0.40 s, a 1 m run 6.2 → 3.2 s, 16 prepared directions
   13.8 → 5.7 s. One thread, 2 m initialization 1.97 → 0.59 s.
+- **Comfort workers use about a third less memory; results unchanged.** A cloned worker's peak in a Lawson
+  comfort build went from 61–63 to 39–41 B/cell, and what it keeps between directions from 51 to 24 B/cell.
+  Plane solves now free the MGCG iterates and the volume faces after each direction, and read the
+  tall-building weights on the output layer only. The worker budget is now 44 B/cell instead of 60, so where
+  memory decides the plan more workers run: with the 1.5 GiB floor, the 1 m demo grid gets 2 workers
+  instead of 1 (about 24 s instead of 31 s). The 1 m demo build with 4 workers now peaks at 7.1 GiB of heap
+  instead of 10.1 GiB, with the same wall time. All plane-solve outputs, on main and cloned runners, are
+  bit-for-bit equal (`benchmarking/COMFORT_PERFORMANCE.md`).
 - **GCC builds contract within expressions only.** GCC's default `-ffp-contract=fast` fused multiply-adds
   across statements, so equal arithmetic in two code paths rounded differently and the native checks of
   compact against explicit operators and of monitored against plain sweeps failed (Linux CI since 2026-12-03).

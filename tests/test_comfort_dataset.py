@@ -315,15 +315,16 @@ def test_fixed_8m_local_fields_equal_a_local_run_and_worker_count_is_bit_identic
 
 
 GiB = 1024 ** 3
-DEMO_CELLS = 570 * 570 * 105  # 1.91 GiB per worker at 60 B/cell
+DEMO_CELLS = 570 * 570 * 105  # 1.40 GiB per worker at 44 B/cell
 
 
 @pytest.mark.parametrize("memory, expected", [
     ((48 * GiB, None), (4, 3)),         # 12 GiB budget; four workers limited by CPU
     ((48 * GiB, 8 * GiB), (3, 4)),      # 4 GiB budget; half of available memory binds
-    ((6 * GiB, None), (1, 14)),         # 1.5 GiB budget: no room for a clone
-    ((64 * GiB, 2 * GiB), (1, 14)),     # low available memory falls to the floor
-    ((None, None), (1, 14)),            # unknown memory: original fixed 1.5 GiB budget
+    ((16 * GiB, 5 * GiB), (2, 7)),      # 2.5 GiB budget: one clone
+    ((6 * GiB, None), (2, 7)),          # 1.5 GiB budget: room for one clone
+    ((64 * GiB, 2 * GiB), (2, 7)),      # low available memory falls to the floor
+    ((None, None), (2, 7)),             # unknown memory: original fixed 1.5 GiB budget
 ])
 def test_worker_plan_scales_with_memory(monkeypatch, memory, expected):
     from dtcc_qes import comfort_dataset as cd
