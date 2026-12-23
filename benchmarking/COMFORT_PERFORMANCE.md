@@ -96,8 +96,9 @@ Aggregate throughput in directions per second (16 / (Σ phase seconds / workers)
 - **The library plan is right on this machine.** 4 × 4 is within noise of 4 × 3, more
   workers lose to load imbalance (16 directions over 7 workers is 3 rounds) and memory, and
   fewer workers lose the overlap in initialization. No change needed.
-- **Memory decides the plan on smaller machines.** Each 1 m worker needs about 2 GB
-  (60 B/cell planned; RSS 5.0 GB at 1 worker, 10.1 GB at 4). Where the budget allows only
+- **Memory decides the plan on smaller machines.** Each 1 m worker needed about 2 GB
+  (60 B/cell planned; RSS 5.0 GB at 1 worker, 10.1 GB at 4; now 1.4 GB, see "Worker
+  memory"). Where the budget allows only
   one worker, the 1 m build takes 31 s instead of 22 s.
 
 ## Candidates, in order
@@ -125,6 +126,8 @@ Aggregate throughput in directions per second (16 / (Σ phase seconds / workers)
 3. **Worker memory** (smaller machines). Fewer bytes per worker (MGCG workspace is
    21 B/cell, plus velocity and turbulence buffers) would allow more workers where memory
    decides the plan.
+   **Outcome:** a worker's peak went from 61–63 to 39–41 B/cell, bit-identical; the
+   budget is now 44 B/cell. See below.
 
 Not worth doing now:
 
@@ -187,6 +190,72 @@ than the pass it saves. The other two lagged fusions (black pre-smoothing into t
 p update into the next SpMV) need the same per-plane ordering, so they were not attempted. A
 cache-blocked (y-tiled) wavefront could avoid the barriers, but it is a larger redesign.
 
+## Worker memory: result
+
+A cloned worker keeps its buffers between directions. Measured with heap statistics on
+mixed_downtown at 2 m (6.27 M cells), in B/cell:
+
+| | before, Lawson | before, NEN 8100 | after, Lawson | after, NEN 8100 |
+|---|---:|---:|---:|---:|
+| retained between directions | 50.7 | 37.9 | 23.6 | 21.0 |
+| peak while solving a direction | 63 | 51 | 41 | 39 |
+
+The extra memory came from three places, all fixed in `wind_runner.cpp` and `multigrid.cpp`:
+
+- **MGCG iterates (17 B/cell).** The fine x, r, p, z/Ap vectors and the coarse right-hand
+  sides and corrections were kept between solves. Plane solves now set
+  `MGCGConfig::release_iterates`, so the solver frees them when the solve ends and
+  allocates them again for the next one. Finalization reads only x, so r, p and z/Ap go
+  first, before the output faces are allocated. The hierarchy (masks, coarse
+  coefficients) stays. A fresh allocation holds the same zeros as a reused one, because
+  each solve leaves zeros wherever it does not write.
+- **Volume faces u, v, w (12.4 B/cell, Lawson only).** The turbulence plane needs them
+  for one layer, but they stayed allocated. They are now freed once the plane is done.
+- **Tall-building weights (4 B/cell, during the solve).** The face array was kept through
+  the solve, only to be read on the output layers afterwards. Plane solves now keep just
+  those layers' cell weights and free the face array before the solver allocates.
+
+The comfort build at the demo size (perimeter_neighbourhood at 1 m, 34.4 M cells), sampled
+with `comfort_memory.py`:
+
+| plan, criterion | heap peak before | heap peak after | footprint before | footprint after | wall before → after |
+|---|---:|---:|---:|---:|---|
+| 1 × 14, Lawson | 4.10 GiB | 3.27 GiB | 3.70 GiB | 3.00 GiB | 30.6 → 31.5 s |
+| 2 × 7, Lawson | 6.12 GiB | 4.59 GiB | 5.00 GiB | 3.68 GiB | 23.9 → 24.2 s |
+| 4 × 3, Lawson | 10.06 GiB | 7.09 GiB | 9.83 GiB | 5.48 GiB | 22.1 → 21.6 s |
+| 4 × 3, NEN 8100 | 6.80 GiB | 5.40 GiB | 6.80 GiB | 4.05 GiB | 21.3 → 21.1 s |
+
+At 2 m with 4 × 3 the Lawson heap peak went from 1.43 to 1.02 GiB.
+
+- **Per extra worker** (heap peak, Lawson, 1 m) the cost fell from 61–63 to 39–41 B/cell.
+  The footprint per extra worker fell from 1.3–2.4 GiB to 0.7–0.9 GiB.
+- **Wall time is unchanged.** The differences are within run-to-run noise; the pinned
+  `bench.py --suite comfort_workers --only w4x3` runs gave 22.4 → 21.9 s at 1 m and
+  2.74 → 2.75 s at 2 m.
+- **Peak RSS understates the savings on macOS** (9.0 → 8.3 GiB at 1 m, 4 × 3): freed
+  pages stay resident until the system wants them. That is why `comfort_memory.py`
+  samples the heap and the physical footprint instead.
+- **Bit-identical results.** All 28 fields of the 14 `wind.run` and comfort cases match,
+  at 1 and 14 threads. So do 336 arrays from plane solves on a main runner and a reused
+  clone, three directions each, with local turbulence, on two cases. Native tests 68/68,
+  pytest 1953 passed.
+- **Worker budget.** `_WORKER_BYTES_PER_CELL` went from 60 to 44, about 10 % above the
+  measured peak. The 1.5 GiB floor now fits one clone of the demo grid (1.40 GiB). So a
+  machine with little free memory, or where the memory is unknown, runs 2 × 7 instead
+  of 1 × 14: about 24 s instead of 31 s at 1 m. On this 48 GB Mac the plan stays 4 × 3,
+  set by the CPU.
+
+What is left in a worker: the initial faces u0, v0, w0 (12.6 B/cell), icellflag (4), the
+MGCG iterates during the solve (16 fine + 1 coarse) and hierarchy (4.5), plus the
+parameterization's transient arrays. Further steps, not done:
+
+- **Share the MGCG hierarchy across workers** (about 4.5 B/cell per worker, and its build
+  time once per worker). It is immutable per geometry, but `MGCGSolver` would have to be
+  split into a shared hierarchy and a per-solve workspace: a solver refactor for about
+  11 % of a worker.
+- **icellflag as int8** (3 B/cell): it is a `std::vector<int>` used throughout the
+  parameterizations, so this is a large change.
+
 ## Reproduce
 
 ```bash
@@ -195,6 +264,8 @@ cache-blocked (y-tiled) wavefront could avoid the barriers, but it is a larger r
 .venv/bin/python benchmarking/build_variant.py --name profile-head --preset profile
 .venv/bin/python benchmarking/profile_native.py --suite comfort --only comfort-perimeter-1m \
     --seconds 45 --package build/bench-variants/profile-head/package
+.venv/bin/python benchmarking/comfort_memory.py --resolution 1 --workers 4 --threads 3 \
+    --package build/bench-variants/NAME/package
 ```
 
 Results: `results/20261223T195508Z_comfort_baseline.json`,

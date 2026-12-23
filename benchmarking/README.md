@@ -122,6 +122,7 @@ fields with the test suite and `tools/check_policy_compatibility.py`.
 | `compare.py` | B/A ratios per config and phase, noise-aware |
 | `profile_python.py` | cProfile of one solve → `.prof` (snakeviz / pstats) |
 | `profile_native.py` | System sampler on a steady-state solve loop |
+| `comfort_memory.py` | Heap and physical-footprint peak of one comfort build, sampled (peak RSS hides freed pages on macOS) |
 | `build_variant.py` | Staged native builds outside `.venv` (profile symbols, or another source tree) |
 | `compare_fields.py` | Solver arms against a float64 reference: field differences (volume and pedestrian plane) |
 
@@ -200,7 +201,9 @@ Configs default to the library's solver (MGCG since 2026-12-23); `-sor` configs 
 3. Comfort pipeline: done profiling, see [COMFORT_PERFORMANCE.md](COMFORT_PERFORMANCE.md).
    The `comfort` suite runs the `qes_wind_comfort` build with the city and weather
    fetches replaced by a synthetic case and year; the 16 direction solves are 95 % of it.
-   MGCG pass fusion was tried there and reverted (3 % on the comfort build).
+   MGCG pass fusion was tried there and reverted (3 % on the comfort build). Worker
+   memory: peak 61–63 → 39–41 B/cell per worker, bit-identical; `comfort_memory.py`
+   measures it.
 4. Add a real-city case (Gothenburg via `dtcc_core.datasets.city`, saved
    locally once so that benchmarks do not fetch). It brings footprint cleaning
    into scope (`city` phase; ~19 s upstream at 1 km²).
