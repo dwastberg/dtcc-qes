@@ -7,8 +7,9 @@ subprocess and stored next to its timings. Keys:
     case               a city from CITIES
     resolution         horizontal cell size (m)
     speed, direction   inflow (m/s, degrees from north)
-    mode               "run" (wind.run per repeat) or "prepared"
-                       (wind.prepare once, then model.run for each direction)
+    mode               "run" (wind.run per repeat), "prepared"
+                       (wind.prepare once, then model.run for each direction) or
+                       "comfort" (the qes_wind_comfort dataset build, offline; see below)
     directions         number of evenly spaced directions in "prepared" mode
     turbulence         None, "height" or "wall_distance"
     precision          "float32" or "float64"
@@ -16,6 +17,16 @@ subprocess and stored next to its timings. Keys:
     max_iterations     None (rule default) or a sweep count
     method             "mgcg" (the library default) or "sor"
     parameterizations  keyword arguments for wind.Parameterizations
+    criterion          "comfort" mode: "nen8100" (mean wind) or "lawson_2019" (adds QES-Turb
+                       gusts and the local-gradient comparison, as the comfort demo)
+    workers            "comfort" mode: DTCC_QES_COMFORT_WORKERS (None = the library's plan)
+    worker_threads     "comfort" mode: DTCC_QES_COMFORT_THREADS (None = the library's plan)
+
+"comfort" mode runs the whole dataset build (weather adaptation, buffered city,
+footprints, 16 directions, comfort statistics, product) with the city and
+weather fetches replaced by the synthetic case and a synthetic year of hourly
+wind, over a 250 m square at the centre of the buildings. Solver settings
+(method, precision, ...) do not apply: the dataset chooses them.
 
 Cities are deterministic and synthetic (tools/urban_wind_cases.py), so that
 timings are comparable across machines and code versions without fetching data.
@@ -31,7 +42,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 DEFAULTS = dict(resolution=2.0, speed=5.0, direction=270.0, mode="run", directions=16,
                 turbulence=None, precision="float32", stop=None, max_iterations=None,
-                method="mgcg", parameterizations={})
+                method="mgcg", parameterizations={}, criterion="lawson_2019", workers=None,
+                worker_threads=None)
 
 # name -> description. "tower" is a 4-building toy for smoke tests; the rest are
 # the urban morphologies of tools/urban_wind_cases.py (42–160 buildings, 560–640 m).
@@ -101,7 +113,8 @@ SUITES = {
                         stop="fixed", max_iterations=200, precision="float64")],
         threads=[1, 2, 4, 8, _all_threads()]),
 
-    # The comfort workflow: prepare once, solve 16 directions.
+    # The solver part of the comfort workflow: prepare once, solve 16 full volumes
+    # one after another (the comfort suite runs the dataset itself).
     "directions": dict(
         description="Prepared model, 16 directions, mixed_downtown at 2 m",
         configs=[config("downtown-2m-16dir", case="mixed_downtown", mode="prepared"),
@@ -109,6 +122,25 @@ SUITES = {
                         turbulence="height"),
                  config("downtown-2m-16dir-sor", case="mixed_downtown", mode="prepared",
                         method="sor")]),
+
+    # The comfort dataset end to end. perimeter_neighbourhood (28 m roofs) gets the
+    # same buffered domain as the comfort demo: 250 m + 2 x 140 m buffer, 570 x 570 x 105 at 1 m.
+    "comfort": dict(
+        description="qes_wind_comfort dataset build, offline, 250 m assessment square",
+        configs=[config("comfort-perimeter-2m", case="perimeter_neighbourhood", mode="comfort"),
+                 config("comfort-perimeter-2m-nen8100", case="perimeter_neighbourhood", mode="comfort",
+                        criterion="nen8100"),
+                 config("comfort-perimeter-1m", case="perimeter_neighbourhood", mode="comfort",
+                        resolution=1.0)]),
+
+    # The comfort worker pool: workers x threads per worker on 14 threads.
+    "comfort_workers": dict(
+        description="comfort dataset with fixed worker plans (workers x threads)",
+        configs=[config(f"comfort-perimeter-{r:g}m-w{w}x{t}", case="perimeter_neighbourhood", mode="comfort",
+                        resolution=r, workers=w, worker_threads=t)
+                 for r, plans in ((2.0, ((1, 14), (2, 7), (4, 3), (4, 4), (7, 2), (14, 1))),
+                                  (1.0, ((1, 14), (2, 7), (4, 3), (4, 4), (7, 2))))
+                 for w, t in plans]),
 
     # Cost of each building parameterization, by switching it off.
     # Initialization time differences attribute cost; sweep counts also change,

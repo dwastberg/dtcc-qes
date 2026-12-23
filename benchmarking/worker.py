@@ -12,10 +12,13 @@ until a line arrives on stdin, so the sampler sees only steady-state solves.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
+import os
 import resource
 import select
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -99,7 +102,172 @@ def solve_prepared(cfg, city, bounds):
                 ns_per_cell_sweep=1e9 * summed["sweeps_seconds"] / (sweeps * cells))
 
 
+# ---- comfort mode -------------------------------------------------------------------------
+
+COMFORT_SIDE = 250.0  # assessment square (m), as the comfort demo
+COMFORT_PERIOD = ("2023-01-01", "2024-01-01")
+_stage_seconds: dict[str, float] = {}
+_stage_lock = threading.Lock()
+_worker_plan: list = []
+
+
+def _timed(name, fn):
+    """Wrap fn so its wall time accumulates in _stage_seconds[name] (summed over threads)."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with _stage_lock:
+                _stage_seconds[name] = _stage_seconds.get(name, 0.0) + time.perf_counter() - start
+    wrapper.__wrapped_stage__ = name
+    return wrapper
+
+
+def _install_comfort_timers():
+    from dtcc_qes import comfort, comfort_dataset as cd, wind
+    if getattr(cd._product, "__wrapped_stage__", None):
+        return
+    for module, attr, name in ((cd, "fetch_climate", "weather"), (cd, "_buffered_city", "city_fetch"),
+                               (cd, "prepare_city", "city_prepare"),
+                               (cd, "plan_footprint_domain", "domain_plan"),
+                               (wind, "_prepared_model", "native_prepare"),
+                               (cd, "_directional_assessment_fast", "directional"),
+                               (cd, "_extract_turbulence_plane", "turbulence_planes"),
+                               (comfort, "gust_equivalent_mean", "gust_equivalent"),
+                               (comfort, "assess", "assess"), (cd, "_product", "product"),
+                               (cd, "_add_local_comparison", "local_comparison"),
+                               (wind.PreparedWindModel, "_run_plane_on_runner", "plane_solves")):
+        setattr(module, attr, _timed(name, getattr(module, attr)))
+    plan = cd._comfort_worker_plan
+
+    def recorded_plan(cells, n_directions):
+        result = plan(cells, n_directions)
+        _worker_plan[:] = [cells, *result]
+        return result
+    cd._comfort_worker_plan = recorded_plan
+
+
+def comfort_inputs(city):
+    """Offline stand-ins for the city and weather datasets, and the assessment bounds.
+
+    The city fetch returns the synthetic buildings whose footprint box meets the
+    requested bounds (the real fetch clips to bounds); the weather is one year of
+    hourly SMHI-style observations cycling through speeds and directions."""
+    import numpy as np
+    from dtcc_core.model import Building, City, GeometryType, Point, Surface, TimeSeries, \
+        TimeSeriesCollection, Transform
+    boxes = []
+    for b in city.buildings:
+        surface = b.get_geometry(GeometryType.LOD0)
+        xy = np.asarray(surface.vertices)[:, :2]
+        boxes.append((b, surface, xy.min(axis=0), xy.max(axis=0)))
+    low = np.min([box[2] for box in boxes], axis=0)
+    high = np.max([box[3] for box in boxes], axis=0)
+    centre = (low + high) / 2
+    assessment = [float(centre[0] - COMFORT_SIDE / 2), float(centre[1] - COMFORT_SIDE / 2),
+                  float(centre[0] + COMFORT_SIDE / 2), float(centre[1] + COMFORT_SIDE / 2)]
+
+    def fetch_city(**kwargs):
+        b = list(kwargs["bounds"])
+        x0, y0, x1, y1 = (b[0], b[1], b[3], b[4]) if len(b) == 6 else b
+        result = City(transform=Transform(srs="EPSG:3006"))
+        for b, surface, lo, hi in boxes:
+            if lo[0] < x1 and hi[0] > x0 and lo[1] < y1 and hi[1] > y0:
+                copy = Building(id=b.id)
+                copy.measured_height = b.measured_height
+                copy.add_geometry(Surface(vertices=np.asarray(surface.vertices, float).copy()), GeometryType.LOD0)
+                result.add_building(copy)
+        return result
+
+    times = np.arange(np.datetime64(COMFORT_PERIOD[0], "ns"), np.datetime64(COMFORT_PERIOD[1], "ns"),
+                      np.timedelta64(1, "h"))
+    location = "smhi:1"
+    weather = TimeSeriesCollection(locations={location: dict(station_id=1, station_name="synthetic",
+        point=Point(x=float(centre[0]), y=float(centre[1]), z=0.0), elevation=0.0)},
+        attributes=dict(source="smhi", retrieval_time="2026-12-23T00:00:00Z"))
+    speeds = np.tile([0.5, 2.0, 4.0, 6.0, 8.0, 12.0], len(times) // 6 + 1)[:len(times)]
+    for name, values, unit in (("wind_speed", speeds, "m/s"),
+                               ("wind_direction", (np.arange(len(times)) * 7.0) % 360.0, "degrees")):
+        key = (location, name)
+        weather.series[key] = TimeSeries(name=name, times=times, values=values, unit=unit,
+                                         association="sample", role="observed")
+        weather.series_metadata[key] = dict(height_above_ground_m=10.0, source="smhi",
+                                            temporal_semantics="10 minute sample, hourly", quality_available=True)
+        weather.observations[key] = {str(t): {"quality": "G", "source_period": "corrected-archive"} for t in times}
+    return fetch_city, weather, assessment
+
+
+_comfort_cache: dict = {}
+
+
+def solve_comfort(cfg, city, bounds):
+    """One qes_wind_comfort build with stage timers; native phases summed over directions."""
+    from dtcc_core import datasets
+    from dtcc_qes.comfort_dataset import QESWindComfortArgs
+    _install_comfort_timers()
+    key = id(city)
+    if key not in _comfort_cache:
+        _comfort_cache.clear()
+        _comfort_cache[key] = comfort_inputs(city)
+    fetch_city, weather, assessment = _comfort_cache[key]
+    datasets.city = fetch_city
+    datasets.weather_history = lambda **_: weather
+    for name, value in (("DTCC_QES_COMFORT_WORKERS", cfg.get("workers")),
+                        ("DTCC_QES_COMFORT_THREADS", cfg.get("worker_threads"))):
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = str(value)
+    args = QESWindComfortArgs(bounds=assessment, resolution=float(cfg["resolution"]),
+                              criterion=cfg["criterion"], start=COMFORT_PERIOD[0], end=COMFORT_PERIOD[1],
+                              max_cells=200_000_000)
+    _stage_seconds.clear()
+    start = time.perf_counter()
+    result = datasets.qes_wind_comfort.build(args)
+    wall = time.perf_counter() - start
+    stages = dict(_stage_seconds)
+    step = result.dataset_context.provenance.processing_steps[-1]
+    runs = step["directions"]
+    setup = step["timings"]["preparation"]
+    native = {}
+    for run in runs:
+        for k, v in (run["timings"].get("native") or {}).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                native[k] = native.get(k, 0.0) + v
+    cells, workers, threads = _worker_plan or (None, None, None)
+    directional = stages.get("directional", 0.0)
+    named = ("weather", "city_fetch", "city_prepare", "domain_plan", "native_prepare", "directional",
+             "product", "local_comparison")
+    record = dict(wall_seconds=wall, cells=cells, workers=workers, worker_threads=threads,
+                  directions_count=len(runs), assessment_samples=int(result.field("valid").values.size),
+                  weather_seconds=stages.get("weather"),
+                  city_fetch_seconds=stages.get("city_fetch"), city_prepare_seconds=stages.get("city_prepare"),
+                  domain_plan_seconds=stages.get("domain_plan"),
+                  city_preparation_seconds=sum(stages.get(k, 0.0) for k in ("city_fetch", "city_prepare", "domain_plan")),
+                  preparation_seconds=setup.get("native_preparation_seconds"),
+                  native_prepare_seconds=stages.get("native_prepare"),
+                  # The parallel section: 16 plane solves on the worker pool, before comfort.assess.
+                  directions_wall_seconds=directional - stages.get("assess", 0.0),
+                  plane_solves_sum_seconds=stages.get("plane_solves"),
+                  turbulence_planes_sum_seconds=stages.get("turbulence_planes"),
+                  gust_equivalent_sum_seconds=stages.get("gust_equivalent"),
+                  assess_seconds=stages.get("assess"), product_seconds=stages.get("product"),
+                  local_comparison_seconds=stages.get("local_comparison"),
+                  other_seconds=wall - sum(stages.get(k, 0.0) for k in named),
+                  iterations=sum(int(r["diagnostics"]["iterations"]) for r in runs),
+                  per_direction_public_call_seconds=[r["timings"].get("public_call_seconds") for r in runs])
+    for k in NATIVE_PHASES:
+        if k != "preparation_seconds":
+            record[k] = native.get(k)
+    record["native_sum"] = native
+    return record
+
+
 def solve(cfg, city, bounds):
+    if cfg["mode"] == "comfort":
+        return solve_comfort(cfg, city, bounds)
     return solve_prepared(cfg, city, bounds) if cfg["mode"] == "prepared" else solve_run(cfg, city, bounds)
 
 

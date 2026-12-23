@@ -58,10 +58,14 @@ The phases reported (nested in `public_call`; do not add parents and children):
 # The default model on four morphologies + options (a few minutes)
 .venv/bin/python benchmarking/bench.py --suite standard --label baseline
 
-# Suites: smoke, standard, resolution, kernel, directions, ablation
+# Suites: smoke, standard, resolution, kernel, directions, ablation, comfort, comfort_workers
 .venv/bin/python benchmarking/bench.py --list
 .venv/bin/python benchmarking/bench.py --suite kernel --threads 1,4,8
 .venv/bin/python benchmarking/bench.py --suite standard --only downtown
+
+# The comfort dataset end to end, offline (2 m in ~3 s, 1 m in ~22 s per build)
+.venv/bin/python benchmarking/bench.py --suite comfort
+.venv/bin/python benchmarking/bench.py --suite comfort_workers --repeat 2   # worker plans
 
 # Compare two result files
 .venv/bin/python benchmarking/compare.py benchmarking/results/A.json benchmarking/results/B.json
@@ -193,8 +197,12 @@ Configs default to the library's solver (MGCG since 2026-12-23); `-sor` configs 
    [EDGE_DIFFUSION_PERFORMANCE.md](EDGE_DIFFUSION_PERFORMANCE.md).
 2. (Folded into 1: the serial part and the 8 → 14 thread slowdown of initialization are
    `cell_sigma`'s fork/joins.)
-3. Add a real-city case (Gothenburg via `dtcc_core.datasets.city`, saved
+3. Comfort pipeline: done profiling, see [COMFORT_PERFORMANCE.md](COMFORT_PERFORMANCE.md).
+   The `comfort` suite runs the `qes_wind_comfort` build with the city and weather
+   fetches replaced by a synthetic case and year; the 16 direction solves are 95 % of it.
+   MGCG pass fusion was tried there and reverted (3 % on the comfort build).
+4. Add a real-city case (Gothenburg via `dtcc_core.datasets.city`, saved
    locally once so that benchmarks do not fetch). It brings footprint cleaning
    into scope (`city` phase; ~19 s upstream at 1 km²).
-4. A CI-sized regression run (`smoke` + `standard --only downtown-2m`) with a
+5. A CI-sized regression run (`smoke` + `standard --only downtown-2m`) with a
    stored baseline per machine.

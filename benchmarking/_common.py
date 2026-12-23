@@ -30,6 +30,26 @@ METRICS = [
     ("ns_per_cell_sweep", "ns/cell·sw", 1, "{:.2f}"),
 ]
 
+# Comfort mode (the dataset build). "Σ" columns are summed over directions and, with
+# several workers, over threads, so they can exceed the wall time of their section.
+COMFORT_METRICS = [
+    ("wall_seconds", "wall s", 1, "{:.2f}"),
+    ("weather_seconds", "weather", 1, "{:.2f}"),
+    ("city_preparation_seconds", "city", 1, "{:.2f}"),
+    ("native_prepare_seconds", "prep", 1, "{:.2f}"),
+    ("directions_wall_seconds", "dirs", 1, "{:.2f}"),
+    ("plane_solves_sum_seconds", "solves Σ", 1, "{:.2f}"),
+    ("initialization_seconds", "init Σ", 1, "{:.2f}"),
+    ("sweeps_seconds", "sweeps Σ", 1, "{:.2f}"),
+    ("turbulence_planes_sum_seconds", "turb Σ", 1, "{:.2f}"),
+    ("assess_seconds", "assess", 1, "{:.2f}"),
+    ("product_seconds", "product", 1, "{:.2f}"),
+    ("other_seconds", "other", 1, "{:.2f}"),
+    ("workers", "wk", 1, "{:.0f}"),
+    ("worker_threads", "thr/wk", 1, "{:.0f}"),
+    ("iterations", "iters", 1, "{:.0f}"),
+]
+
 
 def utc_stamp():
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -137,8 +157,11 @@ def run_key(run):
     return f"{run['config']['name']}@{run.get('threads') or 'default'}"
 
 
-def table(runs, stat="median"):
-    headers = ["config", "thr", "busy", "cells", "rss MB"] + [h for _, h, _, _ in METRICS]
+def table(runs, stat="median", metrics=None):
+    if metrics is None:
+        comfort = any(r.get("config", {}).get("mode") == "comfort" for r in runs)
+        metrics = COMFORT_METRICS if comfort else METRICS
+    headers = ["config", "thr", "busy", "cells", "rss MB"] + [h for _, h, _, _ in metrics]
     rows = []
     for run in runs:
         if run.get("status") != "ok":
@@ -150,7 +173,7 @@ def table(runs, stat="median"):
         row = [run["config"]["name"], str(run.get("threads") or "-"),
                "-" if load is None else f"{100 * load:.0f}%{'!' if busy(load) else ''}",
                f"{cells / 1e6:.2f}M" if cells else "-", f"{run['peak_rss_bytes'] / 2**20:.0f}"]
-        for key, _, scale, fmt in METRICS:
+        for key, _, scale, fmt in metrics:
             value = summary.get(key, {}).get(stat)
             row.append(fmt.format(value * scale) if value is not None else "-")
         rows.append(row)

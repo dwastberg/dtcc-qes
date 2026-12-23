@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import METRICS, run_key  # noqa: E402
+from _common import COMFORT_METRICS, METRICS, run_key  # noqa: E402
 
 
 def spread(entry):
@@ -47,13 +47,15 @@ def main():
     if not common:
         raise SystemExit("No configs in common")
 
+    comfort = any(runs_a[k]["config"].get("mode") == "comfort" for k in common)
+    metrics = [m for m in COMFORT_METRICS if m[0] not in ("workers", "worker_threads")] if comfort else METRICS
     print(f"\nratio B/A of the {args.stat}; * = beyond threshold and noise\n")
     width = max(len(k) for k in common)
-    print("config".ljust(width) + "".join(h.rjust(12) for _, h, _, _ in METRICS))
+    print("config".ljust(width) + "".join(h.rjust(12) for _, h, _, _ in metrics))
     for key in common:
         sa, sb = runs_a[key]["summary"], runs_b[key]["summary"]
         cells = []
-        for metric, _, _, _ in METRICS:
+        for metric, _, _, _ in metrics:
             if metric not in sa or metric not in sb or not sa[metric][args.stat]:
                 cells.append("-".rjust(12))
                 continue
