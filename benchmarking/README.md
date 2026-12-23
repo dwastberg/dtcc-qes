@@ -185,11 +185,14 @@ Both converge, and the fields agree: see [SOLVER_METHOD_COMPARISON.md](SOLVER_ME
 
 ## Next steps
 
-1. Profile edge diffusion at 2 m and 1 m, with 1 and 8 threads; check how its cost
-   scales with the Gaussian width (0.072 × distance) and the grid.
-2. Find the serial part of initialization (Amdahl ≈0.4 s at 2 m) and why it slows
-   from 8 to 14 threads: profile at 8 and 14 threads; candidates are the unparallelised
-   per-layer loops in `EdgeDiffusion.cpp` and the per-row parallel regions in `cell_sigma`.
+Configs default to the library's solver (MGCG since 2026-12-23); `-sor` configs and the
+`kernel` suite pin SOR.
+
+1. Edge diffusion: done profiling. It is 70 % of a default 2 m run, and the per-row
+   parallel regions in `cell_sigma` make it slower above 8 threads. Decision and plan:
+   [EDGE_DIFFUSION_PERFORMANCE.md](EDGE_DIFFUSION_PERFORMANCE.md).
+2. (Folded into 1: the serial part and the 8 → 14 thread slowdown of initialization are
+   `cell_sigma`'s fork/joins.)
 3. Add a real-city case (Gothenburg via `dtcc_core.datasets.city`, saved
    locally once so that benchmarks do not fetch). It brings footprint cleaning
    into scope (`city` phase; ~19 s upstream at 1 km²).

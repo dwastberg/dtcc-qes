@@ -14,7 +14,7 @@ subprocess and stored next to its timings. Keys:
     precision          "float32" or "float64"
     stop               None (the Solver default rule) or "fixed"
     max_iterations     None (rule default) or a sweep count
-    method             "sor" or "mgcg"
+    method             "mgcg" (the library default) or "sor"
     parameterizations  keyword arguments for wind.Parameterizations
 
 Cities are deterministic and synthetic (tools/urban_wind_cases.py), so that
@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 DEFAULTS = dict(resolution=2.0, speed=5.0, direction=270.0, mode="run", directions=16,
                 turbulence=None, precision="float32", stop=None, max_iterations=None,
-                method="sor", parameterizations={})
+                method="mgcg", parameterizations={})
 
 # name -> description. "tower" is a 4-building toy for smoke tests; the rest are
 # the urban morphologies of tools/urban_wind_cases.py (42–160 buildings, 560–640 m).
@@ -81,9 +81,9 @@ SUITES = {
         + [config("downtown-2m-turb-height", case="mixed_downtown", turbulence="height"),
            config("downtown-2m-turb-wall", case="mixed_downtown", turbulence="wall_distance"),
            config("downtown-2m-float64", case="mixed_downtown", precision="float64"),
-           config("downtown-2m-mgcg", case="mixed_downtown", method="mgcg"),
+           config("downtown-2m-sor", case="mixed_downtown", method="sor"),
            config("downtown-1m", case="mixed_downtown", resolution=1.0),
-           config("downtown-1m-mgcg", case="mixed_downtown", resolution=1.0, method="mgcg")]),
+           config("downtown-1m-sor", case="mixed_downtown", resolution=1.0, method="sor")]),
 
     # How each phase scales with cell count (≈8x per halving of resolution).
     "resolution": dict(
@@ -91,13 +91,13 @@ SUITES = {
         configs=[config(f"downtown-{r:g}m", case="mixed_downtown", resolution=r)
                  for r in (4.0, 2.0, 1.0)]),
 
-    # Kernel throughput independent of the stop rule: exactly 200 sweeps.
+    # SOR kernel throughput independent of the stop rule: exactly 200 sweeps.
     # Run with --threads 1,2,4,8,... to get OpenMP scaling.
     "kernel": dict(
-        description="Fixed 200 sweeps on mixed_downtown at 2 m (use with --threads)",
-        configs=[config("downtown-2m-fixed200", case="mixed_downtown",
+        description="Fixed 200 SOR sweeps on mixed_downtown at 2 m (use with --threads)",
+        configs=[config("downtown-2m-fixed200", case="mixed_downtown", method="sor",
                         stop="fixed", max_iterations=200),
-                 config("downtown-2m-fixed200-f64", case="mixed_downtown",
+                 config("downtown-2m-fixed200-f64", case="mixed_downtown", method="sor",
                         stop="fixed", max_iterations=200, precision="float64")],
         threads=[1, 2, 4, 8, _all_threads()]),
 
@@ -106,7 +106,9 @@ SUITES = {
         description="Prepared model, 16 directions, mixed_downtown at 2 m",
         configs=[config("downtown-2m-16dir", case="mixed_downtown", mode="prepared"),
                  config("downtown-2m-16dir-turb", case="mixed_downtown", mode="prepared",
-                        turbulence="height")]),
+                        turbulence="height"),
+                 config("downtown-2m-16dir-sor", case="mixed_downtown", mode="prepared",
+                        method="sor")]),
 
     # Cost of each building parameterization, by switching it off.
     # Initialization time differences attribute cost; sweep counts also change,
