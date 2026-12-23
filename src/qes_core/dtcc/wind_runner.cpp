@@ -92,6 +92,42 @@ void add_tall_building_turbulence(const WINDSGeneralData &data, const std::vecto
       }
 }
 
+// The zone weight of each cell on the given layers, 0.5 (W_i + W_i+1) from the u faces.
+std::vector<double> tall_building_cell_weights(const WINDSGeneralData &data, solver::LayerRange layers)
+{
+  const auto &d = data.domain;
+  const int nx = d.nx() - 1, ny = d.ny() - 1, nz = d.nz() - 2;
+  const int first = layers.last < 0 ? 0 : layers.first;
+  const int last = layers.last < 0 ? nz : layers.last;
+  if (first < 0 || last < first || last > nz)
+    throw qes::InputError("Wake layers are outside the physical grid");
+  std::vector<double> weights(std::size_t(nx) * ny * std::size_t(last - first));
+#pragma omp parallel for schedule(static) collapse(2)
+  for (int k = first + 1; k <= last; ++k)
+    for (int j = 0; j < ny; ++j)
+      for (int i = 0; i < nx; ++i)
+        weights[(std::size_t(k - 1 - first) * ny + j) * nx + i] =
+            0.5 * (data.tallBuildingWeight[d.face(i, j, k)] + data.tallBuildingWeight[d.face(i + 1, j, k)]);
+  return weights;
+}
+
+// As add_tall_building_turbulence, from tall_building_cell_weights of the same layers.
+void add_tall_building_turbulence(const std::vector<double> &weights, const std::vector<float> &velocity,
+                                  WakeFields &wake)
+{
+  const double g = TallBuildingModel::mean_share, share = (1.0 - g * g) / (2.0 * g * g);
+  if (velocity.size() < 3 * weights.size() || wake.tke.size() < weights.size())
+    throw std::logic_error("Tall-building wake postprocessing buffer size mismatch");
+  const std::size_t count = weights.size();
+#pragma omp parallel for schedule(static)
+  for (std::size_t c = 0; c < count; ++c) {
+    const double w = weights[c];
+    if (w <= 0) continue;
+    const float *v = &velocity[3 * c];
+    wake.tke[c] += float(w * share * (double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]));
+  }
+}
+
 double progress_now() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -540,6 +576,20 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     : solver::LayerRange{0, data.domain.nz() - 2};
   if (!data.wakeDeficitU.empty()) result.wake = wake_fields(data, centered_layers);
   else if (!data.tallBuildingWeight.empty()) result.wake = zone_only_wake_fields(data, centered_layers);
+  // After the solve the tall-building weights are read on the output layers only. A plane
+  // solve keeps just those and frees the face array before the solver allocates.
+  const bool tall_zone = result.wake && !data.tallBuildingWeight.empty();
+  std::vector<double> tall_weights;
+  const bool tall_precomputed = tall_zone && extract_layer >= 0;
+  if (tall_precomputed) {
+    tall_weights = tall_building_cell_weights(data, centered_layers);
+    std::vector<float>().swap(data.tallBuildingWeight);
+  }
+  const auto add_tall_turbulence = [&] {
+    if (!tall_zone) return;
+    if (tall_precomputed) add_tall_building_turbulence(tall_weights, result.velocity, *result.wake);
+    else add_tall_building_turbulence(data, result.velocity, *result.wake, centered_layers);
+  };
   std::vector<float>().swap(data.wakeDeficitU);
   std::vector<float>().swap(data.wakeDeficitV);
   std::vector<float>().swap(data.wakeRoofSpeed2U);
@@ -612,8 +662,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       progress_phase("finalization");
       workspace.finalize(face_dest,
                          solver::CenteredDestination{result.velocity,result.cell_flags},&mass,centered_layers);
-      if (result.wake && !data.tallBuildingWeight.empty())
-        add_tall_building_turbulence(data, result.velocity, *result.wake, centered_layers);
+      add_tall_turbulence();
       std::vector<float>().swap(data.tallBuildingWeight);
       if (const auto report = workspace.estimate_report())
         result.stop_estimate = stop_estimate_data(*report,options.stop_rule,workspace.termination());
@@ -666,6 +715,8 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
           : options.stop_rule == "fixed" ? solver::StopRule::FixedSweeps : solver::StopRule::LegacyTolerance;
         cfg.reference_speed = condition.speed;
         cfg.velocity_tolerance = options.velocity_tolerance;
+        // Plane solves (comfort workers) keep only the MGCG hierarchy between conditions.
+        cfg.release_iterates = extract_layer >= 0;
         solver::MassDiagnostics mass;
         const auto rep = active->solve(
             solver::ConditionInputs(data), cfg,
@@ -675,8 +726,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
         timings.rhs_seconds = rep.rhs_seconds;
         timings.sweeps_seconds = rep.sweeps_seconds;
         timings.finalization_seconds = rep.finalization_seconds;
-        if (result.wake && !data.tallBuildingWeight.empty())
-          add_tall_building_turbulence(data, result.velocity, *result.wake, centered_layers);
+        add_tall_turbulence();
         std::vector<float>().swap(data.tallBuildingWeight);
         if (rep.estimate)
           result.stop_estimate = stop_estimate_data(*rep.estimate, options.stop_rule, rep.termination);
@@ -739,6 +789,10 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       auto [primary, local] = run_turbulence_layer(*state.turbulence, state.grid, extract_layer, also_local_turb);
       result.turbulence = std::move(primary);
       result.local_turbulence = std::move(local);
+      // The volume faces served only this layer; the next condition writes them again.
+      std::vector<float>().swap(data.u);
+      std::vector<float>().swap(data.v);
+      std::vector<float>().swap(data.w);
     } else {
       result.turbulence = run_turbulence(*state.turbulence, state.grid);
     }

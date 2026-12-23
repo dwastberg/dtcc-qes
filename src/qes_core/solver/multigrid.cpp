@@ -168,7 +168,7 @@ MGCGSolver<Real>::MGCGSolver(const PoissonOperator &op, const std::vector<int> &
   if (solid_flags.size() != std::size_t(domain_.numCellCentered()))
     throw qes::InputError("MGCG solid flags length mismatch");
   build_hierarchy(solid_flags);
-  resources_.set_bytes(workspace_bytes());
+  allocate_iterates();
 }
 
 template<class Real>
@@ -209,10 +209,6 @@ void MGCGSolver<Real>::build_hierarchy(const std::vector<int> &solid_flags) {
   if (n0 == 0) return;
 
   row_partials_.assign(std::size_t(ny0_) * nz0_, 0.0);
-  x_.assign(n0 + 2 * pad0_, Real(0));
-  r_.assign(n0 + 2 * pad0_, Real(0));
-  p_.assign(n0 + 2 * pad0_, Real(0));
-  z_ap_.assign(n0 + 2 * pad0_, Real(0));
 
   const double dx = double(domain_.dx());
   const double dy = double(domain_.dy());
@@ -449,8 +445,6 @@ void MGCGSolver<Real>::build_hierarchy(const std::vector<int> &solid_flags) {
     lv.cu.assign(nc, Real(0));
     lv.diag.assign(nc, Real(0));
     lv.inv_diag.assign(nc, Real(0));
-    lv.b.assign(nc + 2 * lv.pad, Real(0));
-    lv.x.assign(nc + 2 * lv.pad, Real(0));
 
     std::vector<double> next_dz(next_nz, 0.0);
     for (int cz_i = 0; cz_i < next_nz; ++cz_i) {
@@ -587,6 +581,40 @@ void MGCGSolver<Real>::build_hierarchy(const std::vector<int> &solid_flags) {
     coarse_.push_back(std::move(lv));
   }
   if (!coarse_.empty()) std::vector<Real>().swap(coarse_.back().diag);
+}
+
+// Per-solve vectors: the fine PCG iterates and the coarse right-hand sides and
+// corrections. Zero, as after construction; every solve also leaves zeros wherever
+// it does not write (inactive cells, halos), so a fresh allocation and a reused
+// one hold the same values when a solve starts.
+template<class Real>
+void MGCGSolver<Real>::allocate_iterates() {
+  const std::size_t n0 = std::size_t(nx0_) * ny0_ * nz0_;
+  if (n0 > 0 && x_.empty()) {
+    x_.assign(n0 + 2 * pad0_, Real(0));
+    r_.assign(n0 + 2 * pad0_, Real(0));
+    p_.assign(n0 + 2 * pad0_, Real(0));
+    z_ap_.assign(n0 + 2 * pad0_, Real(0));
+  }
+  for (auto &lv : coarse_) {
+    const std::size_t nc = std::size_t(lv.nx) * lv.ny * lv.nz;
+    if (lv.b.empty()) lv.b.assign(nc + 2 * lv.pad, Real(0));
+    if (lv.x.empty()) lv.x.assign(nc + 2 * lv.pad, Real(0));
+  }
+  resources_.set_bytes(workspace_bytes());
+}
+
+template<class Real>
+void MGCGSolver<Real>::release_iterates(bool keep_x) {
+  if (!keep_x) std::vector<Real>().swap(x_);
+  std::vector<Real>().swap(r_);
+  std::vector<Real>().swap(p_);
+  std::vector<Real>().swap(z_ap_);
+  for (auto &lv : coarse_) {
+    std::vector<Real>().swap(lv.b);
+    std::vector<Real>().swap(lv.x);
+  }
+  resources_.set_bytes(workspace_bytes());
 }
 
 template<class Real>
@@ -1734,6 +1762,7 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
   MGCGReport report;
   report.levels = num_levels();
   report.diagnostics.tolerance = config.tolerance;
+  allocate_iterates();
 
   const std::size_t n0 = std::size_t(nx0_) * ny0_ * nz0_;
   Real *x0 = x_.data() + pad0_;
@@ -1875,6 +1904,9 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
   }
   report.sweeps_seconds = steady_now() - solve_t0;
 
+  // Finalization reads only x: with release_iterates the rest goes first, so that
+  // the output faces it may allocate do not coexist with them.
+  if (config.release_iterates) release_iterates(true);
   // Fused finalization: project faces in registers, optionally write faces/centered/mass.
   const double fin_t0 = steady_now();
   if (compact_fine_)
@@ -1882,6 +1914,7 @@ MGCGReport MGCGSolver<Real>::solve(ConditionInputs input, const MGCGConfig &conf
   else
     finalize_impl<false>(input, faces, centered, final_mass, centered_layers);
   report.finalization_seconds = steady_now() - fin_t0;
+  if (config.release_iterates) release_iterates(false);
 
   // The velocity rule converges on its estimate or at the floor (as SOR); the
   // other rules keep the multiplier meaning, change <= tolerance (as SOR).

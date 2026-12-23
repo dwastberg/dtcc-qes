@@ -16,6 +16,10 @@ struct MGCGConfig {
   StopRule stop_rule = StopRule::VelocityEstimate;
   double reference_speed = 0.0;
   double velocity_tolerance = 1e-3;
+  // Free the per-solve vectors (about 17 B/cell) when the solve ends, keeping only the
+  // geometry hierarchy; the next solve allocates them again. For workers that hold a
+  // solver between conditions (comfort planes). Results are unchanged.
+  bool release_iterates = false;
 };
 
 struct MGCGReport {
@@ -106,6 +110,8 @@ private:
   dtcc_qes::ResourceAccount resources_{dtcc_qes::ResourceKind::Workspace};
 
   void build_hierarchy(const std::vector<int> &solid_flags);
+  void allocate_iterates();
+  void release_iterates(bool keep_x);
   double apply_A0_dot(const Real *x_in, Real *y_out) const;
   void smooth0(int color, const Real *b_in, Real *x_io) const;
   double smooth0_dot(int color, const Real *b_in, Real *x_io) const;
