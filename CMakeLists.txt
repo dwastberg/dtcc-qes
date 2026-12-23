@@ -56,8 +56,7 @@ find_package(nanobind CONFIG REQUIRED)
 
 # Vendored QES no-I/O CPU core (qesbuild, qesutil, qeswindscore).
 add_subdirectory(src/qes_core)
-# Pin the compiler's existing contraction mode, including caller-supplied flags.
-# Do not impose a new cross-compiler numerical trajectory during the refactor.
+# Pin the compiler's contraction mode, including caller-supplied flags (GCC: see below).
 set(DTCC_QES_FP_CONTRACT "compiler-default-unverified")
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/fp_contract_probe.cpp" "// compiler option probe\n")
@@ -85,6 +84,14 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
     message(FATAL_ERROR "Cannot determine the compiler's current floating-point contraction mode")
   endif()
   set(DTCC_QES_FP_CONTRACT "${CMAKE_MATCH_1}")
+  # GCC's own default, fast, fuses multiply-adds across statements wherever the target has FMA, so
+  # equal arithmetic written in two code paths (compact and explicit operators, monitored and plain
+  # sweeps) rounds differently. Use Clang's default, contraction within one expression, unless the
+  # caller chose a mode.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND DTCC_QES_FP_CONTRACT STREQUAL "fast"
+     AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${DTCC_QES_CONFIG}}" MATCHES "-ffp-contract=")
+    set(DTCC_QES_FP_CONTRACT "on")
+  endif()
   target_compile_options(qesbuild INTERFACE "-ffp-contract=${DTCC_QES_FP_CONTRACT}")
 endif()
 if(NOT DTCC_QES_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
