@@ -26,8 +26,9 @@ LATER_FIELDS = dict(parameterizations=(), canopy_roughness=None, blending_height
                     district_weight=None,
                     ground_roughness=None,
                     downstream=None, relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3,
-                    turbulence_inflow=False, horizontal_gradient="local")
+                    turbulence_inflow=False, horizontal_gradient="local", method="sor")
 STOPS = ("multiplier_change", "velocity", "fixed")
+METHODS = ("sor", "mgcg")
 # The fixed reference every RunSpec's parameterizations are relative to: the QES-Winds model of the
 # releases before the default package (CASE_D_PLAN.md section 13), so run keys and arm names keep their
 # meaning when the package defaults change. The package itself is an explicit arm (run_full_validation.PRODUCT).
@@ -77,6 +78,9 @@ class RunSpec:
     turbulence_inflow: bool = False
     # wind.Turbulence horizontal_gradient: "local" (default) or "fixed_8m", the comfort gust setting.
     horizontal_gradient: str = "local"
+    # wind.Solver method: "sor" (red-black SOR, every campaign before 2026-12-22) or "mgcg"
+    # (multigrid-preconditioned CG; benchmarking/README.md). Left out of the key at "sor".
+    method: str = "sor"
 
     def __post_init__(self):
         object.__setattr__(self, "parameterizations", parameterization_changes(dict(self.parameterizations)))
@@ -107,6 +111,8 @@ class RunSpec:
             raise ValueError("downstream is required for Cases A and B, and only for them")
         if self.stop not in STOPS:
             raise ValueError(f"stop must be one of {STOPS}")
+        if self.method not in METHODS:
+            raise ValueError(f"method must be one of {METHODS}")
         if self.horizontal_gradient not in ("local", "fixed_8m"):
             raise ValueError("horizontal_gradient must be 'local' or 'fixed_8m'")
         if self.horizontal_gradient != "local" and not self.turbulence:
@@ -161,7 +167,8 @@ class RunSpec:
                   f"w{self.relaxation}" if isinstance(self.relaxation, str) else f"w{self.relaxation:g}",
                   {"multiplier_change": None, "fixed": "fixed"}.get(self.stop, f"velocity{self.velocity_tolerance:.0e}"),
                   "turbinflow" if self.turbulence_inflow else None,
-                  None if self.horizontal_gradient == "local" else self.horizontal_gradient.replace("_", "")]
+                  None if self.horizontal_gradient == "local" else self.horizontal_gradient.replace("_", ""),
+                  None if self.method == "sor" else self.method]
         return "-".join(p for p in parts if p)
 
     @classmethod

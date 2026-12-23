@@ -134,7 +134,7 @@ def inputs(spec: RunSpec) -> dict:
     solver = dict(tolerance=spec.tolerance, max_iterations=spec.max_iterations, precision=spec.precision)
     # The stop rule is always explicit: wind.Solver() defaults to the velocity rule since
     # SOLVER_STOP_RULE.md stage 2, and a RunSpec at its defaults means the multiplier rule.
-    solver.update({name: getattr(spec, name) for name in ("relaxation", "stop", "velocity_tolerance")})
+    solver.update({name: getattr(spec, name) for name in ("relaxation", "stop", "velocity_tolerance", "method")})
     if spec.monitor:
         xy = probes.xyz[:, :2]
         region = (float(xy[:, 0].min() - 10), float(xy[:, 0].max() + 10),

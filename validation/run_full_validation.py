@@ -101,9 +101,9 @@ VERIFIED = ("wake", "wake_blend")
 
 
 def specs(resolution: float, fast: bool = False, parameterizations: dict | None = None,
-          horizontal_gradient: str = "local") -> list:
+          horizontal_gradient: str = "local", method: str = "sor") -> list:
     options = dict(parameterizations={**BASE_PARAMETERIZATIONS, **(parameterizations or {})},
-                   horizontal_gradient=horizontal_gradient)
+                   horizontal_gradient=horizontal_gradient, method=method)
     every = (campaigns.ab_baseline(resolution, **options) + campaigns.c_baseline(resolution, **options)
              + campaigns.baseline(resolution, **options))
     return [spec for spec in every if not fast or spec.case != "E" or spec.label in FAST_E_LABELS]
@@ -150,7 +150,9 @@ def verify_record(record, spec, fingerprint):
         for settings, key in ((model, scalar), (effective, name)):
             if key not in settings and name not in VERIFIED and name not in changed:
                 continue  # a default setting that the build predates
-            if not _same(settings.get(key), value):
+            # Named selections: the model record holds the native code, the effective record the name.
+            expected = NAMED_CODES[name].index(value) if settings is model and name in NAMED_CODES else value
+            if not _same(settings.get(key), expected):
                 raise ValueError(f"{spec.name}: effective {name} {settings.get(key)!r}, expected {value!r}")
     numerics = record.get("provenance", {}).get("turbulence_numerics")
     if spec.horizontal_gradient == "fixed_8m" and "span-8m" not in str(numerics):
@@ -161,6 +163,10 @@ def verify_record(record, spec, fingerprint):
         raise ValueError(f"{spec.name}: missing requested turbulence")
 
 
+# Named wind.Parameterizations selections and their native codes (parameterizations.py).
+from dtcc_qes import parameterizations as _p  # noqa: E402
+NAMED_CODES = dict(canyon_vortex=_p._CANYON_VORTEX, along_street_projection=_p._ALONG_STREET,
+                   canyon_search=_p._CANYON_SEARCH, along_street_profile=_p._ALONG_PROFILE, lee_cavity=_p._LEE_CAVITY)
 FLAGS = ("rooftop", "upwind_cavity", "street_canyon", "wake", "high_rise", "sidewall", "tall_buildings")
 
 
@@ -168,6 +174,8 @@ def _same(got, wanted) -> bool:
     """Equal value and kind: a bool never stands for a number, nor a number for a bool."""
     if type(wanted) is bool:
         return type(got) is bool and got == wanted
+    if type(wanted) is str:
+        return type(got) is str and got == wanted
     if type(got) not in (float, int):
         return False
     return got == wanted if type(wanted) is int else bool(np.isclose(got, wanted, rtol=0, atol=1e-7))
@@ -861,6 +869,8 @@ def main(argv=None):
     parser.add_argument("--horizontal-gradient", choices=("local", "fixed_8m"),
                         help=f"QES-Turb horizontal velocity gradient (default {PRODUCT_GRADIENT}, local with "
                              "--reference-model); use a separate --output-root")
+    parser.add_argument("--method", choices=runspec.METHODS, default="sor",
+                        help="wind.Solver method (default sor); use a separate --output-root")
     args = parser.parse_args(argv)
     chosen = {**({} if args.reference_model else PRODUCT), **dict(args.parameterization)}
     if args.horizontal_gradient is None:
@@ -874,11 +884,13 @@ def main(argv=None):
     RUNS = args.output_root / "runs"
     output = args.output_root / ("fast" if args.fast else "full")
     resolutions = FAST_RESOLUTIONS if args.fast else RESOLUTIONS
-    plan = {resolution: specs(resolution, args.fast, chosen, args.horizontal_gradient)
+    plan = {resolution: specs(resolution, args.fast, chosen, args.horizontal_gradient, args.method)
             for resolution in resolutions}
-    settings = " ".join(f"{name}={value:g}" if not isinstance(value, bool) else f"{name}={str(value).lower()}"
+    settings = " ".join(f"{name}={str(value).lower()}" if isinstance(value, bool)
+                        else f"{name}={value}" if isinstance(value, str) else f"{name}={value:g}"
                         for name, value in full_settings.items()) + " turbulence=on" + (
-        "" if args.horizontal_gradient == "local" else f" horizontal_gradient={args.horizontal_gradient}")
+        "" if args.horizontal_gradient == "local" else f" horizontal_gradient={args.horizontal_gradient}") + (
+        "" if args.method == "sor" else f" method={args.method}")
     if args.list:
         for resolution_specs in plan.values():
             for spec in resolution_specs:
