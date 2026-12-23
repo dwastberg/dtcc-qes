@@ -30,7 +30,6 @@ int main() try {
       try {
         const auto r=runner.solve({5,33,10},options,messages,&settings,[&] {return ++ticks>=trip ? 2. : 0.;});
         require(r.iterations>=1 && r.iterations<=3,"Partial sweep counted or initial output returned");
-        require(r.control->accuracy_status=="not_assessed","Bounded run claims accuracy acceptance");
         if(r.control->termination_reason=="time_limit") phases.insert(r.control->phase);
         else if(r.control->timings.native_total_seconds>1) output_overrun=true;
       } catch(const BudgetExhausted &e) {
@@ -56,7 +55,7 @@ int main() try {
   require(output_overrun,"Output overhead was included in the cooperative solve deadline");
   settings.mode="adaptive";bool rejected=false;
   try {runner.solve({5,33,10},options,messages,&settings);} catch(const std::exception &) {rejected=true;}
-  require(rejected,"Unvalidated adaptive controls accepted");
+  require(rejected,"Removed adaptive mode accepted");
   const auto retry=runner.solve({5,33,10},options,messages);
   require(retry.iterations==3 && !retry.control,"Failed controlled run poisoned the legacy retry");
   std::cout<<"Deadline phase boundaries, precedence, histories, output scope and trajectory checks passed\n";

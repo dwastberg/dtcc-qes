@@ -315,7 +315,7 @@ def test_fixed_8m_local_fields_equal_a_local_run_and_worker_count_is_bit_identic
 
 
 GiB = 1024 ** 3
-DEMO_CELLS = 570 * 570 * 105  # 1.53 GiB per worker at 48 B/cell
+DEMO_CELLS = 570 * 570 * 105  # 1.91 GiB per worker at 60 B/cell
 
 
 @pytest.mark.parametrize("memory, expected", [

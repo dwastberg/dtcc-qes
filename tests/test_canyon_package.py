@@ -49,7 +49,8 @@ def prepare(angle, parameterizations):
     resolution = PROVENANCE["resolution"]
     model = wind.prepare(city, profile, resolution=resolution, bounds=tuple(domain), terrain=domain[2],
                          footprints=wind.Footprints(fallback="tallest"), height_policy="allow_estimated",
-                         parameterizations=parameterizations, solver=wind.Solver(raise_on_failure=True))
+                         parameterizations=parameterizations,
+                         solver=wind.Solver(method="sor", raise_on_failure=True))  # the prototype references used SOR
     return model, profile
 
 

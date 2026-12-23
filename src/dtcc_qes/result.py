@@ -19,7 +19,7 @@ from ._validation import finite_float
 __all__ = ["WindResult", "WindSample", "WindPointSample", "SamplingSupport", "SolveDiagnostics",
            "ConvergenceError", "TurbulenceFields", "WakeFields", "MixingLengthField"]
 
-WIND_BASIS = ("execution", "legacy_converged", "assessment", "assessment_scope")
+WIND_BASIS = ("execution", "legacy_converged")
 """Solver qualification keys that turbulence output inherits from its mean wind."""
 
 
@@ -90,8 +90,7 @@ def _qualification(metadata, diagnostics):
     solver = metadata.get("solver") or {}
     spec, record = solver.get("spec", {}), solver.get("record")
     stop = solver.get("stop_estimate")
-    mode = "adaptive" if spec.get("policy") is not None else (
-        "bounded" if spec.get("max_solve_seconds") is not None else "legacy")
+    mode = "bounded" if spec.get("max_solve_seconds") is not None else "legacy"
     termination = record["termination_reason"] if record is not None else (
         stop["termination"] if stop is not None else
         "legacy_tolerance" if diagnostics.converged else "iteration_limit")
@@ -101,16 +100,13 @@ def _qualification(metadata, diagnostics):
     legacy_converged = diagnostics.converged if stop is None else bool(
         stop["termination"] == "exact_solution"
         or (diagnostics.iterations > 0 and np.isfinite(change) and change <= diagnostics.tolerance))
-    assessment = ("not_requested" if mode != "adaptive" else record["accuracy_status"])
-    reason = record.get("assessment_reason") if record is not None else None
     relaxation = solver.get("relaxation") if spec.get("relaxation") == "grid" else spec.get("relaxation")
-    method = record["method"] if record is not None else _qes._sor_method_id(relaxation or 0)
+    # Specs omit the method at its former default, SOR.
+    method = (record["method"] if record is not None else "mgcg" if spec.get("method") == "mgcg"
+              else _qes._sor_method_id(relaxation or 0))
     solver_view = dict(mode=mode, method=method,
         execution=termination if termination in ("iteration_limit", "time_limit") else "completed",
-        termination_reason=termination, legacy_converged=legacy_converged,
-        assessment=assessment, assessment_scope=record.get("assessment_scope") if record is not None else None,
-        assessment_reason=reason, exclusions=record.get("exclusions",[]) if record is not None else [],
-        pending_runtime_checks=[])
+        termination_reason=termination, legacy_converged=legacy_converged)
     if stop is not None:
         solver_view["stop_rule"] = stop["rule"]
     profile, turbulence = metadata.get("profile") or {}, metadata.get("turbulence")

@@ -24,15 +24,13 @@ from .vertical_grid import GridPreview, VerticalGrid
 from .footprints import Footprints
 from .parameterizations import Parameterizations
 from ._validation import integer
-from .solver_control import (Solver, MonitorSpec, Receptor, MassRegion, BudgetExhaustedError,
-                             NumericalFailureError, UnacceptedResultError)
+from .solver_control import Solver, MonitorSpec, Receptor, MassRegion, BudgetExhaustedError
 from .profiles import (LogProfile, MeasuredProfile, PowerLawProfile, UniformProfile,
                        PROFILE_TYPES, profile_from_dict, evaluate, _profile_record, _pedestrian_sampling)
 
 __all__ = ["run", "prepare", "PreparedWindModel", "preview_grid", "WindResult", "WindSample", "WindPointSample", "SamplingSupport", "GridPreview",
            "SolveDiagnostics", "ConvergenceError", "VerticalGrid", "Turbulence", "TurbulenceFields", "WakeFields", "MixingLengthField",
            "Solver", "MonitorSpec", "Receptor", "MassRegion", "BudgetExhaustedError",
-           "NumericalFailureError", "UnacceptedResultError",
            "LogProfile", "MeasuredProfile", "PowerLawProfile", "UniformProfile", "profile_from_dict", "evaluate", "Footprints",
            "Parameterizations", "check_geometry"]
 
@@ -87,7 +85,7 @@ def run(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformP
         ``turbulence=Turbulence(...)`` adds QES-Turb stresses, TKE and mixing
         lengths (algebraic screening, not validated for pedestrian gusts).
         ``parameterizations=Parameterizations(...)`` selects the empirical
-        building models; non-default values are outside ``pedestrian-v1``.
+        building models.
 
     Metadata
         Settings, provenance and nested timings are recorded in
@@ -100,8 +98,7 @@ def run(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformP
                                horizontal_padding, vertical_clearance, max_cells, terrain, height_policy,
                                vertical_grid, footprints, parameterizations)
     result = _solve_prepared(request.geometry, request.prepared, request.profile, solver,
-        vertical_grid=vertical_grid, turbulence_spec=request.turbulence, height_policy=height_policy,
-        _known_exclusions=request.exclusions)
+        vertical_grid=vertical_grid, turbulence_spec=request.turbulence, height_policy=height_policy)
     result.metadata["timings"]["city_preparation_seconds"] = request.city_seconds
     result.metadata["timings"]["public_call_seconds"] = time.perf_counter() - public_started
     return result
@@ -139,13 +136,12 @@ def prepare(city, profile: LogProfile | MeasuredProfile | PowerLawProfile | Unif
                                horizontal_padding, vertical_clearance, max_cells, terrain, height_policy,
                                vertical_grid, footprints, parameterizations)
     return _prepared_model(request.geometry, request.prepared, request.profile, solver, vertical_grid,
-                           request.turbulence, height_policy, started, request.city_seconds, request.exclusions)
+                           request.turbulence, height_policy, started, request.city_seconds)
 
 
 class _Request(NamedTuple):
     turbulence: Turbulence | None
     profile: LogProfile | MeasuredProfile | PowerLawProfile | UniformProfile
-    exclusions: list
     geometry: object
     prepared: object
     city_seconds: float
@@ -159,34 +155,13 @@ def _prepare_request(city, profile, speed, direction, solver, turbulence, resolu
     if not isinstance(solver, Solver):
         raise TypeError("solver must be Solver")
     profile_spec = _resolve_condition(speed, direction, profile)
-    exclusions = _check_and_warn(solver, profile_spec, turbulence_spec)
     grid = _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, max_cells,
                           vertical_grid=vertical_grid)
     city_started = time.perf_counter()
     geometry, prepared = _prepare_city(city, profile_spec, grid, terrain, height_policy,
         turbulence=turbulence_spec is not None, footprints=footprints, parameterizations=parameterizations)
-    return _Request(turbulence_spec, profile_spec, exclusions, geometry, prepared,
+    return _Request(turbulence_spec, profile_spec, geometry, prepared,
                     time.perf_counter() - city_started)
-
-
-def _check_and_warn(solver, profile, turbulence):
-    """Input exclusions for an adaptive solver, warned about once here."""
-    exclusions = _check_solver_inputs(solver, profile, turbulence)
-    if exclusions:
-        _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), turbulence)
-    return exclusions
-
-
-def _check_eligibility(prepared, geometry, solver, turbulence_spec, known_exclusions):
-    """Raise or warn on preflight exclusions; return the exclusions known afterwards."""
-    exclusions = _preflight_eligibility(prepared, geometry, solver, turbulence_spec)["exclusions"]
-    if not exclusions:
-        return known_exclusions
-    if solver.raise_on_failure:
-        raise UnacceptedResultError(None, None, exclusions=exclusions)
-    if not known_exclusions:
-        _warn_solver_outcome(str(UnacceptedResultError(None, None, exclusions=exclusions)), turbulence_spec)
-    return exclusions
 
 
 def _new_runner(prepared, turbulence_spec):
@@ -202,9 +177,8 @@ def _new_runner(prepared, turbulence_spec):
 
 
 def _prepared_model(geometry, prepared, profile_spec, solver, vertical_grid,
-                    turbulence_spec, height_policy, started, city_seconds, exclusions=()):
+                    turbulence_spec, height_policy, started, city_seconds):
     """Allocate reusable native storage after city/footprint preparation."""
-    _check_eligibility(prepared, geometry, solver, turbulence_spec, exclusions)
     native_started = time.perf_counter()
     runner = _new_runner(prepared, turbulence_spec)
     timings = dict(total_seconds=time.perf_counter() - started,
@@ -377,7 +351,6 @@ class PreparedWindModel:
                                 ("roughness_length", self._roughness_length)):
                 if getattr(profile_spec, name) != value:
                     raise ValueError(f"{name} must match the prepared model; call wind.prepare for new settings")
-            exclusions = _check_and_warn(solver, profile_spec, self._turbulence)
             condition_started = time.perf_counter()
             domain = dict(self._prepared.domain)
             domain["vertical_grid"] = dict(self._prepared.domain["vertical_grid"])
@@ -386,7 +359,7 @@ class PreparedWindModel:
             condition_seconds = time.perf_counter() - condition_started
             result = _solve_prepared(self._geometry, prepared, profile_spec, solver,
                 vertical_grid=self._vertical_grid, turbulence_spec=self._turbulence,
-                height_policy=self._height_policy, _known_exclusions=exclusions, _runner=self._runner)
+                height_policy=self._height_policy, _runner=self._runner)
             # Domain/profile metadata is per-condition; terrain, footprint and
             # source records also need ownership independent of the snapshot.
             static = self._materialize_static_metadata()
@@ -432,9 +405,6 @@ class PreparedWindModel:
             if getattr(profile_spec, name) != value:
                 raise ValueError(f"{name} must match the prepared model; call wind.prepare for new settings")
         warnings_out = []
-        exclusions = _check_solver_inputs(solver, profile_spec, self._turbulence)
-        if exclusions:
-            warnings_out.append((str(UnacceptedResultError(None, None, exclusions=exclusions)), self._turbulence))
         condition_started = time.perf_counter()
         domain = dict(self._prepared.domain)
         domain["vertical_grid"] = dict(self._prepared.domain["vertical_grid"])
@@ -445,7 +415,7 @@ class PreparedWindModel:
         result = _solve_prepared(
             self._geometry, prepared, profile_spec, solver,
             vertical_grid=self._vertical_grid, turbulence_spec=self._turbulence,
-            height_policy=self._height_policy, _known_exclusions=exclusions,
+            height_policy=self._height_policy,
             _runner=runner,
             _plane=(extract_layer, also_local_turbulence, num_threads),
             _local_turbulence_out=local_turb_out,
@@ -468,12 +438,11 @@ class PreparedWindModel:
 
 def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
                     turbulence_spec=None, height_policy="measured",
-                    _known_exclusions=(), _runner=None, _experiment=None,
+                    _runner=None, _experiment=None,
                     _plane=None, _local_turbulence_out=None, _warnings_out=None):
     """Solve a validated prepared domain and assemble the common result metadata."""
     runner = None
     try:
-        adaptive = solver.mode == "adaptive"
         if profile is None:
             raise ValueError("Solving requires a known inflow profile")
         profile_record = prepared.domain["profile"]
@@ -488,7 +457,6 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
         native_solver = _native_solver(solver)
         if _calm_stop(solver, profile_record):
             native_solver.stop_rule = "multiplier_change"
-        _known_exclusions = _check_eligibility(prepared, geometry, solver, turbulence_spec, _known_exclusions)
         runner = _new_runner(prepared, turbulence_spec) if _runner is None else _runner
         if _experiment is None:
             control_options = {} if solver.mode == "legacy" else {"control":solver._native(prepared.origin, geometry.crs)}
@@ -509,20 +477,17 @@ def _solve_prepared(geometry, prepared, profile, solver, *, vertical_grid=None,
     diagnostics = SolveDiagnostics(**native["diagnostics"])
     record = native.get("control")
     failure = None
-    if adaptive and not record["accepted"]:
-        failure = UnacceptedResultError(diagnostics, record)
-    elif not adaptive and solver.stop != "fixed" and not diagnostics.converged:
+    if solver.stop != "fixed" and not diagnostics.converged:
         # Fixed work is the requested outcome; a bounded deadline still warns below.
         failure = ConvergenceError(diagnostics, record, native.get("stop_estimate"))
     if failure is not None:
         if solver.raise_on_failure:
             raise failure
-        if not _known_exclusions:
-            if _warnings_out is not None:
-                _warnings_out.append((str(failure), turbulence_spec))
-            else:
-                _warn_solver_outcome(str(failure), turbulence_spec)
-    elif record is not None and record["termination_reason"] == "time_limit" and not _known_exclusions:
+        if _warnings_out is not None:
+            _warnings_out.append((str(failure), turbulence_spec))
+        else:
+            _warn_solver_outcome(str(failure), turbulence_spec)
+    elif record is not None and record["termination_reason"] == "time_limit":
         msg = f"Wind solve reached time_limit after {diagnostics.iterations} iterations"
         if _warnings_out is not None:
             _warnings_out.append((msg, turbulence_spec))
@@ -544,7 +509,7 @@ def preview_grid(city, profile: LogProfile | MeasuredProfile | PowerLawProfile |
                  terrain: Literal["flat"] | float | None = None,
                  height_policy: Literal["measured", "allow_estimated"] = "measured",
                  vertical_grid: VerticalGrid | None = None, turbulence: Turbulence | None = None,
-                 footprints: Footprints | None = None, solver: Solver | None = None,
+                 footprints: Footprints | None = None,
                  parameterizations: Parameterizations = Parameterizations()) -> GridPreview:
     """Inspect a uniform, explicit or automatic grid without QES wind arrays.
 
@@ -564,18 +529,10 @@ def preview_grid(city, profile: LogProfile | MeasuredProfile | PowerLawProfile |
     explicit bounds/faces are checked. Growth and any required regeneration
     are recorded in ``domain['turbulence']``.
 
-    ``parameterizations`` does not change the grid; with an adaptive solver,
-    non-default settings appear in the eligibility exclusions.
+    ``parameterizations`` does not change the grid.
     """
-    if solver is not None and not isinstance(solver,Solver):
-        raise TypeError("solver must be Solver or None")
     turbulence_spec = _resolve_turbulence(turbulence)
     profile_spec = _resolve_condition(speed, direction, profile, allow_unknown=True)
-    if solver is not None and solver.mode == "adaptive":
-        if profile_spec is None:
-            raise ValueError("Adaptive eligibility requires an explicit profile or speed/direction; grid-only preview remains available without solver")
-        if profile_spec.reference["speed"] == 0:
-            raise ValueError("Adaptive pedestrian acceptance is unavailable for calm wind")
     grid = _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, max_cells,
                           vertical_grid=vertical_grid)
     geometry, prepared = _prepare_city(city, profile_spec, grid, terrain, height_policy,
@@ -587,8 +544,7 @@ def preview_grid(city, profile: LogProfile | MeasuredProfile | PowerLawProfile |
     solver_dz = (np.full(nz, spacing, dtype=np.float32) if prepared.dz_layers is None
                  else prepared.dz_layers.astype(np.float32))
     return GridPreview(uniform_centres(nx, spacing), uniform_centres(ny, spacing), cell_centres(faces), faces, solver_dz,
-                       prepared.origin, geometry.crs, prepared.resolution, prepared.domain, prepared.terrain,
-                       None if solver is None else _preflight_eligibility(prepared,geometry,solver,turbulence_spec))
+                       prepared.origin, geometry.crs, prepared.resolution, prepared.domain, prepared.terrain)
 
 
 def _prepare_city(city, profile, grid, terrain, height_policy, *, turbulence=False, footprints=None,
@@ -733,19 +689,6 @@ def _validate_grid(resolution, bounds, horizontal_padding, vertical_clearance, m
     return dict(**values, bounds=bounds, max_cells=max_cells, vertical_grid=vertical_grid)
 
 
-def _check_solver_inputs(solver, profile, turbulence):
-    """Input-only scope checks; native code remains authoritative at runtime."""
-    if solver.mode != "adaptive":
-        return []
-    if profile.reference["speed"] == 0:
-        raise ValueError("Adaptive pedestrian acceptance is unavailable for calm wind")
-    kind = _qes.ProfileKind.log if isinstance(profile,LogProfile) else _qes.ProfileKind.layer_table
-    exclusions = _qes._pedestrian_input_exclusions(kind,_native_solver(solver),turbulence is not None)
-    if exclusions and solver.raise_on_failure:
-        raise UnacceptedResultError(None, None, exclusions=exclusions)
-    return exclusions
-
-
 def _warn_solver_outcome(message, turbulence):
     if turbulence is not None:
         message += "; requested turbulence is screening output based on this mean wind"
@@ -775,17 +718,6 @@ def _native_turbulence(turbulence):
     settings.mixing_length_bound = turbulence.mixing_length_bound or 0.0
     settings.inflow_tke_heights, settings.inflow_tke_values = turbulence._native_table()
     return settings
-
-
-def _preflight_eligibility(prepared,geometry,solver,turbulence):
-    view=dict(mode=solver.mode,policy=solver.policy,exclusions=[],pending_runtime_checks=[])
-    if solver.mode!="adaptive":
-        return view
-    view.update(_qes._pedestrian_preflight(prepared.grid,prepared.model,
-        _native_condition(prepared.domain["profile"]),_native_solver(solver),
-        solver._native(prepared.origin,geometry.crs),**prepared.arrays,
-        dz_layers=prepared.dz_layers,turbulence=_native_turbulence(turbulence)))
-    return view
 
 
 # Imported last: geometry imports this module lazily. No geometry work is done by run/preview_grid.

@@ -68,7 +68,6 @@ def generate(names, output=None, reference_dir=None, check=False):
                             case_definition=asdict(spec), grid_relaxation=False,
                             stop_rule="multiplier_change",
                             native_identity=_qes.solver_policy_revision,
-                            solver_policy_build_supported=_qes.solver_policy_build_supported,
                             qes_origin_revision=_qes.qes_revision,
                             revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                             sources=sources, executable_sha256=hashlib.sha256(Path(_qes.__file__).read_bytes()).hexdigest(),

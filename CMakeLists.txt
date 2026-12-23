@@ -110,12 +110,11 @@ if(DTCC_QES_ENABLE_LTO AND NOT DTCC_QES_ENABLE_SANITIZERS)
 endif()
 message(STATUS "dtcc-qes LTO: ${DTCC_QES_LTO_ACTIVE} (requested ${DTCC_QES_ENABLE_LTO})")
 
-# A policy is qualified against its implementation AND arithmetic build. Keep
-# the expected identity in a separate, excluded header to avoid a hash cycle.
+# Native identity (solver_policy_revision): a hash of the native sources and the
+# arithmetic build, recorded by results, baselines and benchmarks.
 file(GLOB_RECURSE DTCC_QES_POLICY_INPUTS CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/qes_core/*.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/qes_core/*.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/*.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/*.cpp")
-list(FILTER DTCC_QES_POLICY_INPUTS EXCLUDE REGEX "/pedestrian_qualification\\.h$")
 list(APPEND DTCC_QES_POLICY_INPUTS "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/qes_core/CMakeLists.txt")
 list(SORT DTCC_QES_POLICY_INPUTS)
@@ -321,10 +320,6 @@ if(DTCC_QES_BUILD_TESTS)
   target_link_libraries(check_solver_control PRIVATE dtcc_qes_internal)
   add_test(NAME solver_control COMMAND check_solver_control)
   set_tests_properties(solver_control PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_DYNAMIC=FALSE")
-  add_executable(check_pedestrian_policy tests/native/check_pedestrian_policy.cpp $<TARGET_OBJECTS:qesbridge>)
-  target_link_libraries(check_pedestrian_policy PRIVATE dtcc_qes_internal)
-  add_test(NAME pedestrian_policy COMMAND check_pedestrian_policy)
-  set_tests_properties(pedestrian_policy PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_DYNAMIC=FALSE")
   set_tests_properties(solver_phases PROPERTIES TIMEOUT 60)
   if(ENABLE_OPENMP)
     set_tests_properties(native_success native_failures native_nonconvergence

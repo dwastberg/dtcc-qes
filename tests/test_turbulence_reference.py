@@ -20,7 +20,7 @@ def test_physics_reference_provenance(backend, spec):
     assert metadata["baseline"] == "audited-physics"
     assert metadata["generator"] == "embedded WindRunner"
     assert metadata["case_definition"] == json.loads(json.dumps(asdict(spec)))
-    assert not metadata["solver_policy_build_supported"]
+    assert not metadata.get("solver_policy_build_supported")  # archives from before pedestrian-v1's removal
     assert not metadata["grid_relaxation"]
     assert metadata["stop_rule"] == "multiplier_change"
     assert metadata["toolchain"]["openmp_enabled"] == (backend == "openmp")

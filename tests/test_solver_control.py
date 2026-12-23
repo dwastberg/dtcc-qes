@@ -33,7 +33,7 @@ def test_controlled_completed_work_matches_legacy_and_owns_history(precision, st
     np.testing.assert_array_equal(actual["cell_flags"], expected["cell_flags"])
     assert actual["diagnostics"] == expected["diagnostics"]
     record = actual["control"]
-    assert record["termination_reason"] == "iteration_limit" and record["accuracy_status"] == "not_assessed"
+    assert record["termination_reason"] == "iteration_limit" and record["mode"] == "bounded"
     assert record["iterations"] == 8 and len(record["checkpoint_history"]) == 4
     assert record["history_truncated"] and record["checkpoint_count"] == 9
     assert [h["iteration"] for h in record["checkpoint_history"]] == [5, 6, 7, 8]
@@ -54,7 +54,7 @@ def test_zero_work_budget_error_and_same_runner_retry():
         runner.solve(c, opts, control=replace(settings(), max_solve_seconds=1e-12)._native((0, 0, 0), None))
     record = caught.value.record
     assert record["iterations"] == 0 and record["termination_reason"] == "time_limit"
-    assert record["accuracy_status"] == "not_assessed" and record["phase"] == "mutex_wait"
+    assert record["phase"] == "mutex_wait"
     assert record["timings"]["mutex_wait_seconds"] > 0
     json.dumps(record, allow_nan=False)
     assert runner.solve(c, opts)["diagnostics"]["iterations"] == 3
@@ -105,7 +105,7 @@ def test_dataset_control_identity_and_health(fetched, source_city):
     args = QESWindArgs(**request(solver=replace(c, max_iterations=2, tolerance=1e-4).to_dict()))
     assert args.wind_options()["solver"] == replace(c, tolerance=1e-4, max_iterations=2)
     result = datasets.qes_wind(**request(solver=replace(c, max_iterations=2, tolerance=1e-4).to_dict()))
-    assert result.dataset_context.health["solver"]["record"]["accuracy_status"] == "not_assessed"
+    assert result.dataset_context.health["solver"]["record"]["mode"] == "bounded"
     assert not result.dataset_context.health["execution_deterministic"]
     dumped = result.dataset_context.model_dump(mode="json")
     assert "max_solve_seconds" in json.dumps(dumped, allow_nan=False)
@@ -120,7 +120,7 @@ def run(i):
     control=wind.Solver(max_solve_seconds=1e-12 if i==0 else 5, monitor=wind.MonitorSpec((0,24,0,20)), stop="multiplier_change")
     try:
         r=wind.run(City(), bounds=(0,0,0,24,20,12), solver=control, speed=5, direction=270)
-        assert r.solver["record"]['accuracy_status']=='not_assessed'
+        assert r.solver["record"]['mode']=='bounded'
         return r.diagnostics.iterations
     except wind.BudgetExhaustedError as e:
         assert e.record['iterations']==0
@@ -131,3 +131,20 @@ assert result==[0,1,1,1],result
 '''
     subprocess.run([sys.executable, "-c", script], check=True, timeout=20, capture_output=True,
                    env=os.environ | {"OMP_NUM_THREADS":"2", "OMP_DYNAMIC":"FALSE"})
+
+
+def test_threads_budget_errors_and_owned_outputs_do_not_deadlock():
+    script=r'''
+from concurrent.futures import ThreadPoolExecutor
+from dtcc_qes import wind
+from dtcc_core.model import City
+c=wind.Solver(max_solve_seconds=1e-12, monitor=wind.MonitorSpec((0,24,0,24)))
+def f(i):
+    try:wind.run(City(), bounds=(0,0,0,24,24,16), solver=c, speed=5, direction=270)
+    except wind.BudgetExhaustedError as e:
+        assert e.record['termination_reason']=='time_limit';return
+    raise AssertionError('No zero-work error')
+with ThreadPoolExecutor(2) as p:list(p.map(f,range(4)))
+'''
+    subprocess.run([sys.executable,'-c',script],capture_output=True,text=True,check=True,timeout=20,
+                   env=os.environ|{'OMP_NUM_THREADS':'2','OMP_DYNAMIC':'FALSE'})

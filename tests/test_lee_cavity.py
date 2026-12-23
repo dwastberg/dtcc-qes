@@ -33,7 +33,7 @@ def trace(city, bounds, parameterizations, cells, stage="wake", profile=None, **
     try:
         prepared = model._prepared
         condition = wind._native_condition(prepared.domain["profile"])
-        options = wind._native_solver(wind.Solver(max_iterations=1))
+        options = wind._native_solver(wind.Solver(method="sor", max_iterations=1))  # trace control runs SOR only
         monitor = wind.MonitorSpec(region=(float(bounds[0]), float(bounds[3]), float(bounds[1]), float(bounds[4])),
                                    heights=(), frame="world", history_limit=4,
                                    receptors=(wind.Receptor("p", bounds[0] + 5.0, bounds[1] + 5.0, 2.0, required=False),))

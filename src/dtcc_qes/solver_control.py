@@ -1,4 +1,4 @@
-"""Bounded execution and versioned, opt-in pedestrian numerical assessment."""
+"""Solver work and arithmetic, with optional bounded (time-budgeted, monitored) execution."""
 from dataclasses import asdict, dataclass
 import json
 from typing import Literal
@@ -7,8 +7,7 @@ import numpy as np
 
 from ._validation import real as _number, integer as _integer, versioned_mapping
 
-__all__ = ["Solver", "MonitorSpec", "Receptor", "MassRegion", "BudgetExhaustedError", "NumericalFailureError",
-           "UnacceptedResultError"]
+__all__ = ["Solver", "MonitorSpec", "Receptor", "MassRegion", "BudgetExhaustedError"]
 
 
 @dataclass(frozen=True)
@@ -126,17 +125,18 @@ def _left_out(value):
 
 @dataclass(frozen=True)
 class Solver:
-    """Immutable solver work, arithmetic and optional assessment specification.
+    """Immutable solver work and arithmetic, with optional bounded execution.
 
-    A budget and monitor together select bounded execution. Adding pedestrian-v1
-    requests adaptive numerical assessment on its frozen scope. The cooperative
-    budget covers the native solve, including mutex wait and monitoring; city
-    preparation and output/turbulence calculation have separate timing scopes.
+    ``method`` is ``"mgcg"`` (multigrid-preconditioned conjugate gradients, the
+    default) or ``"sor"`` (red-black successive over-relaxation). A budget and
+    monitor together select bounded execution, which runs SOR only; there, and
+    with an explicit ``relaxation``, a left-out method resolves to ``"sor"``. The cooperative budget covers the native
+    solve, including mutex wait and monitoring; city preparation and
+    output/turbulence calculation have separate timing scopes.
 
-    Legacy and bounded solves stop by default when the estimated remaining
-    face-velocity error is at most ``velocity_tolerance`` (1e-3) times the
-    reference speed, with a grid-dependent SOR factor and a cap of 20,000
-    sweeps. ``stop`` chooses the rule: ``"velocity"`` (the default), ``"multiplier_change"`` (the former default: ``tolerance`` on
+    Solves stop by default when the estimated remaining face-velocity error is
+    at most ``velocity_tolerance`` (1e-3) times the reference speed, with a cap
+    of 20,000 iterations (SOR: with a grid-dependent factor). ``stop`` chooses the rule: ``"velocity"`` (the default), ``"multiplier_change"`` (the former default: ``tolerance`` on
     the Lagrange multiplier change) or ``"fixed"`` (exactly ``max_iterations``
     sweeps, recording the estimate; ``method="mgcg"`` ends earlier on an exact
     solution or at the arithmetic floor, see docs/solver-control.md). ``relaxation`` is a number, None (1.78) or
@@ -148,11 +148,10 @@ class Solver:
     This reports ``precision_floor`` with ``floor_trigger="stagnation"``; the
     raw error estimate is retained even when it exceeds the requested tolerance.
 
-    Settings left out depend on the rule: ``"velocity"`` uses ``"grid"`` and
-    20,000 sweeps; the other rules and the pedestrian-v1 policy use 1.78 and
-    1,000 sweeps, so ``Solver(stop="multiplier_change")`` is the former default
-    exactly. The policy fixes its own factor and sweeps and rejects other rules
-    and factors. A calm condition has no velocity scale: a ``"velocity"`` solve
+    Settings left out depend on the rule: ``"velocity"`` uses ``"grid"`` (SOR)
+    and 20,000 sweeps; the other rules use 1.78 and 1,000 sweeps, so
+    ``Solver(method="sor", stop="multiplier_change")`` is the former default
+    exactly. A calm condition has no velocity scale: a ``"velocity"`` solve
     of one ends on the multiplier rule (``result.solver["calm_stop"]``).
     ``to_dict`` omits the rule options at their former defaults, and
     ``from_dict`` reads missing ones as those, so stored specs keep their meaning.
@@ -162,33 +161,37 @@ class Solver:
     precision: Literal["float32", "float64"] = "float32"
     max_solve_seconds: float | None = None
     monitor: MonitorSpec | None = None
-    policy: Literal["pedestrian-v1"] | None = None
     checkpoint_interval: int = 25
     residual_interval: int = 0
     raise_on_failure: bool = False
     relaxation: float | Literal["grid"] | None = _RULE_DEFAULT
     stop: Literal["multiplier_change", "velocity", "fixed"] = _RULE_DEFAULT
     velocity_tolerance: float = 1e-3
-    method: Literal["sor", "mgcg"] = "sor"
+    method: Literal["sor", "mgcg"] = _RULE_DEFAULT
 
-    # The rule options before stage 2. to_dict omits them at these values, from_dict
-    # fills them in when missing, and the policy accepts only these.
+    # The rule options before stage 2. to_dict omits them at these values and from_dict
+    # fills them in when missing, so stored specs keep their meaning.
     _OPTIONAL_DEFAULTS = dict(relaxation=None, stop="multiplier_change", velocity_tolerance=1e-3, method="sor")
 
     def _resolve_rule_defaults(self):
-        """Fill the settings left out: the velocity rule outside the policy (D4, D6, D7).
+        """Fill the settings left out: MGCG and the velocity rule (D4, D6, D7).
 
         Filled values are marked, so that ``dataclasses.replace`` (which passes
         every current value back) resolves them again for the new settings, e.g.
-        when a policy is added. A left-out relaxation resolved to None is not
-        marked; None is also the policy's only accepted value.
+        when a budget is added. A left-out relaxation resolved to None is not
+        marked; MGCG has no relaxation factor, so it resolves to None.
         """
+        if _left_out(self.method):
+            # Bounded control runs SOR only, and a relaxation factor is an SOR setting.
+            bounded = self.max_solve_seconds is not None or self.monitor is not None
+            relaxed = not _left_out(self.relaxation) and self.relaxation is not None
+            object.__setattr__(self, "method", _ResolvedStr("sor" if bounded or relaxed else "mgcg"))
         if _left_out(self.stop):
-            object.__setattr__(self, "stop", _ResolvedStr("multiplier_change" if self.policy is not None
-                                                          else "velocity"))
+            object.__setattr__(self, "stop", _ResolvedStr("velocity"))
         velocity = self.stop == "velocity"
         if _left_out(self.relaxation):
-            object.__setattr__(self, "relaxation", _ResolvedStr("grid") if velocity else None)
+            grid = velocity and self.method == "sor"
+            object.__setattr__(self, "relaxation", _ResolvedStr("grid") if grid else None)
         if _left_out(self.max_iterations):
             object.__setattr__(self, "max_iterations", _ResolvedInt(20000 if velocity else 1000))
 
@@ -198,6 +201,8 @@ class Solver:
             raise ValueError("precision must be 'float32' or 'float64'")
         if not isinstance(self.method, str) or self.method not in ("sor", "mgcg"):
             raise ValueError("method must be 'sor' or 'mgcg'")
+        if self.method == "mgcg" and self.relaxation is not None:
+            raise ValueError("relaxation is an SOR setting; omit it with method='mgcg'")
         if self.relaxation is not None and not (isinstance(self.relaxation, str) and self.relaxation == "grid"):
             if isinstance(self.relaxation, str):
                 raise ValueError("relaxation must be a number, 'grid' or None")
@@ -209,10 +214,6 @@ class Solver:
             raise ValueError("stop must be 'multiplier_change', 'velocity' or 'fixed'")
         object.__setattr__(self, "velocity_tolerance",
                            _number(self.velocity_tolerance, "velocity_tolerance", positive=True))
-        if self.policy is not None:
-            changed = [name for name, default in self._OPTIONAL_DEFAULTS.items() if getattr(self, name) != default]
-            if changed:
-                raise ValueError(f"{', '.join(changed)} is fixed by the pedestrian-v1 policy; omit it")
         tolerance = _number(self.tolerance, "tolerance", positive=True)
         limits = np.finfo(self.precision)
         if not float(limits.eps) <= tolerance <= float(limits.max):
@@ -223,31 +224,25 @@ class Solver:
                            if isinstance(self.max_iterations, _ResolvedInt) else iterations)
         if not isinstance(self.raise_on_failure, bool):
             raise ValueError("raise_on_failure must be boolean")
-        if self.policy is not None and (not isinstance(self.policy, str) or self.policy != "pedestrian-v1"):
-            raise ValueError("Unknown policy; expected pedestrian-v1 or None")
         for name in ("checkpoint_interval", "residual_interval"):
             object.__setattr__(self, name, _integer(getattr(self, name), name,
                 minimum=0 if name == "residual_interval" else 1))
-        if self.max_solve_seconds is None and self.monitor is None and self.policy is None:
+        if self.max_solve_seconds is None and self.monitor is None:
             if self.checkpoint_interval != 25 or self.residual_interval != 0:
                 raise ValueError("Legacy solver requires checkpoint_interval=25 and residual_interval=0")
             return
         if self.method != "sor":
-            raise ValueError("method='mgcg' is supported only without bounded/adaptive monitor control")
+            raise ValueError("method='mgcg' is supported only without bounded monitor control")
         if self.max_solve_seconds is None or self.monitor is None:
-            raise ValueError("Bounded/adaptive solver requires both max_solve_seconds and monitor")
+            raise ValueError("Bounded solver requires both max_solve_seconds and monitor")
         object.__setattr__(self, "max_solve_seconds",
                            _number(self.max_solve_seconds, "max_solve_seconds", positive=True))
         if not isinstance(self.monitor, MonitorSpec):
             raise TypeError("monitor must be MonitorSpec")
-        if self.policy is not None and (self.checkpoint_interval != 25 or self.monitor.history_limit < 5):
-            raise ValueError("pedestrian-v1 requires cadence 25 and history_limit >= 5")
 
     @property
     def mode(self):
-        if self.max_solve_seconds is None:
-            return "legacy"
-        return "adaptive" if self.policy is not None else "bounded"
+        return "legacy" if self.max_solve_seconds is None else "bounded"
 
     def to_dict(self):
         fields = asdict(self)
@@ -259,6 +254,8 @@ class Solver:
     @classmethod
     def from_dict(cls, payload):
         value = versioned_mapping(payload, "solver")
+        if value.pop("policy", None) is not None:
+            raise ValueError("The pedestrian-v1 policy was removed; adaptive solver settings can no longer be read")
         try:
             if value.get("monitor") is not None:
                 monitor = dict(value.pop("monitor"))
@@ -278,7 +275,7 @@ class Solver:
         monitor.update(origin=tuple(origin), crs=crs or "")
         for name in ("receptors", "mass_regions"):
             monitor[name] = list(monitor[name])
-        return dict(mode=self.mode, policy=self.policy, max_solve_seconds=self.max_solve_seconds,
+        return dict(mode=self.mode, max_solve_seconds=self.max_solve_seconds,
                     checkpoint_interval=self.checkpoint_interval, residual_interval=self.residual_interval,
                     monitor=monitor)
 
@@ -288,25 +285,3 @@ class BudgetExhaustedError(RuntimeError):
     def __init__(self, record):
         self.record = record
         super().__init__(f"Wind solve budget exhausted before any complete sweep ({record['phase']})")
-
-
-class NumericalFailureError(RuntimeError):
-    """Adaptive numerical execution failed; no finite output is fabricated."""
-    def __init__(self, record):
-        self.record = record
-        super().__init__(f"Wind numerical failure: {record['assessment_reason']}")
-
-
-class UnacceptedResultError(RuntimeError):
-    """An adaptive result did not qualify its explicitly requested output scope."""
-    def __init__(self, diagnostics, record, *, exclusions=()):
-        self.diagnostics = diagnostics
-        self.record = record
-        self.exclusions = tuple(exclusions)
-        if record is None:
-            message = ("Wind result excluded from pedestrian-v1 before preparation: "
-                       + ", ".join(self.exclusions) + "; remaining checks run during the solve")
-        else:
-            message = (f"Wind result unaccepted by {record['policy']}: "
-                       f"{record['assessment_reason']} (termination: {record['termination_reason']})")
-        super().__init__(message)

@@ -78,7 +78,7 @@ class _SolverPayload(TypedDict):
     precision: NotRequired[Literal["float32", "float64"]]
     max_solve_seconds: NotRequired[float | None]
     monitor: NotRequired[dict | None]
-    policy: NotRequired[Literal["pedestrian-v1"] | None]
+    policy: NotRequired[None]  # pedestrian-v1 was removed; stored requests carry null
     checkpoint_interval: NotRequired[int]
     residual_interval: NotRequired[int]
     raise_on_failure: NotRequired[bool]
@@ -121,7 +121,7 @@ class QESWindArgs(DatasetBaseArgs):
         description="Versioned Solver specification; shared defaults selected by the pedestrian accuracy/latency study.")
     turbulence: _TurbulencePayload | None = Argument(None,description="Optional algebraic mixing-length turbulence; unvalidated gust screening.")
     turbulence_numerics_version: str | None = Argument(None,description="Bound turbulence arithmetic identity for cache provenance.")
-    solver_policy_revision: str | None = Argument(None, description="Automatically bound native policy/arithmetic identity for cache provenance.")
+    solver_policy_revision: None = Argument(None, description="Unused since pedestrian-v1 was removed; kept so stored requests still load.")
     product: Literal["field", "slice"] = "field"
     slice_axis: Literal["x", "y", "z"] = "z"
     slice_sampling: Literal["nearest", "linear"] = Argument(
@@ -169,14 +169,6 @@ class QESWindArgs(DatasetBaseArgs):
             self.turbulence_numerics_version = turbulence.numerics_version
         elif self.turbulence_numerics_version is not None:
             raise ValueError("turbulence_numerics_version requires turbulence")
-        if solver.mode == "adaptive":
-            actual_revision = wind._qes.solver_policy_revision
-            if self.solver_policy_revision not in (None, actual_revision):
-                raise ValueError("Solver policy implementation changed; re-create the request for this build")
-            self.solver_policy_revision = actual_revision
-        elif self.solver_policy_revision is not None:
-            raise ValueError("solver_policy_revision requires adaptive solver")
-        wind._check_solver_inputs(solver, profile, turbulence)
         return self
 
     def vertical_grid_spec(self):
@@ -258,7 +250,6 @@ class QESWindDataset(SolvedDataset):
         profile = wind._resolve_condition(options.get("speed"), options.get("direction"), options.get("profile"))
         solver = options["solver"]
         turbulence = options["turbulence"]
-        exclusions = wind._check_and_warn(solver, profile, turbulence)
         source_city = fetch_city(xy_bounds(args.bounds), args.source, args.strict_live, args.smallest_building_size)
         upstream = source_city.dataset_context
         preparation_started = time.perf_counter()
@@ -272,8 +263,7 @@ class QESWindDataset(SolvedDataset):
         wind._prepare_profile(domain, profile)
         preparation_seconds = time.perf_counter()-preparation_started
         solved = wind._solve_prepared(geometry, domain, profile, solver,
-            vertical_grid=vertical_grid, height_policy="allow_estimated", turbulence_spec=turbulence,
-            _known_exclusions=exclusions)
+            vertical_grid=vertical_grid, height_policy="allow_estimated", turbulence_spec=turbulence)
         solved.metadata["timings"]["city_preparation_seconds"] = preparation_seconds
         preparation["footprints"] = deepcopy(solved.metadata["footprints"])
         preparation["dtcc_core"] = deepcopy(solved.metadata["versions"]["dtcc_core"])
@@ -299,15 +289,7 @@ class QESWindDataset(SolvedDataset):
         if solved.solver["record"] is not None:
             context.health["solver"] = deepcopy(solved.solver)
             context.health["execution_deterministic"] = False
-            if outcome["mode"] == "adaptive":
-                context.health["numerically_accepted"] = outcome["assessment"] == "accepted"
-                context.health["numerical_assessment_scope"] = outcome["assessment_scope"]
-                if outcome["assessment"] == "accepted":
-                    context.warnings.append("Numerical acceptance covers only the declared pedestrian ROI/receptors; full-volume and physical/model accuracy remain unassessed.")
-                else:
-                    context.warnings.append(f"QES pedestrian output is {outcome['assessment']}: {outcome['assessment_reason']}.")
-            else:
-                context.warnings.append("Time-budgeted QES output records actual completed work; accuracy is not assessed.")
+            context.warnings.append("Time-budgeted QES output records actual completed work; accuracy is not assessed.")
         context.health["automatic_grid_experimental"] = args.vertical_grid == "auto"
         counts = solved.metadata["footprints"]["counts"]
         context.health["footprint_fallbacks"] = counts["fallbacks"]
@@ -326,7 +308,7 @@ class QESWindDataset(SolvedDataset):
             valid = obj.field("valid").values
             context.health["valid_samples"] = int(np.count_nonzero(valid))
             context.health["invalid_samples"] = int(valid.size - np.count_nonzero(valid))
-        if not outcome["legacy_converged"] and outcome["mode"] != "adaptive":
+        if outcome["execution"] != "completed":
             context.warnings.append("QES solver did not converge; inspect the recorded diagnostics.")
         if qualification["turbulence"] is not None:
             context.warnings.append("QES-Turb fields are algebraic screening output based on this mean wind; pedestrian gusts remain unvalidated.")

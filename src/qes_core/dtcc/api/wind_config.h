@@ -55,8 +55,7 @@ struct SolverOptions {
   double tolerance = 1e-5;
   int max_iterations = 500;
   std::string precision = "float32";
-  // SOR relaxation for legacy and bounded solves. Zero keeps each mode's frozen
-  // choice (1.78; 1.90 when adaptive); adaptive control rejects any other value.
+  // SOR relaxation for legacy and bounded solves. Zero keeps the frozen default, 1.78.
   double relaxation = 0;
   // Legacy and bounded solves: resolve the relaxation from the domain with
   // grid_relaxation (policy_types.h). Requires relaxation == 0.
@@ -64,7 +63,7 @@ struct SolverOptions {
   // "multiplier_change" (the legacy tolerance), "velocity" (stop when the
   // remaining-velocity-error estimate is at most velocity_tolerance, a fraction
   // of the reference speed) or "fixed" (exactly max_iterations sweeps, with the
-  // estimate recorded). Adaptive control accepts only "multiplier_change".
+  // estimate recorded).
   std::string stop_rule = "multiplier_change";
   double velocity_tolerance = 1e-3;
   // "sor" (default Red/Black SOR) or "mgcg" (geometric multigrid-preconditioned CG).

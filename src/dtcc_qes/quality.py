@@ -54,7 +54,7 @@ class QualityReport:
         sampling = ('; sampling not supplied' if sample is None else
                     f"; samples {sample['valid']}/{sample['requested']} valid")
         return (f"Solver {solver['execution']} ({solver['termination_reason']}); "
-                f"assessment {solver['assessment']}" + sampling +
+                f"method {solver['method']}" + sampling +
                 '; numerical evidence does not establish physical accuracy')
 
 

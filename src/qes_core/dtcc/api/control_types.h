@@ -8,7 +8,6 @@
 namespace dtcc_qes {
 struct SolverControl {
   std::string mode = "bounded";
-  std::string policy; // Explicit version required for adaptive mode.
   double max_solve_seconds = 0;
   int checkpoint_interval = 25;
   int residual_interval = 0; // Zero disables; otherwise collect on these sweeps.
@@ -26,13 +25,7 @@ struct ControlTimings {
   double solve_seconds = 0, native_total_seconds = 0, deadline_overshoot_seconds = 0;
 };
 struct ControlRecord {
-  std::string mode = "bounded", termination_reason, accuracy_status = "not_assessed", phase;
-  std::string policy, method, policy_revision, assessment_scope, assessment_reason;
-  std::vector<std::string> exclusions;
-  bool accepted = false;
-  std::optional<PolicyEvidence> assessment;
-  std::vector<PolicyEvidence> assessment_history;
-  std::size_t assessment_count = 0;
+  std::string mode = "bounded", termination_reason, phase, method;
   SolverControl requested;
   MonitorSpec effective_monitor;
   ControlTimings timings;
@@ -47,11 +40,5 @@ public:
   ControlRecord record;
   explicit BudgetExhausted(ControlRecord value)
     : std::runtime_error("Native solve budget exhausted before any complete sweep"), record(std::move(value)) {}
-};
-class NumericalFailure : public std::runtime_error {
-public:
-  ControlRecord record;
-  NumericalFailure(ControlRecord value,const std::string &message)
-    : std::runtime_error(message),record(std::move(value)) {}
 };
 }
