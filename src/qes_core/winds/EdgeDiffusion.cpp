@@ -25,6 +25,42 @@ struct Faces
   std::array<std::vector<float>, 4> reach;
 };
 
+// Whether a box of a w x h grid holds any marked entry, in constant time (a summed-area table).
+class BoxAny
+{
+public:
+  template <class Marked> void build(int width, int height, Marked marked)
+  {
+    w = width, h = height;
+    const std::size_t stride = std::size_t(w) + 1;
+    sum.assign(stride * (h + 1), 0);
+#pragma omp parallel for schedule(static)
+    for (int j = 0; j < h; ++j) {
+      int *row = &sum[(j + 1) * stride];
+      int run = 0;
+      for (int i = 0; i < w; ++i) row[i + 1] = run += marked(i, j) ? 1 : 0;
+    }
+    constexpr int block = 64;  // columns per task, so that each task walks rows contiguously
+#pragma omp parallel for schedule(static)
+    for (int first = 1; first <= w; first += block)
+      for (int j = 1; j <= h; ++j)
+        for (int i = first; i < std::min(first + block, w + 1); ++i) sum[j * stride + i] += sum[(j - 1) * stride + i];
+  }
+  // Any marked entry with i0 <= i <= i1 and j0 <= j <= j1, clamped to the grid.
+  bool any(int i0, int j0, int i1, int j1) const
+  {
+    i0 = std::max(i0, 0), j0 = std::max(j0, 0), i1 = std::min(i1, w - 1), j1 = std::min(j1, h - 1);
+    if (i0 > i1 || j0 > j1) return false;
+    const std::size_t stride = std::size_t(w) + 1;
+    const auto at = [&](int i, int j) { return sum[j * stride + i]; };
+    return at(i1 + 1, j1 + 1) - at(i0, j1 + 1) - at(i1 + 1, j0) + at(i0, j0) != 0;
+  }
+
+private:
+  int w = 0, h = 0;
+  std::vector<int> sum;
+};
+
 // Everything that depends only on the solid mask of a layer and the wind direction, so that
 // layers between two roof heights share it.
 struct Band
@@ -45,11 +81,24 @@ public:
   {
   }
 
-  // Kernel samples: every quarter sigma (at least every half cell) out to 3 sigma.
+  // Kernel samples: every quarter sigma (at least every half cell) out to 3 sigma, so at most
+  // max_samples per side.
+  static constexpr int max_samples = 12;
+  // The same exp as in pass, at run time: a compiler folding exp of a constant may round
+  // differently from the library.
+  static inline const std::array<double, max_samples> quarter_weights = [] {
+    std::array<double, max_samples> t{};
+    volatile double quarter = 0.25;
+    for (int m = 1; m <= max_samples; ++m) {
+      const double r = quarter * m;
+      t[m - 1] = std::exp(-0.5 * r * r);
+    }
+    return t;
+  }();
   std::pair<double, int> stencil(double sigma) const
   {
     const double step = std::max(h, sigma / 4);
-    return {step, int(std::ceil(3 * sigma / step - 1e-9))};
+    return {step, std::min(int(std::ceil(3 * sigma / step - 1e-9)), max_samples)};
   }
 
   bool solid(const Band &b, int i, int j) const { return b.solid[i + std::size_t(j) * cx]; }
@@ -107,53 +156,63 @@ public:
     const int lateral = int(std::ceil(2 * radius / h)) + 1;
     const int rows = int(std::ceil(2 * radius / hx)) + 2;
     const int sub = int(std::ceil(hx / h));
-    std::vector<float> sigma(std::size_t(cx) * cy, infinite), age(std::size_t(rows) * lateral),
-        hit(std::size_t(rows) * lateral);
-    for (const double sx : {1.0, -1.0}) {
-      const auto solid_lattice = [&](double xi, double eta) {
-        return solid_at(b, xc + sx * xi * b.ex + eta * qx, yc + sx * xi * b.ey + eta * qy);
-      };
-      const auto upstream = [&](int n, int t) {
-        float up = age[std::size_t(n) * lateral + t];
-        if (t > 0) up = std::min(up, age[std::size_t(n) * lateral + t - 1]);
-        if (t + 1 < lateral) up = std::min(up, age[std::size_t(n) * lateral + t + 1]);
-        return double(up);
-      };
-      // The solid lookups do not depend on the age, so they are done for every node at once;
-      // hit is the age at the row end when the segment from the previous row meets a solid,
-      // else negative. Only the cheap recurrence from row to row stays serial: a parallel
-      // region per row costs more than a row's work.
-#pragma omp parallel for schedule(dynamic)
+    // Both sweeps, looking upstream (sx = 1) and downstream (sx = -1), side by side.
+    constexpr std::array<double, 2> directions{1.0, -1.0};
+    const std::size_t nodes = std::size_t(rows) * lateral;
+    std::vector<float> sigma(std::size_t(cx) * cy, infinite);
+    std::array<std::vector<float>, 2> age{std::vector<float>(nodes), std::vector<float>(nodes)};
+    std::array<std::vector<float>, 2> hit{std::vector<float>(nodes), std::vector<float>(nodes)};
+    const auto solid_lattice = [&](double sx, double xi, double eta) {
+      return solid_at(b, xc + sx * xi * b.ex + eta * qx, yc + sx * xi * b.ey + eta * qy);
+    };
+    const auto upstream = [&](const std::vector<float> &a, int n, int t) {
+      float up = a[std::size_t(n) * lateral + t];
+      if (t > 0) up = std::min(up, a[std::size_t(n) * lateral + t - 1]);
+      if (t + 1 < lateral) up = std::min(up, a[std::size_t(n) * lateral + t + 1]);
+      return double(up);
+    };
+    // The solid lookups do not depend on the age, so they are done for every node at once;
+    // hit is the age at the row end when the segment from the previous row meets a solid,
+    // else negative. Only the cheap recurrence from row to row stays serial (one thread per
+    // sweep): a parallel region per row costs more than a row's work.
+#pragma omp parallel for collapse(2) schedule(dynamic)
+    for (int k = 0; k < 2; ++k)
       for (int n = 1; n < rows; ++n) {
-        const double previous = -radius + (n - 1) * hx, row = previous + hx;
+        const double sx = directions[k], previous = -radius + (n - 1) * hx, row = previous + hx;
         for (int t = 0; t < lateral; ++t) {
           const double eta = -radius + t * h;
           double last = 0;
           bool found = false;
           for (int m = 1; m <= sub; ++m) {
             const double xi = previous + std::min(m * h, hx);
-            if (solid_lattice(xi, eta)) last = xi, found = true;
+            if (solid_lattice(sx, xi, eta)) last = xi, found = true;
           }
-          hit[std::size_t(n) * lateral + t] = found ? float(row - last) : -1.0f;
+          hit[k][std::size_t(n) * lateral + t] = found ? float(row - last) : -1.0f;
         }
       }
-      std::fill(age.begin(), age.begin() + lateral, float(max_fetch));
+#pragma omp parallel for schedule(static, 1)
+    for (int k = 0; k < 2; ++k) {
+      std::vector<float> &ages = age[k];
+      std::fill(ages.begin(), ages.begin() + lateral, float(max_fetch));
       for (int n = 1; n < rows; ++n) {
-        const float *found = &hit[std::size_t(n) * lateral];
-        float *a = &age[std::size_t(n) * lateral];
+        const float *found = &hit[k][std::size_t(n) * lateral];
+        float *a = &ages[std::size_t(n) * lateral];
         for (int t = 0; t < lateral; ++t)
-          a[t] = found[t] >= 0 ? found[t] : float(std::min(max_fetch, hx + upstream(n - 1, t)));
+          a[t] = found[t] >= 0 ? found[t] : float(std::min(max_fetch, hx + upstream(ages, n - 1, t)));
         for (int t = 1; t < lateral; ++t) a[t] = std::min(a[t], float(a[t - 1] + hx));
         for (int t = lateral - 2; t >= 0; --t) a[t] = std::min(a[t], float(a[t + 1] + hx));
       }
+    }
 #pragma omp parallel for schedule(static)
-      for (int j = 0; j < cy; ++j)
-        for (int i = 0; i < cx; ++i) {
-          const std::size_t c = i + std::size_t(j) * cx;
-          if (solid(b, i, j)) {
-            sigma[c] = 0;
-            continue;
-          }
+    for (int j = 0; j < cy; ++j)
+      for (int i = 0; i < cx; ++i) {
+        const std::size_t c = i + std::size_t(j) * cx;
+        if (solid(b, i, j)) {
+          sigma[c] = 0;
+          continue;
+        }
+        for (int k = 0; k < 2; ++k) {
+          const double sx = directions[k];
           const double x = (i + 0.5) * dx - xc, y = (j + 0.5) * dy - yc;
           const double xi = sx * (x * b.ex + y * b.ey), eta = x * qx + y * qy;
           const int n = std::clamp(int(std::floor((xi + radius) / hx)), 0, rows - 1);
@@ -162,23 +221,34 @@ public:
           double last = 0;
           bool found = false;
           for (double z = row + h; z < xi; z += h)
-            if (solid_lattice(z, eta)) last = z, found = true;
-          const double s = found ? xi - last : (xi - row) + upstream(n, t);
+            if (solid_lattice(sx, z, eta)) last = z, found = true;
+          const double s = found ? xi - last : (xi - row) + upstream(age[k], n, t);
           sigma[c] = std::min(sigma[c], float(rate * std::min(s, max_fetch)));
         }
-    }
+      }
     return sigma;
   }
 
-  void build(Band &b) const
+  // previous: the solid mask the band was last built from, for the same wind direction, or
+  // null. A face keeps its reaches when its sigma is unchanged and no cell within its longest
+  // run (plus the cells beside a diagonal step) changed: free_run would visit the same cells.
+  void build(Band &b, const std::vector<unsigned char> *previous) const
   {
     const auto sigma = cell_sigma(b);
     const double qx = -b.ey, qy = b.ex;
     const std::array<std::array<double, 2>, 4> directions{{{qx, qy}, {-qx, -qy}, {b.ex, b.ey}, {-b.ex, -b.ey}}};
     const double lowest = floor_cells * std::min(dx, dy), skip = min_sigma_cells * std::min(dx, dy);
+    BoxAny changed;
+    if (previous) changed.build(cx, cy, [&](int i, int j) {
+      const std::size_t c = i + std::size_t(j) * cx;
+      return (*previous)[c] != b.solid[c];
+    });
     for (const bool is_u : {true, false}) {
       Faces &f = is_u ? b.u : b.v;
       const std::size_t n = std::size_t(nx) * ny;
+      Faces old;
+      const bool reuse = previous && f.sigma.size() == n;
+      if (reuse) std::swap(old, f);
       f.ok.assign(n, 0);
       f.keep_across.assign(n, 0);
       f.sigma.assign(n, 0);
@@ -199,9 +269,17 @@ public:
           f.sigma[p] = float(s);
           // Look past the farthest sample, so that an unobstructed run is never taken for a wall.
           const auto [step, samples] = stencil(s);
+          const double limit = samples * step + h;
+          if (reuse && old.sigma[p] == f.sigma[p]) {
+            const int ri = int(std::ceil(limit / dx)) + 2, rj = int(std::ceil(limit / dy)) + 2;
+            if (!changed.any(i - ri, j - rj, i + ri, j + rj)) {
+              for (int r = 0; r < 4; ++r) f.reach[r][p] = old.reach[r][p];
+              continue;
+            }
+          }
           const double x = is_u ? i * dx : (i + 0.5) * dx, y = is_u ? (j + 0.5) * dy : j * dy;
           for (int r = 0; r < 4; ++r)
-            f.reach[r][p] = float(free_run(b, x, y, directions[r][0], directions[r][1], samples * step + h));
+            f.reach[r][p] = float(free_run(b, x, y, directions[r][0], directions[r][1], limit));
         }
     }
     b.valid = true;
@@ -230,6 +308,13 @@ public:
       out = sum / weight;
       return true;
     };
+    // Most of a layer is unperturbed. Where every value a face can sample is +0 the result is
+    // +0 too, the value it already has; -0 counts as nonzero, so this holds bit for bit.
+    BoxAny nonzero;
+    nonzero.build(nx, ny, [&](int i, int j) {
+      const float v = src[i + std::size_t(j) * nx];
+      return v != 0 || std::signbit(v);
+    });
 #pragma omp parallel for schedule(dynamic, 8)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
@@ -239,7 +324,14 @@ public:
         if (!f.ok[p] || sigma <= 0 || (axis == 0 && f.keep_across[p])) continue;
         const double x = is_u ? i * dx : (i + 0.5) * dx, y = is_u ? (j + 0.5) * dy : j * dy;
         const auto [step, samples] = stencil(sigma);
+        // Samples lie within samples * step of the face, and each reads the four faces around it.
+        const int ri = int(std::ceil(samples * step / dx)) + 2, rj = int(std::ceil(samples * step / dy)) + 2;
+        if (!nonzero.any(i - ri, j - rj, i + ri, j + rj)) continue;
         double sum = src[p], weight = 1;
+        // The weight of sample m depends only on sigma and m, so both sides share it: each is
+        // computed the first time either side reaches it.
+        std::array<double, max_samples> w;
+        int known = 0;
         // No flux through solids or the domain edge: a sample beyond the free run is taken
         // at its mirror image in the wall (the image method), not dropped.
         for (int side = 0; side < 2; ++side) {
@@ -248,8 +340,13 @@ public:
             const double offset = m * step, at = offset < reach ? offset : 2 * reach - offset;
             double value;
             if (at < 0 || !sample(x + sign * at * ux, y + sign * at * uy, value)) break;
-            const double w = std::exp(-0.5 * (offset / sigma) * (offset / sigma));
-            sum += w * value, weight += w;
+            if (m > known) {
+              // With step = sigma / 4 the ratio is usually exactly m / 4, whose weight is tabled.
+              const double r = offset / sigma;
+              w[m - 1] = r == 0.25 * m ? quarter_weights[m - 1] : std::exp(-0.5 * r * r);
+              known = m;
+            }
+            sum += w[m - 1] * value, weight += w[m - 1];
           }
         }
         dst[p] = float(sum / weight);
@@ -300,6 +397,7 @@ double apply(WINDSGeneralData &wind, const Inflow &inflow, double rate, double f
   int layers = 0, bands = 0;
   for (int k = 1; k <= d.nz() - 2; ++k) {
     bool perturbed = false;
+#pragma omp parallel for schedule(static) reduction(|| : perturbed)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
         const std::size_t p = i + std::size_t(j) * nx;
@@ -308,7 +406,7 @@ double apply(WINDSGeneralData &wind, const Inflow &inflow, double rate, double f
         base_v[p] = whole ? inflow.v[f] : inflow.layer_v[k];
         du[p] = wind.u0[f] - base_u[p];
         dv[p] = wind.v0[f] - base_v[p];
-        perturbed |= du[p] != 0 || dv[p] != 0;
+        perturbed = perturbed || du[p] != 0 || dv[p] != 0;
       }
     if (!perturbed) continue;
     ++layers;
@@ -321,6 +419,7 @@ double apply(WINDSGeneralData &wind, const Inflow &inflow, double rate, double f
     }
     next.solid.resize(std::size_t(cx) * cy);
     next.far_wake.assign(keep_far_wake ? std::size_t(cx) * cy : 0, 0);
+#pragma omp parallel for schedule(static)
     for (int j = 0; j < cy; ++j)
       for (int i = 0; i < cx; ++i) {
         const int flag = wind.icellflag[d.cell(i, j, k)];
@@ -328,10 +427,13 @@ double apply(WINDSGeneralData &wind, const Inflow &inflow, double rate, double f
         if (keep_far_wake) next.far_wake[i + std::size_t(j) * cx] = flag == 5;
       }
     if (!band.valid || band.solid != next.solid || band.far_wake != next.far_wake || band.ex != ex || band.ey != ey) {
+      // Reaches and widths depend on the solids and the direction only: an unchanged direction
+      // lets build keep those that no changed cell can affect.
+      const bool same_direction = band.valid && band.ex == ex && band.ey == ey;
       std::swap(band.solid, next.solid);
       std::swap(band.far_wake, next.far_wake);
       band.ex = ex, band.ey = ey;
-      layer.build(band);
+      layer.build(band, same_direction ? &next.solid : nullptr);
       ++bands;
     }
 
@@ -339,6 +441,7 @@ double apply(WINDSGeneralData &wind, const Inflow &inflow, double rate, double f
     layer.pass(band, band.u, true, 1, tu, du);
     layer.pass(band, band.v, false, 0, dv, tv);
     layer.pass(band, band.v, false, 1, tv, dv);
+#pragma omp parallel for schedule(static)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
         const std::size_t p = i + std::size_t(j) * nx;
