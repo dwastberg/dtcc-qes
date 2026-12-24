@@ -4,8 +4,8 @@
 `src/cpp` and `src/qes_core` (native, 23.6k lines), and `CMakeLists.txt`. Tests, tools and studies were only
 searched for callers.
 
-**Status, 2026-12-24:** the Python items (section 8), N1, N2 and the `joined_v1` removal (section 9) are implemented
-on `develop`, uncommitted. The other native items are open. Sections 1–7 describe the code as it was before that.
+**Status, 2026-12-24:** the Python items (section 8), N1, N2 and the `joined_v1` removal (section 9) are committed on
+`develop` and ported to `main`. The other native items are open. Sections 1–7 describe the code as it was before that.
 
 The review itself changed no source. No native build, benchmark or full test suite was run, and none of the refactorings has
 been tried. Line savings are estimates.
