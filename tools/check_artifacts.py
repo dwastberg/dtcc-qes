@@ -90,7 +90,7 @@ PUBLIC_TOOLS = {"README.md", "check_artifacts.py", "check_native_symbols.py", "c
                 # Native probes the CMake test build compiles.
                 "solver_monitor_probe.cpp", "solver_numerics_probe.cpp", "solver_policy_study_json.h",
                 "vertical_grid_diagnostics.cpp", "vertical_grid_diagnostics.h", "vertical_grid_study.cpp"}
-PUBLIC_DOCS = {"angle-fade.md", "building-contacts.md", "district-background.md", "edge-diffusion.md",
+PUBLIC_DOCS = {"angle-fade.md", "building-contacts.md", "district-background.md", "edge-diffusion.md", "parameterizations.md",
                "SAMPLING_DIAGNOSTICS.md", "solver-control.md",
                "solver-control-requalification.md", "spreading-wake.md", "tall-buildings.md", "upstream-license-report.md",
                "validation.md", "wind-comfort.md", "wind-comfort-dataset.md", "wind-profiles.md"}
