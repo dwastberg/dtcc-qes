@@ -202,7 +202,21 @@ private:
   void allocateMemory(bool allocate_legacy_outputs);
   void ensureGradientStorage();
   void ensureLegacyOutputs();
+  // One closure for every production path; definitions in TURBGeneralData.cpp.
+  struct Gradients;
+  struct CellResult;
+  struct CellKernel;
+  /** Where a fluid cell is in the gradient arrays and the output, with its height and rotation direction. */
+  struct CellLocation {
+    std::size_t gradient, output;
+    float height;
+    const std::array<double, 2> *direction;
+  };
+  Gradients volumeGradients() const;
   void computeFusedLegacy();
+  template <typename Location>
+  void evaluateFused(FusedOutput &out, const Gradients &gradients, const int *cells, std::size_t count,
+                     const Location &location);
   std::vector<std::array<double, 2>> precomputeRotationDirections();
   std::array<double, 2> computeRotationDirection(int i, int j, bool &used_fallback) const;
   std::array<double, 2> rotationDirection(int i, int j);

@@ -8,6 +8,15 @@ _STRESS_CHUNK_SIZE = 65536
 _EMPTY_F64 = np.empty(0, dtype=np.float64)
 
 
+def _native_real(values):
+    """Contiguous float32 as stored, anything else as float64: the types the native batches take."""
+    return np.ascontiguousarray(values, dtype=np.float32 if values.dtype == np.float32 else np.float64)
+
+
+def _native_mask(values):
+    return np.ascontiguousarray(values, dtype=bool).view(np.uint8)
+
+
 def _stress_validity(stress):
     """Native raw-and-mask policy, evaluated in float64 precision.
 
@@ -23,12 +32,7 @@ def _stress_validity(stress):
     tolerance = np.empty(out_shape, dtype=np.float64)
     if valid.size == 0:
         return valid, tolerance
-    if raw.dtype == np.float32:
-        arr = np.ascontiguousarray(raw, dtype=np.float32)
-        _qes._stress_validity_batch_f32(arr, valid.view(np.uint8), tolerance)
-    else:
-        arr = np.ascontiguousarray(raw, dtype=np.float64)
-        _qes._stress_validity_batch_f64(arr, valid.view(np.uint8), tolerance)
+    _qes._stress_validity_batch(_native_real(raw), valid.view(np.uint8), tolerance)
     return valid, tolerance
 
 
@@ -38,10 +42,7 @@ def _velocity_magnitude(velocity):
         out = np.empty(raw.shape[:-1], dtype=np.float64)
         if out.size == 0:
             return out
-        if raw.dtype == np.float32:
-            _qes._speed_batch_f32(np.ascontiguousarray(raw, dtype=np.float32), out)
-        else:
-            _qes._speed_batch_f64(np.ascontiguousarray(raw, dtype=np.float64), out)
+        _qes._speed_batch(_native_real(raw), out)
         return out
     with np.errstate(over="ignore", invalid="ignore"):
         return np.hypot.reduce(np.asarray(raw, dtype=np.float64), axis=-1)
@@ -61,12 +62,7 @@ def _physical_k(stress, coverage, *, validity=None):
     result = np.empty(covered.shape, dtype=np.float64)
     if result.size == 0:
         return result
-    cov_u8 = np.ascontiguousarray(covered, dtype=bool).view(np.uint8)
-    val_u8 = np.ascontiguousarray(valid, dtype=bool).view(np.uint8)
-    if raw.dtype == np.float32:
-        _qes._physical_k_batch_f32(np.ascontiguousarray(raw, dtype=np.float32), cov_u8, val_u8, result)
-    else:
-        _qes._physical_k_batch_f64(np.ascontiguousarray(raw, dtype=np.float64), cov_u8, val_u8, result)
+    _qes._physical_k_batch(_native_real(raw), _native_mask(covered), _native_mask(valid), result)
     return result
 
 
@@ -80,21 +76,8 @@ def _streamwise_std_and_ti(stress, velocity, covered, *, validity=None, include_
     ti_out = np.empty(cov.shape, dtype=np.float64) if include_ti else _EMPTY_F64
     if std_out.size == 0:
         return (std_out, ti_out) if include_ti else std_out
-    cov_u8 = np.ascontiguousarray(cov, dtype=bool).view(np.uint8)
-    val_u8 = np.ascontiguousarray(valid, dtype=bool).view(np.uint8)
-    tol_f64 = np.ascontiguousarray(tolerance, dtype=np.float64)
-    s_f32 = raw.dtype == np.float32
-    v_f32 = vel.dtype == np.float32
-    s_arr = np.ascontiguousarray(raw, dtype=np.float32 if s_f32 else np.float64)
-    v_arr = np.ascontiguousarray(vel, dtype=np.float32 if v_f32 else np.float64)
-    if s_f32 and v_f32:
-        _qes._streamwise_std_batch_f32_f32(s_arr, v_arr, cov_u8, val_u8, tol_f64, std_out, ti_out)
-    elif (not s_f32) and (not v_f32):
-        _qes._streamwise_std_batch_f64_f64(s_arr, v_arr, cov_u8, val_u8, tol_f64, std_out, ti_out)
-    elif s_f32 and (not v_f32):
-        _qes._streamwise_std_batch_f32_f64(s_arr, v_arr, cov_u8, val_u8, tol_f64, std_out, ti_out)
-    else:
-        _qes._streamwise_std_batch_f64_f32(s_arr, v_arr, cov_u8, val_u8, tol_f64, std_out, ti_out)
+    _qes._streamwise_std_batch(_native_real(raw), _native_real(vel), _native_mask(cov), _native_mask(valid),
+                               np.ascontiguousarray(tolerance, dtype=np.float64), std_out, ti_out)
     return (std_out, ti_out) if include_ti else std_out
 
 

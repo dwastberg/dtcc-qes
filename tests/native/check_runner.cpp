@@ -75,7 +75,6 @@ static void condition_state(GridConfig grid, ModelSettings model, const Building
   }
 }
 
-#include "canyon_runner_checks.h"
 
 static void geometry_mixing_length(GridConfig grid, ModelSettings model)
 {
@@ -116,7 +115,6 @@ static void geometry_mixing_length(GridConfig grid, ModelSettings model)
 
 int main()
 {
-  canyon_runner_checks();
   GridConfig grid;
   grid.nx = fixture::nx; grid.ny = fixture::ny; grid.nz = fixture::nz;
   grid.cell_size = fixture::cell_size;

@@ -127,12 +127,12 @@ int main()
   auto *tiny_building=dynamic_cast<PolyBuilding*>(tiny_data.allBuildingsV[0]);
   require(!tiny_building->faceExposed(&tiny_data,5,14.2,14.1,3),"Subcell courtyard ray passed through opposite source wall");
 
-  auto modified=rings.parameterizations; modified.streetCanyonFlag=2; modified.upwindCavityFlag=3;
+  auto modified=rings.parameterizations; modified.upwindCavityFlag=3;
   WINDSGeneralData modified_data(make_domain(rings),rings.buildings,modified,.1);
   rings.set_condition(WindCondition{}); modified_data.applyWindProfile(rings.inflow);
   modified_data.applyParametrizations();
   for (auto v: modified_data.u0) require(std::isfinite(v),"Ring handling failed in modified parameterizations");
-  for (auto v: modified_data.v0) require(std::isfinite(v),"Modified canyon ring flow nonfinite");
+  for (auto v: modified_data.v0) require(std::isfinite(v),"Ring handling failed in modified parameterizations");
 
   auto bad=courtyard;
   bad.ring_offsets={0,4,10}; rejects(bad);

@@ -8,7 +8,7 @@ Every version below changes default results. Each one states what changes, how i
 
 ## Unreleased
 
-Native identity `9d3691382db5b9f1bd6a095e401cf13b9b82bf144f84e209984084fe7897002a`
+Native identity `ba388e6708cf7d04ddc282dec2bfc92cc2bd6e42aed1c4ae0b3ed270912f377f`
 (AppleClang 17 Release, default arithmetic). Default results change in the turbulence stress of
 energy-capped cells and, through the gated lee cavity and the signed street tangent with the along-street bound
 joining the default package, in the wake cavity behind lee faces turned more than 22.5 degrees from the wind and
@@ -22,6 +22,11 @@ inside street canyons. The default solver is now MGCG, and the `pedestrian-v1` p
   parameterizations are table-driven. Their full description moved from the docstring to
   `docs/parameterizations.md`. `domain` metadata of prepared footprint runs lists `profile` and `footprints` in
   the same order as `wind.run`. The unused property `QESWindArgs.reference_condition` is removed.
+- **Native cleanup; no change to results.** The turbulence closure of one cell is written once instead of three
+  times, and the post-processing bindings are one overloaded function per operation instead of one per data type.
+  The finished canyon study models `horizontal_reference_v1` and `joined_v1` are removed, with the private
+  `canyon_*` arguments and records of `_solve_experiment` and the build option `DTCC_QES_CANYON_TEST_HOOKS`.
+  Outputs are bitwise identical in the 509 cases of `tools/compare_native_builds.py`, serial and OpenMP.
 - **MGCG is the default solver; changes default results.** `wind.Solver()` now resolves `method="mgcg"`, and
   the comfort and wind datasets use it. Bounded (time-budgeted, monitored) solves run SOR only, so with a
   budget and monitor, and with an explicit `relaxation`, a left-out method resolves to `"sor"`;
