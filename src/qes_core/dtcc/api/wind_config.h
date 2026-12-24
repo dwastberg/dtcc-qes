@@ -9,7 +9,7 @@
 #include <optional>
 #include "control_types.h"
 #include "profile_types.h"
-#include "canyon_validation_types.h"
+#include "research_types.h"
 #include "read_only_trace_types.h"
 
 namespace dtcc_qes {
@@ -151,7 +151,7 @@ struct WindData {
   std::optional<TurbulenceData> turbulence;
   std::optional<TurbulenceData> local_turbulence; // Only when also_local_turbulence is requested.
   std::optional<ControlRecord> control;
-  std::optional<CanyonData> experiment;
+  std::optional<ResearchData> experiment;
   std::optional<ReadOnlyTraceData> trace;
   std::optional<StopEstimateData> stop_estimate; // Only "velocity" and "fixed" solves.
   std::optional<double> relaxation; // The resolved factor; only grid_relaxation solves.

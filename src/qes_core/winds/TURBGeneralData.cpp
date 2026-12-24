@@ -678,52 +678,46 @@ std::vector<std::array<double, 2>> TURBGeneralData::precomputeRotationDirections
   return directions;
 }
 
-void TURBGeneralData::computeFusedLegacy()
-{
-  const auto directions = precomputeRotationDirections();
-  const std::array<double, 2> *dir_data = directions.data();
+/** Gradient components as arrays sharing one index: the cell in a volume, the column in a layer. */
+struct TURBGeneralData::Gradients {
+  const float *xx, *xy, *xz, *yx, *yy, *yz, *zx, *zy, *zz;
+};
 
-  const float tkeBound = turbUpperBound * uStar * uStar;
-  const float ambientScale = 3.0f / (sigUConst + sigVConst + sigWConst);
-  const bool has_ambient = !ambientTke.empty();
-  const float ambientCap = tkeBound > 0.0f ? tkeBound : std::numeric_limits<float>::infinity();
-  const double sigU = static_cast<double>(sigUConst);
-  const double sigV = static_cast<double>(sigVConst);
-  const double sigW = static_cast<double>(sigWConst);
-  const double cPopeD = static_cast<double>(cPope);
+struct TURBGeneralData::CellResult {
+  dtcc_qes::StressTensor stress;
+  float nu_t, tke, co_eps;
+  double scale; // spectral limit on the stress; 1 where unlimited
+  bool energy_capped, ambient_floor;
+};
 
-  const int cx = domain.nx() - 1;
-  const int cy = domain.ny() - 1;
-  const int cell_plane = cx * cy;
+/** Turbulence closure of one fluid cell for the current friction velocity, from gradient to bounded stress.
+ *
+ *  Every production path evaluates it. getTurbulentViscosity, stressTensor and boundTurbFields do the same
+ *  steps field by field for the trace observers.
+ */
+struct TURBGeneralData::CellKernel {
+  explicit CellKernel(const TURBGeneralData &data)
+    : turb(data), cPope(data.cPope), tkeBound(data.turbUpperBound * data.uStar * data.uStar),
+      ambientScale(3.0f / (data.sigUConst + data.sigVConst + data.sigWConst)),
+      ambientCap(tkeBound > 0.0f ? tkeBound : std::numeric_limits<float>::infinity()),
+      has_ambient(!data.ambientTke.empty()), sigU(data.sigUConst), sigV(data.sigVConst), sigW(data.sigWConst)
+  {}
 
-  const float *gxx = Gxx.data(), *gxy = Gxy.data(), *gxz = Gxz.data();
-  const float *gyx = Gyx.data(), *gyy = Gyy.data(), *gyz = Gyz.data();
-  const float *gzx = Gzx.data(), *gzy = Gzy.data(), *gzz = Gzz.data();
-  const float *lm_data = Lm.data();
-  const float *z_data = domain.z.data();
-  const float *terrain_data = m_WGD->terrain.data();
+  const TURBGeneralData &turb;
+  const float cPope, tkeBound, ambientScale, ambientCap;
+  const bool has_ambient;
+  const double sigU, sigV, sigW;
 
-  float *txx_out = txx.data(), *txy_out = txy.data(), *txz_out = txz.data();
-  float *tyy_out = tyy.data(), *tyz_out = tyz.data(), *tzz_out = tzz.data();
-  float *nut_out = nuT.data(), *tke_out = tke.data(), *coeps_out = CoEps.data();
-  double *scale_out = spectralScale.data();
-  unsigned char *ecap_out = energyCapped.data();
-
-  const std::size_t n_fluid = icellfluid.size();
-  const int *fluid_ids = icellfluid.data();
-  std::size_t floor_cells = 0;
-
-#pragma omp parallel for reduction(+ : floor_cells) schedule(static)
-  for (std::size_t idx = 0; idx < n_fluid; ++idx) {
-    const int cellID = fluid_ids[idx];
-    const int k = cellID / cell_plane;
-    const int col = cellID - k * cell_plane;
-
-    const float Sxx = gxx[cellID], Syy = gyy[cellID], Szz = gzz[cellID];
-    const float Sxy = static_cast<float>(0.5 * (gxy[cellID] + gyx[cellID]));
-    const float Sxz = static_cast<float>(0.5 * (gxz[cellID] + gzx[cellID]));
-    const float Syz = static_cast<float>(0.5 * (gyz[cellID] + gzy[cellID]));
-    const float LM = lm_data[cellID];
+  /** @param at index into g  @param LM mixing length  @param height above ground (m)
+   *  @param direction cosine and sine of the 15 m wind */
+  inline CellResult operator()(const Gradients &g, std::size_t at, float LM, float height,
+                               const std::array<double, 2> &direction) const
+  {
+    CellResult out;
+    const float Sxx = g.xx[at], Syy = g.yy[at], Szz = g.zz[at];
+    const float Sxy = static_cast<float>(0.5 * (g.xy[at] + g.yx[at]));
+    const float Sxz = static_cast<float>(0.5 * (g.xz[at] + g.zx[at]));
+    const float Syz = static_cast<float>(0.5 * (g.yz[at] + g.zy[at]));
 
     const float SijSij = static_cast<float>(
       Sxx * Sxx + Syy * Syy + Szz * Szz + 2.0 * (Sxy * Sxy + Sxz * Sxz + Syz * Syz));
@@ -731,24 +725,24 @@ void TURBGeneralData::computeFusedLegacy()
     const double ratio = static_cast<double>(NU_T / (cPope * LM));
     float TKE = static_cast<float>(ratio * ratio);
 
-    const unsigned char e_capped = TKE > tkeBound ? 1 : 0;
-    if (e_capped) {
+    out.energy_capped = TKE > tkeBound;
+    if (out.energy_capped) {
       NU_T *= tkeBound / TKE;
       TKE = tkeBound;
     }
+    out.ambient_floor = false;
     if (has_ambient) {
-      const float height = z_data[k] - terrain_data[col];
-      const float ambient = std::min(ambientScale * ambientTkeAt(height), ambientCap);
+      const float ambient = std::min(ambientScale * turb.ambientTkeAt(height), ambientCap);
       if (TKE < ambient) {
         TKE = ambient;
         NU_T = cPope * LM * std::sqrt(TKE);
-        ++floor_cells;
+        out.ambient_floor = true;
       }
     }
 
     const float TKE_stress = TKE > tkeBound ? tkeBound : TKE;
-    const double a = std::sqrt(static_cast<double>(TKE_stress)) * cPopeD;
-    const float co_eps = static_cast<float>(5.7 * (a * a * a) / static_cast<double>(LM));
+    const double a = std::sqrt(static_cast<double>(TKE_stress)) * static_cast<double>(cPope);
+    out.co_eps = static_cast<float>(5.7 * (a * a * a) / static_cast<double>(LM));
 
     const float txx0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Sxx));
     const float tyy0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Syy));
@@ -757,7 +751,7 @@ void TURBGeneralData::computeFusedLegacy()
     const float txz0 = static_cast<float>(-2.0 * (NU_T * Sxz));
     const float tyz0 = static_cast<float>(-2.0 * (NU_T * Syz));
 
-    const auto [c, s] = dir_data[col];
+    const auto [c, s] = direction;
     const double c2 = c * c;
     const double s2 = s * s;
     const double cs = c * s;
@@ -775,24 +769,95 @@ void TURBGeneralData::computeFusedLegacy()
     const double tyy_f = s2 * txx_w + 2.0 * cs * txy_w + c2 * tyy_w;
     const double txy_f = c2_s2 * txy_w + cs * (txx_w - tyy_w);
 
-    dtcc_qes::StressTensor stress{
-      static_cast<float>(txx_f), static_cast<float>(txy_f), txz0,
-      static_cast<float>(tyy_f), tyz0, static_cast<float>(tzz_f)};
-    const double scale = dtcc_qes::spectral_limit(stress, tkeBound);
+    out.stress = {static_cast<float>(txx_f), static_cast<float>(txy_f), txz0,
+                  static_cast<float>(tyy_f), tyz0, static_cast<float>(tzz_f)};
+    out.scale = dtcc_qes::spectral_limit(out.stress, tkeBound);
+    out.nu_t = NU_T;
+    out.tke = TKE;
+    return out;
+  }
+};
 
-    nut_out[cellID] = NU_T;
-    tke_out[cellID] = TKE;
-    coeps_out[cellID] = co_eps;
-    ecap_out[cellID] = e_capped;
-    scale_out[cellID] = scale;
-    txx_out[cellID] = stress[0];
-    txy_out[cellID] = stress[1];
-    txz_out[cellID] = stress[2];
-    tyy_out[cellID] = stress[3];
-    tyz_out[cellID] = stress[4];
-    tzz_out[cellID] = stress[5];
+TURBGeneralData::Gradients TURBGeneralData::volumeGradients() const
+{
+  return {Gxx.data(), Gxy.data(), Gxz.data(), Gyx.data(), Gyy.data(), Gyz.data(), Gzx.data(), Gzy.data(), Gzz.data()};
+}
+
+void TURBGeneralData::computeFusedLegacy()
+{
+  const auto directions = precomputeRotationDirections();
+  const CellKernel kernel(*this);
+  const Gradients gradients = volumeGradients();
+  const int cell_plane = (domain.nx() - 1) * (domain.ny() - 1);
+  const float *z_data = domain.z.data();
+  const float *terrain_data = m_WGD->terrain.data();
+
+  const std::size_t n_fluid = icellfluid.size();
+  const int *fluid_ids = icellfluid.data();
+  std::size_t floor_cells = 0;
+
+#pragma omp parallel for reduction(+ : floor_cells) schedule(static)
+  for (std::size_t idx = 0; idx < n_fluid; ++idx) {
+    const int cellID = fluid_ids[idx];
+    const int k = cellID / cell_plane;
+    const int col = cellID - k * cell_plane;
+    const CellResult cell = kernel(gradients, cellID, Lm[cellID], z_data[k] - terrain_data[col], directions[col]);
+    if (cell.ambient_floor) ++floor_cells;
+    nuT[cellID] = cell.nu_t;
+    tke[cellID] = cell.tke;
+    CoEps[cellID] = cell.co_eps;
+    energyCapped[cellID] = cell.energy_capped ? 1 : 0;
+    spectralScale[cellID] = cell.scale;
+    txx[cellID] = cell.stress[0];
+    txy[cellID] = cell.stress[1];
+    txz[cellID] = cell.stress[2];
+    tyy[cellID] = cell.stress[3];
+    tyz[cellID] = cell.stress[4];
+    tzz[cellID] = cell.stress[5];
   }
   ambientFloorCells = floor_cells;
+}
+
+template <typename Location>
+void TURBGeneralData::evaluateFused(FusedOutput &out, const Gradients &gradients, const int *cells, std::size_t count,
+                                    const Location &location)
+{
+  const CellKernel kernel(*this);
+  const float tkeBound = kernel.tkeBound;
+  const float *lm_data = Lm.data();
+  const FusedOutput dst = out; // local pointers: the byte outputs may alias anything
+  std::size_t floor_cells = 0, spectral_limited = 0, energy_capped = 0, capped_cells = 0, invalid_stress = 0;
+
+#pragma omp parallel for reduction(+ : floor_cells, spectral_limited, energy_capped, capped_cells, invalid_stress) schedule(static)
+  for (std::size_t idx = 0; idx < count; ++idx) {
+    const float LM = lm_data[cells[idx]];
+    const CellLocation at = location(idx);
+    const CellResult cell = kernel(gradients, at.gradient, LM, at.height, *at.direction);
+    if (cell.ambient_floor) ++floor_cells;
+
+    std::copy(cell.stress.begin(), cell.stress.end(), dst.stress + 6 * at.output);
+    if (dst.tke) dst.tke[at.output] = cell.tke;
+    if (dst.co_eps) dst.co_eps[at.output] = cell.co_eps;
+    if (dst.mixing_length) dst.mixing_length[at.output] = LM;
+
+    const bool spectral = tkeBound > 0.0f && cell.scale < 1.0;
+    const bool energy = tkeBound > 0.0f && cell.energy_capped;
+    const bool capped = spectral || energy;
+    if (spectral) ++spectral_limited;
+    if (energy) ++energy_capped;
+    if (capped) ++capped_cells;
+    dst.state[at.output] = capped ? 2 : 1;
+    const std::uint8_t valid = dtcc_qes::stress_is_valid(cell.stress) ? 1 : 0;
+    dst.stress_valid[at.output] = valid;
+    if (!valid) ++invalid_stress;
+  }
+
+  ambientFloorCells = floor_cells;
+  out.computed_cells = count;
+  out.spectral_limited_cells = spectral_limited;
+  out.energy_capped_cells = energy_capped;
+  out.capped_cells = capped_cells;
+  out.invalid_stress_cells = invalid_stress;
 }
 
 void TURBGeneralData::runFused(FusedOutput &out)
@@ -805,141 +870,17 @@ void TURBGeneralData::runFused(FusedOutput &out)
   derivativeVelocity();
 
   const auto directions = precomputeRotationDirections();
-  const std::array<double, 2> *dir_data = directions.data();
-
-  const float tkeBound = turbUpperBound * uStar * uStar;
-  const float ambientScale = 3.0f / (sigUConst + sigVConst + sigWConst);
-  const bool has_ambient = !ambientTke.empty();
-  const float ambientCap = tkeBound > 0.0f ? tkeBound : std::numeric_limits<float>::infinity();
-  const double sigU = static_cast<double>(sigUConst);
-  const double sigV = static_cast<double>(sigVConst);
-  const double sigW = static_cast<double>(sigWConst);
-  const double cPopeD = static_cast<double>(cPope);
-
-  const int cx = domain.nx() - 1;
-  const int cy = domain.ny() - 1;
-  const int cell_plane = cx * cy;
-
-  const float *gxx = Gxx.data(), *gxy = Gxy.data(), *gxz = Gxz.data();
-  const float *gyx = Gyx.data(), *gyy = Gyy.data(), *gyz = Gyz.data();
-  const float *gzx = Gzx.data(), *gzy = Gzy.data(), *gzz = Gzz.data();
-  const float *lm_data = Lm.data();
+  const int cell_plane = (domain.nx() - 1) * (domain.ny() - 1);
   const float *z_data = domain.z.data();
   const float *terrain_data = m_WGD->terrain.data();
-
-  float *stress_out = out.stress;
-  float *tke_out = out.tke;
-  float *coeps_out = out.co_eps;
-  float *ml_out = out.mixing_length;
-  std::uint8_t *state_out = out.state;
-  std::uint8_t *valid_out = out.stress_valid;
-  const std::size_t plane_offset = out.plane_offset;
-
-  const std::size_t n_fluid = icellfluid.size();
   const int *fluid_ids = icellfluid.data();
-  std::size_t floor_cells = 0;
-  std::size_t spectral_limited = 0;
-  std::size_t energy_capped = 0;
-  std::size_t capped_cells = 0;
-  std::size_t invalid_stress = 0;
-
-#pragma omp parallel for reduction(+ : floor_cells, spectral_limited, energy_capped, capped_cells, invalid_stress) schedule(static)
-  for (std::size_t idx = 0; idx < n_fluid; ++idx) {
+  evaluateFused(out, volumeGradients(), fluid_ids, icellfluid.size(), [&](std::size_t idx) {
     const int cellID = fluid_ids[idx];
     const int k = cellID / cell_plane;
     const int col = cellID - k * cell_plane;
-
-    const float Sxx = gxx[cellID], Syy = gyy[cellID], Szz = gzz[cellID];
-    const float Sxy = static_cast<float>(0.5 * (gxy[cellID] + gyx[cellID]));
-    const float Sxz = static_cast<float>(0.5 * (gxz[cellID] + gzx[cellID]));
-    const float Syz = static_cast<float>(0.5 * (gyz[cellID] + gzy[cellID]));
-    const float LM = lm_data[cellID];
-
-    const float SijSij = static_cast<float>(
-      Sxx * Sxx + Syy * Syy + Szz * Szz + 2.0 * (Sxy * Sxy + Sxz * Sxz + Syz * Syz));
-    float NU_T = static_cast<float>(static_cast<double>(LM * LM) * std::sqrt(2.0 * SijSij));
-    const double ratio = static_cast<double>(NU_T / (cPope * LM));
-    float TKE = static_cast<float>(ratio * ratio);
-
-    const bool e_capped = TKE > tkeBound;
-    if (e_capped) {
-      NU_T *= tkeBound / TKE;
-      TKE = tkeBound;
-    }
-    if (has_ambient) {
-      const float height = z_data[k] - terrain_data[col];
-      const float ambient = std::min(ambientScale * ambientTkeAt(height), ambientCap);
-      if (TKE < ambient) {
-        TKE = ambient;
-        NU_T = cPope * LM * std::sqrt(TKE);
-        ++floor_cells;
-      }
-    }
-
-    const float TKE_stress = TKE > tkeBound ? tkeBound : TKE;
-    const double a = std::sqrt(static_cast<double>(TKE_stress)) * cPopeD;
-    const float co_eps = static_cast<float>(5.7 * (a * a * a) / static_cast<double>(LM));
-
-    const float txx0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Sxx));
-    const float tyy0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Syy));
-    const float tzz0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Szz));
-    const float txy0 = static_cast<float>(-2.0 * (NU_T * Sxy));
-    const float txz0 = static_cast<float>(-2.0 * (NU_T * Sxz));
-    const float tyz0 = static_cast<float>(-2.0 * (NU_T * Syz));
-
-    const auto [c, s] = dir_data[col];
-    const double c2 = c * c;
-    const double s2 = s * s;
-    const double cs = c * s;
-    const double c2_s2 = c2 - s2;
-    const double txx_d = static_cast<double>(txx0);
-    const double txy_d = static_cast<double>(txy0);
-    const double tyy_d = static_cast<double>(tyy0);
-
-    const double txx_w = std::fabs(sigU * (c2 * txx_d + 2.0 * cs * txy_d + s2 * tyy_d));
-    const double tyy_w = std::fabs(sigV * (s2 * txx_d - 2.0 * cs * txy_d + c2 * tyy_d));
-    const double txy_w = c2_s2 * txy_d + cs * (tyy_d - txx_d);
-    const double tzz_f = std::fabs(sigW * static_cast<double>(tzz0));
-
-    const double txx_f = c2 * txx_w - 2.0 * cs * txy_w + s2 * tyy_w;
-    const double tyy_f = s2 * txx_w + 2.0 * cs * txy_w + c2 * tyy_w;
-    const double txy_f = c2_s2 * txy_w + cs * (txx_w - tyy_w);
-
-    dtcc_qes::StressTensor stress{
-      static_cast<float>(txx_f), static_cast<float>(txy_f), txz0,
-      static_cast<float>(tyy_f), tyz0, static_cast<float>(tzz_f)};
-    const double scale = dtcc_qes::spectral_limit(stress, tkeBound);
-
-    const std::size_t dst_cell = static_cast<std::size_t>(cellID) - plane_offset;
-    float *s_dst = stress_out + 6 * dst_cell;
-    s_dst[0] = stress[0];
-    s_dst[1] = stress[1];
-    s_dst[2] = stress[2];
-    s_dst[3] = stress[3];
-    s_dst[4] = stress[4];
-    s_dst[5] = stress[5];
-    tke_out[dst_cell] = TKE;
-    coeps_out[dst_cell] = co_eps;
-    ml_out[dst_cell] = LM;
-
-    const bool spectral = tkeBound > 0.0f && scale < 1.0;
-    const bool energy = tkeBound > 0.0f && e_capped;
-    const bool capped = spectral || energy;
-    if (spectral) ++spectral_limited;
-    if (energy) ++energy_capped;
-    if (capped) ++capped_cells;
-    state_out[dst_cell] = capped ? 2 : 1;
-    const std::uint8_t valid = dtcc_qes::stress_is_valid(stress) ? 1 : 0;
-    valid_out[dst_cell] = valid;
-    if (!valid) ++invalid_stress;
-  }
-
-  ambientFloorCells = floor_cells;
-  out.computed_cells = n_fluid;
-  out.spectral_limited_cells = spectral_limited;
-  out.energy_capped_cells = energy_capped;
-  out.capped_cells = capped_cells;
-  out.invalid_stress_cells = invalid_stress;
+    return CellLocation{std::size_t(cellID), std::size_t(cellID) - out.plane_offset,
+                        z_data[k] - terrain_data[col], &directions[col]};
+  });
 
   auto EndTime = std::chrono::high_resolution_clock::now();
   std::chrono::duration<double> Elapsed = EndTime - StartTime;
@@ -1014,7 +955,6 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, 
   const SpanStencil span{u, v, w, cell_flags, nx, ny, cx, face_plane, dx, dy};
   const float *z = domain.z.data();
   const float *dz_array = domain.dz_array.data();
-  const float *lm_data = Lm.data();
   const float *terrain_data = m_WGD->terrain.data();
 
   // Compact 2D gradient planes for layer k_native only (fits in L2 cache).
@@ -1060,14 +1000,6 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, 
                                      /*apply_horizontal=*/false, /*apply_vertical=*/true);
   }
 
-  const float tkeBound = turbUpperBound * uStar * uStar;
-  const float ambientScale = 3.0f / (sigUConst + sigVConst + sigWConst);
-  const bool has_ambient = !ambientTke.empty();
-  const float ambientCap = tkeBound > 0.0f ? tkeBound : std::numeric_limits<float>::infinity();
-  const double sigU = static_cast<double>(sigUConst);
-  const double sigV = static_cast<double>(sigVConst);
-  const double sigW = static_cast<double>(sigWConst);
-  const double cPopeD = static_cast<double>(cPope);
   const float zk = z[k_native];
 
   const auto evaluate_pass = [&](FusedOutput &out, bool use_fixed_span) {
@@ -1130,115 +1062,11 @@ void TURBGeneralData::runFusedLayerDual(int k_native, FusedOutput &primary_out, 
       }
     }
 
-    float *stress_out = out.stress;
-    float *tke_out = out.tke;
-    float *coeps_out = out.co_eps;
-    float *ml_out = out.mixing_length;
-    std::uint8_t *state_out = out.state;
-    std::uint8_t *valid_out = out.stress_valid;
-
-    std::size_t floor_cells = 0;
-    std::size_t spectral_limited = 0;
-    std::size_t energy_capped = 0;
-    std::size_t capped_cells = 0;
-    std::size_t invalid_stress = 0;
-
-#pragma omp parallel for reduction(+ : floor_cells, spectral_limited, energy_capped, capped_cells, invalid_stress) schedule(static)
-    for (std::size_t idx = 0; idx < n_layer; ++idx) {
-      const int cellID = layer_ids[idx];
-      const int col = cellID - cell_lo;
-
-      const float Sxx = gxx_p[col], Syy = gyy_p[col], Szz = gzz_p[col];
-      const float Sxy = static_cast<float>(0.5 * (gxy_p[col] + gyx_p[col]));
-      const float Sxz = static_cast<float>(0.5 * (gxz_p[col] + gzx_p[col]));
-      const float Syz = static_cast<float>(0.5 * (gyz_p[col] + gzy_p[col]));
-      const float LM = lm_data[cellID];
-
-      const float SijSij = static_cast<float>(
-        Sxx * Sxx + Syy * Syy + Szz * Szz + 2.0 * (Sxy * Sxy + Sxz * Sxz + Syz * Syz));
-      float NU_T = static_cast<float>(static_cast<double>(LM * LM) * std::sqrt(2.0 * SijSij));
-      const double ratio = static_cast<double>(NU_T / (cPope * LM));
-      float TKE = static_cast<float>(ratio * ratio);
-
-      const bool e_capped = TKE > tkeBound;
-      if (e_capped) {
-        NU_T *= tkeBound / TKE;
-        TKE = tkeBound;
-      }
-      if (has_ambient) {
-        const float height = zk - terrain_data[col];
-        const float ambient = std::min(ambientScale * ambientTkeAt(height), ambientCap);
-        if (TKE < ambient) {
-          TKE = ambient;
-          NU_T = cPope * LM * std::sqrt(TKE);
-          ++floor_cells;
-        }
-      }
-
-      const float TKE_stress = TKE > tkeBound ? tkeBound : TKE;
-      const double a = std::sqrt(static_cast<double>(TKE_stress)) * cPopeD;
-      const float co_eps = static_cast<float>(5.7 * (a * a * a) / static_cast<double>(LM));
-
-      const float txx0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Sxx));
-      const float tyy0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Syy));
-      const float tzz0 = static_cast<float>((2.0 / 3.0) * TKE_stress - 2.0 * (NU_T * Szz));
-      const float txy0 = static_cast<float>(-2.0 * (NU_T * Sxy));
-      const float txz0 = static_cast<float>(-2.0 * (NU_T * Sxz));
-      const float tyz0 = static_cast<float>(-2.0 * (NU_T * Syz));
-
-      const auto [c, s] = layer_dirs[idx];
-      const double c2 = c * c;
-      const double s2 = s * s;
-      const double cs = c * s;
-      const double c2_s2 = c2 - s2;
-      const double txx_d = static_cast<double>(txx0);
-      const double txy_d = static_cast<double>(txy0);
-      const double tyy_d = static_cast<double>(tyy0);
-
-      const double txx_w = std::fabs(sigU * (c2 * txx_d + 2.0 * cs * txy_d + s2 * tyy_d));
-      const double tyy_w = std::fabs(sigV * (s2 * txx_d - 2.0 * cs * txy_d + c2 * tyy_d));
-      const double txy_w = c2_s2 * txy_d + cs * (tyy_d - txx_d);
-      const double tzz_f = std::fabs(sigW * static_cast<double>(tzz0));
-
-      const double txx_f = c2 * txx_w - 2.0 * cs * txy_w + s2 * tyy_w;
-      const double tyy_f = s2 * txx_w + 2.0 * cs * txy_w + c2 * tyy_w;
-      const double txy_f = c2_s2 * txy_w + cs * (txx_w - tyy_w);
-
-      dtcc_qes::StressTensor stress{
-        static_cast<float>(txx_f), static_cast<float>(txy_f), txz0,
-        static_cast<float>(tyy_f), tyz0, static_cast<float>(tzz_f)};
-      const double scale = dtcc_qes::spectral_limit(stress, tkeBound);
-
-      const std::size_t dst_cell = static_cast<std::size_t>(col);
-      float *s_dst = stress_out + 6 * dst_cell;
-      s_dst[0] = stress[0];
-      s_dst[1] = stress[1];
-      s_dst[2] = stress[2];
-      s_dst[3] = stress[3];
-      s_dst[4] = stress[4];
-      s_dst[5] = stress[5];
-      if (tke_out) tke_out[dst_cell] = TKE;
-      if (coeps_out) coeps_out[dst_cell] = co_eps;
-      if (ml_out) ml_out[dst_cell] = LM;
-
-      const bool spectral = tkeBound > 0.0f && scale < 1.0;
-      const bool energy = tkeBound > 0.0f && e_capped;
-      const bool capped = spectral || energy;
-      if (spectral) ++spectral_limited;
-      if (energy) ++energy_capped;
-      if (capped) ++capped_cells;
-      state_out[dst_cell] = capped ? 2 : 1;
-      const std::uint8_t valid = dtcc_qes::stress_is_valid(stress) ? 1 : 0;
-      valid_out[dst_cell] = valid;
-      if (!valid) ++invalid_stress;
-    }
-
-    ambientFloorCells = floor_cells;
-    out.computed_cells = n_layer;
-    out.spectral_limited_cells = spectral_limited;
-    out.energy_capped_cells = energy_capped;
-    out.capped_cells = capped_cells;
-    out.invalid_stress_cells = invalid_stress;
+    const Gradients layer{gxx_p, gxy_p, gxz_p, gyx_p, gyy_p, gyz_p, gzx_p, gzy_p, gzz_p};
+    evaluateFused(out, layer, layer_ids, n_layer, [&](std::size_t idx) {
+      const std::size_t col = layer_ids[idx] - cell_lo;
+      return CellLocation{col, col, zk - terrain_data[col], &layer_dirs[idx]};
+    });
   };
 
   evaluate_pass(primary_out, fixedHorizontalSpan);

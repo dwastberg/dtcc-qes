@@ -611,19 +611,6 @@ void WINDSGeneralData::applyParametrizations(const std::function<void(const char
       allBuildingsV[building_id[i]]->streetCanyon(this);
       if (building_observer) building_observer("canyon",building_id[i]);
     }
-    if (research_aligned_canyon) {
-      const auto before_u=u0,before_v=v0,before_w=w0;
-      for (size_t i=0;i<allBuildingsV.size();++i)
-        allBuildingsV[building_id[i]]->streetCanyonModified(this);
-      joint_core_roof_audit(this,before_u,before_v,before_w);
-      joint_horizontal_W_audit(this,before_w);
-    }
-  } else if (parameterizations.streetCanyonFlag == 2) {
-    qes::log::info() << "[QES-WINDS]\t Applying street canyon parameterization...\n";
-    for (size_t i = 0; i < allBuildingsV.size(); i++) {
-      allBuildingsV[building_id[i]]->streetCanyonModified(this);
-      if (building_observer) building_observer("canyon",building_id[i]);
-    }
   }
 
   if (canyon_fade) {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "wind_runner.h"
-#include "api/canyon_contract.h"
 #include "model_inputs.h"
 #include "solver/solver.h"
 #include "solver/multigrid.h"
@@ -388,7 +387,7 @@ MixingLengthData WindRunner::mixing_length(int method, Messages &messages)
 
 WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &options, Messages &messages,
                           const SolverControl *control,const std::function<double()> &native_test_clock,
-                          const CanyonOptions *experiment,const ReadOnlyTraceOptions *trace,
+                          const ResearchOptions *experiment,const ReadOnlyTraceOptions *trace,
                           const PlaneOptions *plane)
 {
   const auto steady_now = [] {return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
@@ -432,8 +431,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   if(control && control->monitor.turbulence && !state.turbulence)
     throw qes::InputError("Turbulence monitoring requires enabled turbulence and bounded solver control");
   if(experiment && control) throw qes::InputError("Research settings cannot inherit a solver qualification");
-  if(experiment) validate_canyon_contract(*experiment,state.model,state.inputs.turbulence_enabled,
-                                        state.inputs.turbulence.methodLocalMixing);
   WindData result;
   std::unique_ptr<ReadOnlyTraceRecorder> trace_recorder;
   if(trace) {
@@ -446,7 +443,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       if(c[0]<0 || c[0]>=state.grid.nx || c[1]<0 || c[1]>=state.grid.ny || c[2]<0 || c[2]>=state.grid.nz)
         throw qes::InputError("Research sample cell is outside the physical domain");
     result.experiment.emplace();
-    result.experiment->canyon_model=experiment->canyon_model;
     result.experiment->sample_count=experiment->cells.size();
 #ifdef _OPENMP
 #pragma omp parallel
@@ -501,13 +497,7 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
     Impl &state;
     bool success = false;
     ~SolveScope() {
-      state.data->research_canyon_model=CanyonModel::Legacy;
-      state.data->research_aligned_canyon=false;
-      state.data->canyon_trace_roof=false;state.data->canyon_roof_trace.clear();
       state.data->canyon_decision_observer={};state.data->canyon_decision_buildings.clear();
-      state.data->canyon_incident_u.clear();state.data->canyon_incident_v.clear();
-      state.data->canyon_fallback_reasons.clear();
-      state.data->resetCanyonCounters();
       std::vector<float>().swap(state.data->wakeDeficitU);
       std::vector<float>().swap(state.data->wakeDeficitV);
       std::vector<float>().swap(state.data->wakeRoofSpeed2U);
@@ -529,14 +519,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
       trace_recorder->canyon(code,actor,values);
     };
   }
-  data.research_canyon_model=experiment ? experiment->canyon_model : CanyonModel::Legacy;
-  data.research_aligned_canyon=data.research_canyon_model!=CanyonModel::Legacy;
-  data.canyon_trace_roof=experiment && experiment->canyon_trace_roof;
-  data.resetCanyonCounters();
-#ifdef DTCC_QES_CANYON_TEST_HOOKS
-  if(experiment && experiment->test_canyon_failure)
-    throw std::runtime_error("canyon validation: deliberate failure after state attachment");
-#endif
 
   double phase_started = now();
   if (controller) {
@@ -553,14 +535,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   state.inputs.set_condition(condition);
   data.resetICellFlag();
   data.applyWindProfile(state.inputs.inflow);
-  if(data.research_canyon_model==CanyonModel::JoinedV1) {
-    const auto& d=data.domain;
-    data.canyon_incident_u.resize(d.nz());data.canyon_incident_v.resize(d.nz());
-    for(int k=0;k<d.nz();++k) {
-      data.canyon_incident_u[k]=data.u0[d.face(0,0,k)];
-      data.canyon_incident_v[k]=data.v0[d.face(0,0,k)];
-    }
-  }
   capture("inflow");
   if(trace_recorder)trace_recorder->frame("inflow");
   stage_progress("inflow");
@@ -594,28 +568,6 @@ WindData WindRunner::solve(const WindCondition &condition, const SolverOptions &
   std::vector<float>().swap(data.wakeDeficitV);
   std::vector<float>().swap(data.wakeRoofSpeed2U);
   std::vector<unsigned char>().swap(data.wakeCavity);
-  if(experiment) {
-    auto& out=*result.experiment;
-    out.canyon_model=data.research_canyon_model;
-    out.canyon_roof_trace=std::move(data.canyon_roof_trace);
-    out.canyon_voxel_roof_changes=data.canyon_voxel_roof_changes;
-    if(experiment->canyon_capture) out.canyon_initial_w=data.w0;
-    out.canyon_core_u=data.canyon_core_u;
-    out.canyon_core_v=data.canyon_core_v;
-    out.canyon_core_w=data.canyon_core_w;
-    out.canyon_roof_skipped=data.canyon_roof_skipped;
-    out.canyon_changed_faces=data.canyon_changed_faces;
-    out.canyon_roof_changes=data.canyon_roof_changes;
-    out.canyon_audit_zones=data.canyon_audit_zones;
-    out.canyon_W_changes=data.canyon_W_changes;
-    out.canyon_qualified=data.canyon_qualified;
-    out.canyon_fallback=data.canyon_fallback;
-    out.canyon_writes=data.canyon_writes;
-    for(const auto& reason:data.canyon_fallback_reasons) {
-      out.canyon_fallback_reasons.push_back(reason.first);
-      out.canyon_fallback_counts.push_back(reason.second);
-    }
-  }
   state.refresh_memory();
 
   timings.initialization_seconds = now()-phase_started;

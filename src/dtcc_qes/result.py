@@ -37,6 +37,9 @@ def _no_turbulence(owner):
     return ValueError(f"{owner} has no turbulence; run with turbulence=Turbulence()")
 
 
+_TRANSPOSED_DTYPES = (np.float32, np.float64, np.int32, np.uint8, np.bool_)
+
+
 def _dtcc_order(values):
     """(z, y, x[, component]) values as an owned copy in DTCC's y, x, z-fastest cell order."""
     arr = np.asarray(values)
@@ -45,25 +48,10 @@ def _dtcc_order(values):
         trailing = arr.shape[3:]
         c = int(np.prod(trailing)) if trailing else 1
         out_shape = (ny * nx * nz, *trailing)
-        if arr.dtype == np.float32:
-            out = np.empty(out_shape, dtype=np.float32)
-            _qes._transpose_zyx_to_yxz_f32(arr, out, nz, ny, nx, c)
-            return out
-        if arr.dtype == np.float64:
-            out = np.empty(out_shape, dtype=np.float64)
-            _qes._transpose_zyx_to_yxz_f64(arr, out, nz, ny, nx, c)
-            return out
-        if arr.dtype == np.int32:
-            out = np.empty(out_shape, dtype=np.int32)
-            _qes._transpose_zyx_to_yxz_i32(arr, out, nz, ny, nx, c)
-            return out
-        if arr.dtype == np.uint8:
-            out = np.empty(out_shape, dtype=np.uint8)
-            _qes._transpose_zyx_to_yxz_u8(arr, out, nz, ny, nx, c)
-            return out
-        if arr.dtype == np.bool_:
-            out = np.empty(out_shape, dtype=np.bool_)
-            _qes._transpose_zyx_to_yxz_u8(arr.view(np.uint8), out.view(np.uint8), nz, ny, nx, c)
+        if arr.dtype in _TRANSPOSED_DTYPES:
+            out = np.empty(out_shape, dtype=arr.dtype)
+            source, target = (arr.view(np.uint8), out.view(np.uint8)) if arr.dtype == np.bool_ else (arr, out)
+            _qes._transpose_zyx_to_yxz(source, target, nz, ny, nx, c)
             return out
     return arr.transpose(1, 2, 0, *range(3, arr.ndim)).reshape(-1, *arr.shape[3:]).copy()
 
@@ -78,13 +66,9 @@ def _dtcc_order_masked_nan(values, mask):
         c = int(np.prod(trailing)) if trailing else 1
         out_shape = (ny * nx * nz, *trailing)
         msk_u8 = np.ascontiguousarray(msk, dtype=bool).view(np.uint8)
-        if arr.dtype == np.float32:
-            out = np.empty(out_shape, dtype=np.float32)
-            _qes._transpose_zyx_to_yxz_masked_nan_f32(arr, msk_u8, out, nz, ny, nx, c)
-            return out
-        if arr.dtype == np.float64:
-            out = np.empty(out_shape, dtype=np.float64)
-            _qes._transpose_zyx_to_yxz_masked_nan_f64(arr, msk_u8, out, nz, ny, nx, c)
+        if arr.dtype in (np.float32, np.float64):
+            out = np.empty(out_shape, dtype=arr.dtype)
+            _qes._transpose_zyx_to_yxz_masked_nan(arr, msk_u8, out, nz, ny, nx, c)
             return out
     expanded = msk.reshape(*msk.shape, *([1] * (arr.ndim - msk.ndim)))
     return _dtcc_order(np.where(expanded, arr, np.nan))

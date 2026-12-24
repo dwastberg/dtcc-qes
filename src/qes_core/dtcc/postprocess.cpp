@@ -20,9 +20,11 @@ inline double safe_speed3(double u, double v, double w) noexcept
   return std::hypot(u, v, w);
 }
 
+}  // namespace
+
 template <typename T>
-void stress_validity_batch_impl(const T *stress, std::size_t n,
-                                std::uint8_t *valid, double *tolerance) noexcept
+void stress_validity_batch(const T *stress, std::size_t n,
+                           std::uint8_t *valid, double *tolerance) noexcept
 {
   const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(n);
 #pragma omp parallel for schedule(static) if (count >= 16384)
@@ -34,7 +36,7 @@ void stress_validity_batch_impl(const T *stress, std::size_t n,
 }
 
 template <typename T>
-void speed_batch_impl(const T *velocity, std::size_t n, double *out) noexcept
+void speed_batch(const T *velocity, std::size_t n, double *out) noexcept
 {
   const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(n);
 #pragma omp parallel for schedule(static) if (count >= 32768)
@@ -45,8 +47,8 @@ void speed_batch_impl(const T *velocity, std::size_t n, double *out) noexcept
 }
 
 template <typename T>
-void physical_k_batch_impl(const T *stress, const std::uint8_t *covered,
-                           const std::uint8_t *valid, std::size_t n, double *out) noexcept
+void physical_k_batch(const T *stress, const std::uint8_t *covered,
+                      const std::uint8_t *valid, std::size_t n, double *out) noexcept
 {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(n);
@@ -63,10 +65,10 @@ void physical_k_batch_impl(const T *stress, const std::uint8_t *covered,
 }
 
 template <typename TS, typename TV>
-void streamwise_std_batch_impl(const TS *stress, const TV *velocity,
-                               const std::uint8_t *covered, const std::uint8_t *valid,
-                               const double *tolerance, std::size_t n,
-                               double *std_out, double *ti_out) noexcept
+void streamwise_std_batch(const TS *stress, const TV *velocity,
+                          const std::uint8_t *covered, const std::uint8_t *valid,
+                          const double *tolerance, std::size_t n,
+                          double *std_out, double *ti_out) noexcept
 {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(n);
@@ -118,8 +120,8 @@ void streamwise_std_batch_impl(const TS *stress, const TV *velocity,
 }
 
 template <typename T>
-void transpose_zyx_to_yxz_impl(const T *src, T *dst,
-                               std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
+void transpose_zyx_to_yxz(const T *src, T *dst,
+                          std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
 {
   const std::size_t total = nz * ny * nx;
   if (total == 0 || c == 0) return;
@@ -201,8 +203,8 @@ void transpose_zyx_to_yxz_impl(const T *src, T *dst,
 }
 
 template <typename T>
-void transpose_zyx_to_yxz_masked_nan_impl(const T *src, const std::uint8_t *mask, T *dst,
-                                          std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
+void transpose_zyx_to_yxz_masked_nan(const T *src, const std::uint8_t *mask, T *dst,
+                                     std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
 {
   const std::size_t total = nz * ny * nx;
   if (total == 0 || c == 0) return;
@@ -297,108 +299,33 @@ void transpose_zyx_to_yxz_masked_nan_impl(const T *src, const std::uint8_t *mask
   }
 }
 
-}  // namespace
+template void stress_validity_batch(const float *, std::size_t, std::uint8_t *, double *) noexcept;
+template void stress_validity_batch(const double *, std::size_t, std::uint8_t *, double *) noexcept;
+template void speed_batch(const float *, std::size_t, double *) noexcept;
+template void speed_batch(const double *, std::size_t, double *) noexcept;
+template void physical_k_batch(const float *, const std::uint8_t *, const std::uint8_t *, std::size_t, double *) noexcept;
+template void physical_k_batch(const double *, const std::uint8_t *, const std::uint8_t *, std::size_t, double *) noexcept;
 
-void stress_validity_batch_f32(const float *stress, std::size_t n,
-                               std::uint8_t *valid, double *tolerance) noexcept
-{
-  stress_validity_batch_impl(stress, n, valid, tolerance);
-}
+#define INSTANTIATE_STREAMWISE(TS, TV) \
+  template void streamwise_std_batch(const TS *, const TV *, const std::uint8_t *, const std::uint8_t *, \
+                                     const double *, std::size_t, double *, double *) noexcept;
+INSTANTIATE_STREAMWISE(float, float)
+INSTANTIATE_STREAMWISE(double, double)
+INSTANTIATE_STREAMWISE(float, double)
+INSTANTIATE_STREAMWISE(double, float)
+#undef INSTANTIATE_STREAMWISE
 
-void stress_validity_batch_f64(const double *stress, std::size_t n,
-                               std::uint8_t *valid, double *tolerance) noexcept
-{
-  stress_validity_batch_impl(stress, n, valid, tolerance);
-}
+#define INSTANTIATE_TRANSPOSE(T) \
+  template void transpose_zyx_to_yxz(const T *, T *, std::size_t, std::size_t, std::size_t, std::size_t) noexcept;
+INSTANTIATE_TRANSPOSE(float)
+INSTANTIATE_TRANSPOSE(double)
+INSTANTIATE_TRANSPOSE(std::int32_t)
+INSTANTIATE_TRANSPOSE(std::uint8_t)
+#undef INSTANTIATE_TRANSPOSE
 
-void speed_batch_f32(const float *velocity, std::size_t n, double *out) noexcept
-{
-  speed_batch_impl(velocity, n, out);
-}
-
-void speed_batch_f64(const double *velocity, std::size_t n, double *out) noexcept
-{
-  speed_batch_impl(velocity, n, out);
-}
-
-void physical_k_batch_f32(const float *stress, const std::uint8_t *covered,
-                          const std::uint8_t *valid, std::size_t n, double *out) noexcept
-{
-  physical_k_batch_impl(stress, covered, valid, n, out);
-}
-
-void physical_k_batch_f64(const double *stress, const std::uint8_t *covered,
-                          const std::uint8_t *valid, std::size_t n, double *out) noexcept
-{
-  physical_k_batch_impl(stress, covered, valid, n, out);
-}
-
-void streamwise_std_batch_f32_f32(const float *stress, const float *velocity,
-                                  const std::uint8_t *covered, const std::uint8_t *valid,
-                                  const double *tolerance, std::size_t n,
-                                  double *std_out, double *ti_out) noexcept
-{
-  streamwise_std_batch_impl(stress, velocity, covered, valid, tolerance, n, std_out, ti_out);
-}
-
-void streamwise_std_batch_f64_f64(const double *stress, const double *velocity,
-                                  const std::uint8_t *covered, const std::uint8_t *valid,
-                                  const double *tolerance, std::size_t n,
-                                  double *std_out, double *ti_out) noexcept
-{
-  streamwise_std_batch_impl(stress, velocity, covered, valid, tolerance, n, std_out, ti_out);
-}
-
-void streamwise_std_batch_f32_f64(const float *stress, const double *velocity,
-                                  const std::uint8_t *covered, const std::uint8_t *valid,
-                                  const double *tolerance, std::size_t n,
-                                  double *std_out, double *ti_out) noexcept
-{
-  streamwise_std_batch_impl(stress, velocity, covered, valid, tolerance, n, std_out, ti_out);
-}
-
-void streamwise_std_batch_f64_f32(const double *stress, const float *velocity,
-                                  const std::uint8_t *covered, const std::uint8_t *valid,
-                                  const double *tolerance, std::size_t n,
-                                  double *std_out, double *ti_out) noexcept
-{
-  streamwise_std_batch_impl(stress, velocity, covered, valid, tolerance, n, std_out, ti_out);
-}
-
-void transpose_zyx_to_yxz_f32(const float *src, float *dst,
-                              std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
-{
-  transpose_zyx_to_yxz_impl(src, dst, nz, ny, nx, c);
-}
-
-void transpose_zyx_to_yxz_f64(const double *src, double *dst,
-                              std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
-{
-  transpose_zyx_to_yxz_impl(src, dst, nz, ny, nx, c);
-}
-
-void transpose_zyx_to_yxz_i32(const std::int32_t *src, std::int32_t *dst,
-                              std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
-{
-  transpose_zyx_to_yxz_impl(src, dst, nz, ny, nx, c);
-}
-
-void transpose_zyx_to_yxz_u8(const std::uint8_t *src, std::uint8_t *dst,
-                             std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
-{
-  transpose_zyx_to_yxz_impl(src, dst, nz, ny, nx, c);
-}
-
-void transpose_zyx_to_yxz_masked_nan_f32(const float *src, const std::uint8_t *mask, float *dst,
-                                         std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
-{
-  transpose_zyx_to_yxz_masked_nan_impl(src, mask, dst, nz, ny, nx, c);
-}
-
-void transpose_zyx_to_yxz_masked_nan_f64(const double *src, const std::uint8_t *mask, double *dst,
-                                         std::size_t nz, std::size_t ny, std::size_t nx, std::size_t c) noexcept
-{
-  transpose_zyx_to_yxz_masked_nan_impl(src, mask, dst, nz, ny, nx, c);
-}
+template void transpose_zyx_to_yxz_masked_nan(const float *, const std::uint8_t *, float *, std::size_t, std::size_t,
+                                              std::size_t, std::size_t) noexcept;
+template void transpose_zyx_to_yxz_masked_nan(const double *, const std::uint8_t *, double *, std::size_t, std::size_t,
+                                              std::size_t, std::size_t) noexcept;
 
 }  // namespace dtcc_qes

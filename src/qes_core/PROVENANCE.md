@@ -67,10 +67,7 @@ loops; `SpreadingWake` is not derived from QES):
   `PolygonBlendedWake.cpp` (`wake_blend`), `TallBuildingZone.cpp`
   (`tall_buildings`), `AngleFade.h` (`angle_fade`), `CavityFrame.h`;
 - geometry: `FacadeRuns.h` (façade runs and polygon predicates);
-- turbulence: `FixedSpan.h` (8 m horizontal derivative span), `LayerProfile.{h,cpp}`;
-- research canyon path (private, unqualified): `canyon_kernel.h`, `CanyonJoin.h`,
-  `CanyonPreflight.h`, `CanyonRoofWriteTrace.h`, `CanyonRoofProtection.h`,
-  `CanyonRoofAudit.h` and `CanyonWAudit.h`.
+- turbulence: `FixedSpan.h` (8 m horizontal derivative span), `LayerProfile.{h,cpp}`.
 
 Plan and result documents named below (for example `SOLVER_STOP_RULE.md` or
 `WAKE_UPDATE_V2.md`) are internal records kept with the qualification evidence;
@@ -155,8 +152,8 @@ it says otherwise.
   cavity remains independent. These deliberate changes are archived separately
   from S0/S1; the solver arithmetic and ordering are unchanged.
 - **Kept for their own decisions:** cut cells, `StreetCanyonModified`, OptiX
-  mixing lengths and the `HAS_CUDA` hooks. All but `StreetCanyonModified` were
-  removed later (see the main-source cleanup below).
+  mixing lengths and the `HAS_CUDA` hooks. All were removed later (see the
+  main-source cleanup and the December 2026 consolidation below).
 
 - **Canonical footprints, explicit rings and exposed faces.** `BuildingArrays`
   accepts optional global ring offsets aligned with building vertex offsets.
@@ -276,11 +273,21 @@ path for its helper; supported geometry has always used stair-step cells. Wall
 setup retains its stair-step coefficient arithmetic and removes cut-cell
 reconciliation and redundant neighbor writes. Turbulence methods 0/1 remain.
 
-`StreetCanyonModified` is still used by the protected horizontal overlays and
-by native ring/exposure checks. Non-local mixing was kept here as a callable
+`StreetCanyonModified` was kept here for the protected horizontal overlays and
+native ring/exposure checks, and removed in December 2026 (below). Non-local mixing was kept here as a callable
 inherited model and removed in the publication cleanup below. These are not discarded
-canopy/wake research implementations. The private canyon contract is now
-`CanyonOptions`/`CanyonData`, with only implemented controls.
+canopy/wake research implementations.
+
+### Consolidation (December 2026)
+
+The finished protected-canyon study is removed: `StreetCanyonModified` (QES
+street-canyon flag 2, which the runner never accepted), the
+`horizontal_reference_v1` and `joined_v1` overlays, their audits and test hook.
+The staged capture behind `_solve_experiment` stays, as
+`ResearchOptions`/`ResearchData`. `TURBGeneralData` evaluates its per-cell
+closure in one place (`CellKernel`) for the volume, layer and in-place outputs;
+the field-by-field steps remain for the trace observers. Results are bitwise
+unchanged.
 
 The runner's scoped cleanup owns failure cleanup; its write-only phase enum and
 redundant catch-all cleanup were removed. Public progress remains independently

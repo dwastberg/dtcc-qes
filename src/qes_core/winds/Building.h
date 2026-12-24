@@ -218,10 +218,6 @@ public:
   {
   }
 
-  virtual void streetCanyonModified(WINDSGeneralData *WGD)
-  {
-  }
-
   virtual void sideWall(WINDSGeneralData *WGD)
   {
   }

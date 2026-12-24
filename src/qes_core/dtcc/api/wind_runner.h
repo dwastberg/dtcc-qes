@@ -25,7 +25,7 @@ public:
                const TurbulenceSettings &, Messages &);
   WindData solve(const WindCondition &, const SolverOptions &, Messages &, const SolverControl * = nullptr,
                  const std::function<double()> &native_test_clock = {},
-                 const CanyonOptions *experiment = nullptr,
+                 const ResearchOptions *experiment = nullptr,
                  const ReadOnlyTraceOptions *trace = nullptr,
                  const PlaneOptions *plane = nullptr);
 
