@@ -13,6 +13,7 @@ from . import comfort
 from ._dataset_city import DATASET_CRS
 
 WEATHER_POLICY = "paired-hourly-v1"
+CRITERIA = {"nen8100": comfort.NEN8100, "city_of_london": comfort.CITY_OF_LONDON, "lawson_2019": comfort.CITY_OF_LONDON}
 EXPOSURES = {"open": 0.03, "suburban": 0.3, "urban": 1.0}
 SECTOR_WIDTH = 22.5
 DIRECTIONS = tuple(np.arange(0., 360., SECTOR_WIDTH))
@@ -145,7 +146,7 @@ def adapt_climate(weather, args):
     if fraction < 0.9 or any(value < 0.8 for value in monthly.values()):
         raise ValueError(f"Insufficient paired historical wind coverage: {fraction:.1%}; "
                          "require 90% overall and 80% in every requested month")
-    if args.criterion == "city_of_london":
+    if CRITERIA[args.criterion].seasonal_comfort:
         month_numbers = months.astype(int) % 12 + 1
         for name, numbers in comfort.SEASONS.items():
             if not np.any(valid & np.isin(month_numbers, numbers)):

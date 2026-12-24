@@ -14,7 +14,7 @@ from ._statistics import (
     _stress_validity, _velocity_magnitude, _streamwise_std, _streamwise_std_and_ti,
     _turbulence_intensity, _physical_k,
 )
-from ._validation import finite_float
+from ._validation import finite_float, is_increasing
 
 __all__ = ["WindResult", "WindSample", "WindPointSample", "SamplingSupport", "SolveDiagnostics",
            "ConvergenceError", "TurbulenceFields", "WakeFields", "MixingLengthField"]
@@ -26,6 +26,11 @@ WIND_BASIS = ("execution", "legacy_converged")
 def _solid(flags):
     """QES classifications 0 (building) and 2 (terrain); wake/cavity flags describe air."""
     return (flags == 0) | (flags == 2)
+
+
+def _speedup(speed, reference):
+    """speed / reference; NaN where a calm or missing reference leaves it undefined."""
+    return speed / reference if reference is not None and reference > 0 else np.full_like(speed, np.nan)
 
 
 def _no_turbulence(owner):
@@ -212,8 +217,7 @@ def _inflow_tke(metadata, heights, inflow_tke):
             table_z, table_k = (np.asarray(a, dtype=np.float64) for a in inflow_tke)
         except (TypeError, ValueError) as error:
             raise ValueError("inflow_tke must be None, a number, a callable or a (heights, values) pair") from error
-        if (table_z.ndim != 1 or table_z.shape != table_k.shape or not len(table_z)
-                or not np.isfinite(table_z).all() or np.any(table_z <= 0) or np.any(np.diff(table_z) <= 0)):
+        if table_z.shape != table_k.shape or not is_increasing(table_z) or table_z[0] <= 0:
             raise ValueError("inflow_tke heights must be finite, positive and increasing, one value each")
         values = np.interp(np.log(np.maximum(z, 1e-12)), np.log(table_z), table_k)
     if not np.isfinite(values).all() or np.any(values < 0):
@@ -420,6 +424,109 @@ class WindPointSample(_SampleStatistics):
 
 
 
+def _requested_points(points):
+    """An owned finite float64 (n, 3) copy of the probe coordinates."""
+    try:
+        requested = np.asarray(points)
+        if requested.ndim != 2 or requested.shape[1] != 3 or requested.dtype.kind not in "iuf":
+            raise ValueError
+        requested = np.array(requested, dtype=np.float64, copy=True)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("points must be a finite numeric array with shape (n, 3)") from error
+    if not np.isfinite(requested).all():
+        raise ValueError("points must be a finite numeric array with shape (n, 3)")
+    return requested
+
+
+def _stencil(axes, requested, method):
+    """Per axis the lower and upper centre index and the upper weight, plus the sampled coordinates."""
+    lows, highs, weights = [], [], []
+    sampled = np.empty_like(requested)
+    for dim, axis in enumerate(axes):
+        values = requested[:, dim]
+        insertion = np.searchsorted(axis, values)
+        lo = np.clip(insertion - 1, 0, len(axis) - 1)
+        hi = np.clip(insertion, 0, len(axis) - 1)
+        if method == "nearest":
+            selected = np.where(values - axis[lo] <= axis[hi] - values, lo, hi)
+            lo = hi = selected
+            sampled[:, dim] = axis[selected]
+            weight = np.zeros(len(requested), dtype=np.float64)
+        else:
+            lo = np.where(values == axis[hi], hi, lo)
+            weight = np.divide(values - axis[lo], axis[hi] - axis[lo],
+                               out=np.zeros(len(requested)), where=hi != lo)
+            sampled[:, dim] = values
+        lows.append(lo)
+        highs.append(hi)
+        weights.append(weight)
+    return lows, highs, weights, sampled
+
+
+def _corners(lows, highs, weights, supported):
+    """Yield (slot, rows, weights of those rows, (x, y, z) indices) for the stencil corners in use."""
+    for slot, corner in enumerate(product((0, 1), repeat=3)):
+        active = supported.copy()
+        weight = np.ones(len(supported), dtype=np.float64)
+        indices = []
+        for dim, high in enumerate(corner):
+            indices.append(highs[dim] if high else lows[dim])
+            if high:
+                active &= highs[dim] != lows[dim]
+            weight *= weights[dim] if high else 1 - weights[dim]
+        rows = np.flatnonzero(active & (weight>0))
+        if not len(rows):
+            continue
+        yield slot, rows, weight[rows], tuple(index[rows] for index in indices)
+
+
+class _SupportRecorder:
+    """Collects the evidence of SamplingSupport while the stencil corners are summed."""
+
+    def __init__(self, count, turbulence, contributors):
+        self.solid_weight = np.zeros(count)
+        self.nonfinite_velocity = np.zeros(count, bool)
+        self.nonfinite_stress = np.zeros(count, bool)
+        self.invalid_source = np.zeros(count, bool)
+        self.details = None
+        if contributors:
+            self.details = dict(indices=np.full((count, 8, 3), -1, dtype=np.int64),
+                points=np.full((count, 8, 3), np.nan), weights=np.zeros((count, 8)),
+                solid=np.zeros((count, 8), bool),
+                computed=np.zeros((count, 8), bool) if turbulence else None,
+                covariance_valid=np.zeros((count, 8), bool) if turbulence else None)
+
+    def velocity(self, slot, rows, weight, cells, axes, solid, values):
+        self.solid_weight[rows] += weight * solid
+        self.nonfinite_velocity[rows] |= ~np.isfinite(values).all(axis=-1)
+        if self.details is not None:
+            self.details["indices"][rows, slot] = np.column_stack(cells)
+            self.details["points"][rows, slot] = np.column_stack([axis[c] for axis, c in zip(axes, cells)])
+            self.details["weights"][rows, slot] = weight
+            self.details["solid"][rows, slot] = solid
+
+    def stress(self, slot, rows, computed, cell_valid, values):
+        self.nonfinite_stress[rows] |= ~np.isfinite(values).all(axis=-1)
+        self.invalid_source[rows] |= computed & ~cell_valid
+        if self.details is not None:
+            self.details["computed"][rows, slot] = computed
+            self.details["covariance_valid"][rows, slot] = cell_valid
+
+    def finish(self, in_domain, supported, turbulence):
+        """The SamplingSupport; ``turbulence`` is (covered, contributors, interpolant_valid) or None."""
+        reasons = dict(outside_domain=~in_domain, outside_center_range=in_domain & ~supported,
+            positive_solid_weight=self.solid_weight > 0, nonfinite_velocity=self.nonfinite_velocity)
+        if turbulence is not None:
+            covered, contributors, interpolant_valid = turbulence
+            reasons.update(uncomputed_contributor=supported & ~covered,
+                invalid_contributor_covariance=self.invalid_source,
+                invalid_interpolant=covered & ~interpolant_valid, nonfinite_stress=self.nonfinite_stress)
+        self.solid_weight[~supported] = np.nan
+        return SamplingSupport(supported & (self.solid_weight == 0), self.solid_weight,
+            *((None,) * 3 if turbulence is None else (mask.copy() for mask in turbulence)),
+            tuple(tuple(name for name, mask in reasons.items() if mask[i]) for i in range(len(supported))), self.details)
+
+
 @dataclass(frozen=True)
 class WindResult:
     """Owned arrays in the local frame; global coordinates add ``origin``.
@@ -509,9 +616,7 @@ class WindResult:
     @property
     def speedup(self):
         """Mean speed / declared reference speed; NaN for calm/missing reference."""
-        reference = self.reference_speed
-        speed = self.speed
-        return speed / reference if reference is not None and reference > 0 else np.full_like(speed, np.nan)
+        return _speedup(self.speed, self.reference_speed)
 
     @property
     def streamwise_std(self):
@@ -579,12 +684,10 @@ class WindResult:
         # Widen the stored coordinates, not the request: NumPy's weak scalar
         # promotion would otherwise round a Python float to a float32 centre.
         centres = np.asarray(self.z, dtype=np.float64)
-        if (centres.ndim != 1 or not len(centres) or not np.isfinite(centres).all()
-                or np.any(np.diff(centres) <= 0)):
+        if not is_increasing(centres):
             raise ValueError("z must contain finite, strictly increasing cell centres")
         shape = (len(centres), len(self.y), len(self.x))
-        if self.velocity.shape != shape + (3,) or self.cell_flags.shape != shape:
-            raise ValueError("Velocity and cell flags must match the result's coordinate axes")
+        self._check_field_shapes(shape)
         faces = uniform_faces(len(centres), self.resolution) if self.z_faces is None else np.asarray(self.z_faces)
         top = float(faces[-1])
         if not np.isfinite(top) or not 0 <= requested <= top:
@@ -662,6 +765,48 @@ class WindResult:
                           requested, sampled, method, self.origin, self.crs,stress,stress_valid,
                           _stress_contributors_valid=contributors, **wake)
 
+    def _check_field_shapes(self, shape):
+        if self.velocity.shape != (*shape, 3) or self.cell_flags.shape != shape:
+            raise ValueError("Velocity and cell flags must match the result's coordinate axes")
+
+    def _sampling_frame(self, frame):
+        """Float64 centre axes (x, y, z) and the domain's lower and upper corners in the requested frame."""
+        axes = [np.asarray(axis, dtype=np.float64) for axis in (self.x, self.y, self.z)]
+        for name, axis in zip("xyz", axes):
+            if not is_increasing(axis):
+                raise ValueError(f"{name} must contain finite, strictly increasing cell centres")
+        shape = tuple(len(axis) for axis in reversed(axes))
+        self._check_field_shapes(shape)
+        spacing = finite_float(self.resolution, "resolution must be finite and positive")
+        if spacing <= 0:
+            raise ValueError("resolution must be finite and positive")
+        if self.z_faces is None:
+            top = float(uniform_faces(len(self.z), self.resolution)[-1])
+        else:
+            faces = np.asarray(self.z_faces, dtype=np.float64)
+            if faces.shape != (len(self.z) + 1,) or not is_increasing(faces) or faces[0] != 0:
+                raise ValueError("z_faces must contain increasing physical faces starting at zero")
+            top = float(faces[-1])
+        lower = np.array([axes[0][0] - spacing/2, axes[1][0] - spacing/2, 0])
+        # Centre coordinates are rounded individually in native float32.
+        # Count * spacing recovers physical extents without accumulating the
+        # final centre's rounding error at the outer horizontal faces.
+        upper = lower + np.array([len(self.x)*spacing, len(self.y)*spacing, top])
+        if frame == "global":
+            try:
+                origin = np.asarray(self.origin, dtype=np.float64)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError("origin must contain three finite coordinates for global sampling") from error
+            if origin.shape != (3,) or not np.isfinite(origin).all():
+                raise ValueError("origin must contain three finite coordinates for global sampling")
+            with np.errstate(over="ignore", invalid="ignore"):
+                axes = [axis + offset for axis, offset in zip(axes, origin)]
+                lower, upper = lower + origin, upper + origin
+            if (not np.isfinite(lower).all() or not np.isfinite(upper).all() or np.any(upper <= lower)
+                    or any(not np.isfinite(axis).all() or np.any(axis[1:] <= axis[:-1]) for axis in axes)):
+                raise ValueError("global coordinate precision must preserve finite, distinct cell centres and faces")
+        return axes, lower, upper
+
     def sample_points(self, points, method="nearest", *, frame="local", diagnostics=False,
                       include_contributors=False, inflow_tke=None) -> WindPointSample:
         """Sample finite probe coordinates supplied as an (n,3) numeric array.
@@ -704,93 +849,21 @@ class WindResult:
             raise ValueError("method must be 'nearest' or 'linear'")
         if not isinstance(frame, str) or frame not in ("local", "global"):
             raise ValueError("frame must be 'local' or 'global'")
-        try:
-            requested = np.asarray(points)
-            if requested.ndim != 2 or requested.shape[1] != 3 or requested.dtype.kind not in "iuf":
-                raise ValueError
-            requested = np.array(requested, dtype=np.float64, copy=True)
-        except (TypeError, ValueError, OverflowError) as error:
-            raise ValueError("points must be a finite numeric array with shape (n, 3)") from error
-        if not np.isfinite(requested).all():
-            raise ValueError("points must be a finite numeric array with shape (n, 3)")
-        axes = [np.asarray(axis, dtype=np.float64) for axis in (self.x, self.y, self.z)]
-        for name, axis in zip("xyz", axes):
-            if (axis.ndim != 1 or not len(axis) or not np.isfinite(axis).all()
-                    or np.any(np.diff(axis) <= 0)):
-                raise ValueError(f"{name} must contain finite, strictly increasing cell centres")
+        requested = _requested_points(points)
+        axes, lower, upper = self._sampling_frame(frame)
         shape = tuple(len(axis) for axis in reversed(axes))
-        if self.velocity.shape != (*shape, 3) or self.cell_flags.shape != shape:
-            raise ValueError("Velocity and cell flags must match the result's coordinate axes")
-        spacing = finite_float(self.resolution, "resolution must be finite and positive")
-        if spacing <= 0:
-            raise ValueError("resolution must be finite and positive")
-        if self.z_faces is None:
-            top = float(uniform_faces(len(self.z), self.resolution)[-1])
-        else:
-            faces = np.asarray(self.z_faces, dtype=np.float64)
-            if (faces.shape != (len(self.z) + 1,) or not np.isfinite(faces).all()
-                    or faces[0] != 0 or np.any(np.diff(faces) <= 0)):
-                raise ValueError("z_faces must contain increasing physical faces starting at zero")
-            top = float(faces[-1])
-        lower = np.array([axes[0][0] - spacing/2, axes[1][0] - spacing/2, 0])
-        # Centre coordinates are rounded individually in native float32.
-        # Count * spacing recovers physical extents without accumulating the
-        # final centre's rounding error at the outer horizontal faces.
-        upper = lower + np.array([len(self.x)*spacing, len(self.y)*spacing, top])
-        if frame == "global":
-            try:
-                origin = np.asarray(self.origin, dtype=np.float64)
-            except (TypeError, ValueError, OverflowError) as error:
-                raise ValueError("origin must contain three finite coordinates for global sampling") from error
-            if origin.shape != (3,) or not np.isfinite(origin).all():
-                raise ValueError("origin must contain three finite coordinates for global sampling")
-            with np.errstate(over="ignore", invalid="ignore"):
-                axes = [axis + offset for axis, offset in zip(axes, origin)]
-                lower, upper = lower + origin, upper + origin
-            if (not np.isfinite(lower).all() or not np.isfinite(upper).all() or np.any(upper <= lower)
-                    or any(not np.isfinite(axis).all() or np.any(axis[1:] <= axis[:-1]) for axis in axes)):
-                raise ValueError("global coordinate precision must preserve finite, distinct cell centres and faces")
-        supported = ((requested >= lower) & (requested <= upper)).all(axis=1)
-        in_domain = supported.copy() if diagnostics else None
-        lows, highs, weights = [], [], []
-        sampled = np.empty_like(requested)
-        for dim, axis in enumerate(axes):
-            values = requested[:, dim]
-            insertion = np.searchsorted(axis, values)
-            lo = np.clip(insertion - 1, 0, len(axis) - 1)
-            hi = np.clip(insertion, 0, len(axis) - 1)
-            if method == "nearest":
-                selected = np.where(values - axis[lo] <= axis[hi] - values, lo, hi)
-                lo = hi = selected
-                sampled[:, dim] = axis[selected]
-                weight = np.zeros(len(requested), dtype=np.float64)
-            else:
-                supported &= (values >= axis[0]) & (values <= axis[-1])
-                lo = np.where(values == axis[hi], hi, lo)
-                weight = np.divide(values - axis[lo], axis[hi] - axis[lo],
-                                   out=np.zeros(len(requested)), where=hi != lo)
-                sampled[:, dim] = values
-            lows.append(lo)
-            highs.append(hi)
-            weights.append(weight)
+        supported = in_domain = ((requested >= lower) & (requested <= upper)).all(axis=1)
+        if method == "linear":
+            supported = supported & np.logical_and.reduce(
+                [(requested[:, dim] >= axis[0]) & (requested[:, dim] <= axis[-1]) for dim, axis in enumerate(axes)])
+        lows, highs, weights, sampled = _stencil(axes, requested, method)
         sampled[~supported] = np.nan
 
         velocity = np.zeros((len(requested), 3), dtype=np.float64)
         valid = supported.copy()
         fields = self.turbulence
-        stress = stress_valid = contributors = None
-        support = None
-        if diagnostics:
-            solid_weight=np.zeros(len(requested));nonfinite_velocity=np.zeros(len(requested),bool)
-            nonfinite_stress=np.zeros(len(requested),bool)
-            invalid_source=np.zeros(len(requested),bool)
-            details=None
-            if include_contributors:
-                details=dict(indices=np.full((len(requested),8,3),-1,dtype=np.int64),
-                    points=np.full((len(requested),8,3),np.nan),weights=np.zeros((len(requested),8)),
-                    solid=np.zeros((len(requested),8),bool),
-                    computed=None if fields is None else np.zeros((len(requested),8),bool),
-                    covariance_valid=None if fields is None else np.zeros((len(requested),8),bool))
+        stress = stress_valid = contributors = support = None
+        recorder = _SupportRecorder(len(requested), fields is not None, include_contributors) if diagnostics else None
         if fields is not None:
             if fields.stress.shape != (*shape, 6) or fields.computed.shape != shape:
                 raise ValueError("Turbulence stress and coverage must match the result's coordinate axes")
@@ -803,47 +876,27 @@ class WindResult:
                 raise ValueError("Wake fields must match the result's coordinate axes")
             deficit = np.zeros(len(requested), dtype=np.float64)
             tke = np.zeros(len(requested), dtype=np.float64)
-        for slot,corner in enumerate(product((0, 1), repeat=3)):
-            active = supported.copy()
-            weight = np.ones(len(requested), dtype=np.float64)
-            indices = []
-            for dim, high in enumerate(corner):
-                indices.append(highs[dim] if high else lows[dim])
-                if high:
-                    active &= highs[dim] != lows[dim]
-                weight *= weights[dim] if high else 1 - weights[dim]
-            rows = np.flatnonzero(active & (weight>0))
-            if not len(rows):
-                continue
-            index = tuple(indices[dim][rows] for dim in (2, 1, 0))
+        for slot, rows, weight, cells in _corners(lows, highs, weights, supported):
+            index = cells[::-1]
             values = np.asarray(self.velocity[index], dtype=np.float64)
             solid = _solid(self.cell_flags[index])
             valid[rows] &= ~solid & np.isfinite(values).all(axis=-1)
-            if diagnostics:
-                solid_weight[rows]+=weight[rows]*solid
-                nonfinite_velocity[rows] |= ~np.isfinite(values).all(axis=-1)
-                if details is not None:
-                    details['indices'][rows,slot]=np.column_stack([indices[d][rows] for d in range(3)])
-                    details['points'][rows,slot]=np.column_stack([axes[d][indices[d][rows]] for d in range(3)])
-                    details['weights'][rows,slot]=weight[rows];details['solid'][rows,slot]=solid
+            if recorder is not None:
+                recorder.velocity(slot, rows, weight, cells, axes, solid, values)
             with np.errstate(invalid="ignore", over="ignore"):
-                velocity[rows] += weight[rows, None] * values
+                velocity[rows] += weight[:, None] * values
             if wake_fields is not None:
-                deficit[rows] += weight[rows] * wake_fields.deficit[index]
-                tke[rows] += weight[rows] * wake_fields.tke[index]
+                deficit[rows] += weight * wake_fields.deficit[index]
+                tke[rows] += weight * wake_fields.tke[index]
             if fields is not None:
                 values = np.asarray(fields.stress[index], dtype=np.float64)
                 covered[rows] &= fields.computed[index]
                 cell_valid=_stress_validity(values)[0]
                 contributors[rows] &= fields.computed[index] & cell_valid
-                if diagnostics:
-                    nonfinite_stress[rows] |= ~np.isfinite(values).all(axis=-1)
-                    invalid_source[rows] |= fields.computed[index]&~cell_valid
-                    if details is not None:
-                        details['computed'][rows,slot]=fields.computed[index]
-                        details['covariance_valid'][rows,slot]=cell_valid
+                if recorder is not None:
+                    recorder.stress(slot, rows, fields.computed[index], cell_valid, values)
                 with np.errstate(invalid="ignore", over="ignore"):
-                    stress[rows] += weight[rows, None] * values
+                    stress[rows] += weight[:, None] * values
         valid &= np.isfinite(velocity).all(axis=-1)
         velocity[~valid] = np.nan
         wake = {}
@@ -857,18 +910,9 @@ class WindResult:
             stress[~covered] = np.nan
             interpolant_valid = _stress_validity(stress)[0]
             stress_valid = contributors & interpolant_valid
-        if diagnostics:
-            reasons=dict(outside_domain=~in_domain,outside_center_range=in_domain&~supported,
-                positive_solid_weight=solid_weight>0,nonfinite_velocity=nonfinite_velocity)
-            if fields is not None:
-                reasons.update(uncomputed_contributor=supported&~covered,
-                    invalid_contributor_covariance=invalid_source,
-                    invalid_interpolant=covered&~interpolant_valid,nonfinite_stress=nonfinite_stress)
-            solid_weight[~supported]=np.nan
-            support=SamplingSupport(supported&(solid_weight==0),solid_weight,
-                None if fields is None else covered.copy(),None if fields is None else contributors.copy(),
-                None if fields is None else interpolant_valid.copy(),
-                tuple(tuple(name for name,mask in reasons.items() if mask[i]) for i in range(len(requested))),details)
+        if recorder is not None:
+            support = recorder.finish(in_domain, supported,
+                None if fields is None else (covered, contributors, interpolant_valid))
         return WindPointSample(requested, sampled, velocity, valid, method, frame, self.origin, self.crs,
                                stress, stress_valid, _stress_contributors_valid=contributors,support=support, **wake)
 
@@ -910,9 +954,7 @@ class WindResult:
         grid.add_field(Field(name="cell_flags", unit="1", values=flags, association="cell",
                              description="QES cell classification; 0 building, 2 terrain"))
         if include_speedup:
-            reference = self.reference_speed
-            speedup = speed / reference if reference is not None and reference > 0 else np.full_like(speed, np.nan)
-            grid.add_field(Field(name="speedup", unit="1", values=speedup,
+            grid.add_field(Field(name="speedup", unit="1", values=_speedup(speed, self.reference_speed),
                                  association="cell", description="Mean speed / declared profile reference; undefined for calm reference"))
         if self.wake is not None:
             grid.add_field(Field(name="wake_deficit", unit="1", association="cell",

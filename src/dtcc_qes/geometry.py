@@ -16,13 +16,13 @@ from shapely.strtree import STRtree
 
 from . import _qes
 from ._grid import cell_centres, uniform_centres
+from ._validation import real
 from .result import WindResult, _solid
 from .vertical_grid import GridPreview, VerticalGrid
 
 __all__ = ["GeometryReport", "check_geometry"]
 
 _CHUNK = 65536  # points per vectorized shapely query
-from ._validation import real
 
 
 class _BudgetReached(Exception):
@@ -367,7 +367,7 @@ def check_geometry(city, grid, *, points=(), routes=(), heights=(1.5,), footprin
         resolution=grid.resolution,shape=[len(grid.z),len(grid.y),len(grid.x)],
         preparation_seconds=prep_seconds,analysis_seconds=time.monotonic()-analysis_start,
         limits=dict(max_queries=max_queries,max_slices=max_slices,max_seconds=max_seconds,max_witnesses=max_witnesses),
-        mask_hash=None if flags is None else hashlib.sha256(np.ascontiguousarray((flags==0)|(flags==2)).tobytes()).hexdigest(),
+        mask_hash=None if flags is None else hashlib.sha256(np.ascontiguousarray(_solid(flags)).tobytes()).hexdigest(),
         slices=slices,terrain=prepared.terrain,
         scope='horizontal flat-terrain geometry diagnostic; not validated pedestrian accessibility')
     return GeometryReport(json.dumps(payload,sort_keys=True,allow_nan=False))

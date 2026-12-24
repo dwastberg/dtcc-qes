@@ -14,6 +14,14 @@ energy-capped cells and, through two additions to the default package, in the wa
 turned more than 22.5 degrees from the wind and inside street canyons. The default
 solver is now MGCG, and the `pedestrian-v1` policy is removed.
 
+- **`lawson_2019` weather is checked before any solve.** The early check that every season has weather
+  compared the criterion name with `"city_of_london"`, so the alias `lawson_2019` solved every direction before
+  failing. Both names now fail before the city is fetched.
+- **Python cleanup; no change to results.** The comfort dataset has one path for all worker counts, `wind.run`
+  and prepared runs share their set-up, the long domain, footprint and sampling functions are split, and the
+  parameterizations are table-driven. Their full description moved from the docstring to
+  `docs/parameterizations.md`. `domain` metadata of prepared footprint runs lists `profile` and `footprints` in
+  the same order as `wind.run`. The unused property `QESWindArgs.reference_condition` is removed.
 - **MGCG is the default solver; changes default results.** `wind.Solver()` now resolves `method="mgcg"`, and
   the comfort and wind datasets use it. Bounded (time-budgeted, monitored) solves run SOR only, so with a
   budget and monitor, and with an explicit `relaxation`, a left-out method resolves to `"sor"`;

@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 from ._grid import MAX_AXIS_CELLS, cell_centres
-from ._validation import construct, real, versioned_mapping
+from ._validation import construct, is_increasing, real, versioned_mapping
 
 __all__ = ["VerticalGrid", "GridPreview"]
 
@@ -109,8 +109,7 @@ def effective_faces(layers):
     if (not np.isfinite(values).all() or np.any(values <= 0)
             or not np.isfinite(narrowed).all() or np.any(narrowed <= 0)):
         raise ValueError("Vertical layers must be positive and finite in float32")
-    if (not np.isfinite(faces).all() or not np.isfinite(centres).all()
-            or np.any(np.diff(faces) <= 0) or np.any(np.diff(centres) <= 0)):
+    if not is_increasing(faces) or not is_increasing(centres):
         raise ValueError("Vertical coordinates collapse or overflow in float32")
     if any(not np.isfinite(c).all() or np.any(c <= 0) for c in (*scales, *coefficients)):
         raise ValueError("Vertical layers cannot form positive finite float32 solver coefficients")
@@ -137,7 +136,7 @@ class VerticalGrid:
                 or not 3 <= len(values) <= 10001):
             raise ValueError("z_faces must contain 3..10001 numeric physical faces")
         values = values.astype(np.float64)
-        if not np.isfinite(values).all() or values[0] != 0 or np.any(np.diff(values) <= 0):
+        if not is_increasing(values) or values[0] != 0:
             raise ValueError("z_faces must start at zero and be finite and strictly increasing")
         effective_faces(np.diff(values))
         object.__setattr__(self, "faces", tuple(float(v) for v in values))

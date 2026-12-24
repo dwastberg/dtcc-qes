@@ -24,6 +24,7 @@ from ._city import (BASE_TOLERANCE, CityGeometry, check_extent, check_polygon, e
                     flat_base, narrowed_inside, native_arrays, number, repeated_vertex, translate,
                     _frame, _resolve_frame, _validate_city_objects)
 from ._grid import MAX_AXIS_CELLS, cell_centres, exceeds_index_limit, spacing_coefficient
+from ._validation import is_increasing
 from .footprints import Footprints
 
 
@@ -192,6 +193,20 @@ def _components(city):
     return proxy, mappings, holes
 
 
+def _polygons(union):
+    """The polygons of a unary_union result."""
+    return [union] if isinstance(union, Polygon) else list(union.geoms)
+
+
+def _indices_by_source(cells):
+    """Positions of the cells or solids each source contributes to."""
+    indices: dict[str, list[int]] = {}
+    for i, cell in enumerate(cells):
+        for source_id in cell.source_ids:
+            indices.setdefault(source_id, []).append(i)
+    return indices
+
+
 def _validate_partition(cells):
     polygons = [cell.polygon for cell in cells]
     tree = STRtree(polygons)
@@ -311,6 +326,105 @@ def _node_cells(cells):
     return _sorted_cells(result)
 
 
+def _extract_components(proxy, mappings, height_policy):
+    """extract_city on the component proxy, reporting errors with the original source IDs."""
+    try:
+        return extract_city(proxy, height_policy, _allow_contacts=True)
+    except ValueError as error:
+        # Replace labels in one pass: an original source ID may itself look
+        # like another internal component ID.
+        labels = {repr(component): repr(source) for component, source in mappings.items()}
+        message = str(error)
+        if labels:
+            message = re.sub("|".join(map(re.escape, labels)), lambda match: labels[match[0]], message)
+        raise ValueError(message) from error
+
+
+def _clean(flat, settings, remove_holes, source_ids):
+    """Core's cleaned and merged footprints; ``source_ids`` follow the order of the buildings."""
+    # Core has no lossy MultiSurface conversion to perform: every source is a Surface.
+    try:
+        return builder.clean_footprints(
+            flat,
+            min_building_detail=settings.min_detail,
+            min_area=0.0,
+            lod=GeometryType.LOD0,
+            strict=False,
+            remove_holes=remove_holes,
+        )
+    except UnresolvedFootprintCleaningError as error:
+        groups = deepcopy(error.diagnostics.get("unresolved_groups", []))
+        for group in groups:
+            indices = group.get("source_indices", range(len(source_ids)))
+            group["source_ids"] = sorted({source_ids[i] for i in indices})
+        raise ValueError(f"Unresolved footprint cleaning: {groups!r}") from error
+
+
+def _envelope_volume(cell, sources):
+    """Volume under the (polygon, height) sources inside one output cell.
+
+    Integrates the original upper envelope: overlaps count once, at the tallest height.
+    """
+    occupied = Polygon()
+    volume = 0.0
+    for polygon, height in sorted(sources, key=lambda source: -source[1]):
+        volume += polygon.intersection(cell).difference(occupied).area * height
+        occupied = occupied.union(polygon)
+    return volume
+
+
+def _source_accounting(sources, cells, record, retained_components):
+    """What became of each source building and its components."""
+    excluded = {value: row["reason"] for row in record.get("excluded", []) for value in row["ids"]}
+    source_to_cells = _indices_by_source(cells)
+    accounting = []
+    for source in sources:
+        indices = list(source_to_cells.get(source.source_id, ()))
+        reasons = sorted({excluded[c] for c in source.component_ids if c in excluded})
+        status = (
+            "solid"
+            if indices
+            else "excluded"
+            if all(c in excluded for c in source.component_ids)
+            else "covered"
+        )
+        accounting.append(
+            dict(
+                source_id=source.source_id,
+                height=source.height,
+                height_source=source.height_source,
+                original_base_range=source.base_range,
+                cells=indices,
+                status=status,
+                components={
+                    c: "solid" if c in retained_components else "excluded" if c in excluded else "covered"
+                    for c in source.component_ids
+                },
+                excluded_components={c: excluded[c] for c in source.component_ids if c in excluded},
+                reason=None if indices else "; ".join(reasons) or "covered by taller or equal-height sources",
+            )
+        )
+    return accounting
+
+
+def _courtyard_record(polygons, cells):
+    """Areas before and after courtyard filling."""
+    original_union = unary_union(polygons)
+    filled_union = unary_union([Polygon(p.exterior) for p in _polygons(original_union) if not p.is_empty])
+    input_area = float(original_union.area)
+    output_area = float(sum(c.polygon.area for c in cells))
+    return dict(
+        policy="fill_sources_and_cleaned_regions_preserve_partition_holes",
+        input_geometry="source_holes_filled",
+        input_occupied_area=input_area,
+        input_union_void_area=float(filled_union.difference(original_union).area),
+        cleaned_occupied_area=output_area,
+        net_occupied_area_change=output_area - input_area,
+        conditioned_region_filled_area=None,
+        area_note="Core does not separately report final region filling area; net area change also includes conditioning and exclusions",
+    )
+
+
 def prepare_footprints(city, height_policy="measured", *, settings=None, remove_holes=False):
     """Clean flat component copies and preserve the original source accounting.
 
@@ -323,16 +437,7 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
     if not isinstance(settings, Footprints):
         raise TypeError("settings must be Footprints")
     proxy, mappings, holes = _components(city)
-    try:
-        geometry = extract_city(proxy, height_policy, _allow_contacts=True)
-    except ValueError as error:
-        # Replace labels in one pass: an original source ID may itself look
-        # like another internal component ID.
-        labels = {repr(component): repr(source) for component, source in mappings.items()}
-        message = str(error)
-        if labels:
-            message = re.sub("|".join(map(re.escape, labels)), lambda match: labels[match[0]], message)
-        raise ValueError(message) from error
+    geometry = _extract_components(proxy, mappings, height_policy)
     anchor = np.min(np.concatenate(geometry.rings), axis=0) if geometry.rings else np.zeros(2)
     flat = City()
     components, sources = {}, {}
@@ -363,23 +468,7 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
             GeometryType.LOD0,
         )
         flat.add_building(building)
-    # Core has no lossy MultiSurface conversion to perform: every source is a Surface.
-    try:
-        cleaned = builder.clean_footprints(
-            flat,
-            min_building_detail=settings.min_detail,
-            min_area=0.0,
-            lod=GeometryType.LOD0,
-            strict=False,
-            remove_holes=remove_holes,
-        )
-    except UnresolvedFootprintCleaningError as error:
-        groups = deepcopy(error.diagnostics.get("unresolved_groups", []))
-        identifiers = list(components)
-        for group in groups:
-            indices = group.get("source_indices", range(len(identifiers)))
-            group["source_ids"] = sorted({mappings[identifiers[i]] for i in indices})
-        raise ValueError(f"Unresolved footprint cleaning: {groups!r}") from error
+    cleaned = _clean(flat, settings, remove_holes, [mappings[value] for value in components])
     record = deepcopy(cleaned.attributes["footprint_cleaning"])
     blocks = {block.id: block for block in cleaned.buildings}
     fallbacks, cells, retained_components = {}, [], set()
@@ -397,14 +486,7 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
                     f"Footprint fallback for block {cell.building_id!r}, sources {source_ids}: {reason}"
                 )
             height = max(components[value][1] for value in cell.source_ids)
-            # Integrate the original upper envelope within this output cell;
-            # overlap volume is counted once, and newly occupied area starts at zero.
-            occupied = Polygon()
-            original_volume = 0.0
-            for value in sorted(cell.source_ids, key=lambda v: -components[v][1]):
-                polygon, h = components[value]
-                original_volume += polygon.intersection(cell.polygon).difference(occupied).area * h
-                occupied = occupied.union(polygon)
+            original_volume = _envelope_volume(cell.polygon, [components[value] for value in cell.source_ids])
             fallback = fallbacks.setdefault(
                 cell.building_id,
                 dict(
@@ -445,38 +527,7 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
         )
         for source_id, rows in sorted(sources.items())
     )
-    excluded = {value: row["reason"] for row in record.get("excluded", []) for value in row["ids"]}
-    source_to_cells: dict[str, list[int]] = {}
-    for i, cell in enumerate(cells):
-        for sid in cell.source_ids:
-            source_to_cells.setdefault(sid, []).append(i)
-    accounting = []
-    for source in source_records:
-        indices = list(source_to_cells.get(source.source_id, ()))
-        reasons = sorted({excluded[c] for c in source.component_ids if c in excluded})
-        status = (
-            "solid"
-            if indices
-            else "excluded"
-            if all(c in excluded for c in source.component_ids)
-            else "covered"
-        )
-        accounting.append(
-            dict(
-                source_id=source.source_id,
-                height=source.height,
-                height_source=source.height_source,
-                original_base_range=source.base_range,
-                cells=indices,
-                status=status,
-                components={
-                    c: "solid" if c in retained_components else "excluded" if c in excluded else "covered"
-                    for c in source.component_ids
-                },
-                excluded_components={c: excluded[c] for c in source.component_ids if c in excluded},
-                reason=None if indices else "; ".join(reasons) or "covered by taller or equal-height sources",
-            )
-        )
+    accounting = _source_accounting(source_records, cells, record, retained_components)
     metadata = dict(
         settings=asdict(settings),
         remove_holes=remove_holes,
@@ -494,21 +545,7 @@ def prepare_footprints(city, height_policy="measured", *, settings=None, remove_
         ),
     )
     if remove_holes:
-        original_union = unary_union([polygon for polygon, _ in components.values()])
-        pieces = [original_union] if isinstance(original_union, Polygon) else list(original_union.geoms)
-        filled_union = unary_union([Polygon(p.exterior) for p in pieces if not p.is_empty])
-        input_area = float(original_union.area)
-        output_area = float(sum(c.polygon.area for c in cells))
-        metadata["courtyards"] = dict(
-            policy="fill_sources_and_cleaned_regions_preserve_partition_holes",
-            input_geometry="source_holes_filled",
-            input_occupied_area=input_area,
-            input_union_void_area=float(filled_union.difference(original_union).area),
-            cleaned_occupied_area=output_area,
-            net_occupied_area_change=output_area - input_area,
-            conditioned_region_filled_area=None,
-            area_note="Core does not separately report final region filling area; net area change also includes conditioning and exclusions",
-        )
+        metadata["courtyards"] = _courtyard_record([polygon for polygon, _ in components.values()], cells)
     return PreparedFootprints(
         source_records,
         cells,
@@ -528,17 +565,11 @@ def merge_roof_cells(prepared, effective_faces):
     """
     with np.errstate(over="ignore", invalid="ignore"):
         faces = np.asarray(effective_faces, dtype=np.float32)
-    if (
-        faces.ndim != 1
-        or len(faces) < 3
-        or not np.isfinite(faces).all()
-        or faces[0] != 0
-        or np.any(np.diff(faces) <= 0)
-    ):
+    if not is_increasing(faces) or len(faces) < 3 or faces[0] != 0:
         raise ValueError("effective_faces must be finite, increasing faces starting at zero")
     with np.errstate(over="ignore", invalid="ignore"):
         centres = cell_centres(faces)
-    if not np.isfinite(centres).all() or np.any(np.diff(centres) <= 0):
+    if not is_increasing(centres):
         raise ValueError("effective_faces produce collapsed or nonfinite float32 centres")
     groups = {}
     for cell in prepared.cells:
@@ -556,8 +587,7 @@ def merge_roof_cells(prepared, effective_faces):
             solids.append(replace(cells[0], represented_roof=float(faces[roof])))
             continue
         union = unary_union([c.polygon for c in cells])
-        polygons = [union] if isinstance(union, Polygon) else list(union.geoms)
-        for polygon in polygons:
+        for polygon in _polygons(union):
             contributors = [c for c in cells if polygon.intersection(c.polygon).area > 0]
             solids.append(
                 FootprintSolid(
@@ -684,10 +714,7 @@ def finalize_footprints(
         resolution=spacing,
         effective_faces=np.asarray(effective_faces, dtype=np.float32).astype(float).tolist(),
     )
-    source_to_solids: dict[str, list[int]] = {}
-    for i, solid in enumerate(solids):
-        for sid in solid.source_ids:
-            source_to_solids.setdefault(sid, []).append(i)
+    source_to_solids = _indices_by_source(solids)
     for source in metadata["buildings"]:
         source["solids"] = list(source_to_solids.get(source["source_id"], ()))
     return FinalizedFootprints(solids, arrays, metadata)

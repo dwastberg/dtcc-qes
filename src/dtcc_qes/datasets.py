@@ -16,7 +16,7 @@ from . import __version__, wind
 from ._dataset_city import DATASET_CRS, SolvedDataset, fetch_city, prepare_city, xy_bounds
 from ._footprints import plan_footprint_domain
 from ._grid import nearest_index
-from .result import _solid
+from .result import _solid, _speedup
 from .solver_control import Solver
 from .turbulence import Turbulence, HorizontalGradient
 from ._statistics import _stress_validity, _turbulence_intensity
@@ -184,10 +184,6 @@ class QESWindArgs(DatasetBaseArgs):
                 result.pop(name, None)
         return result
 
-    def reference_condition(self):
-        return wind._resolve_condition(None if self.profile else self.speed,
-            None if self.profile else self.direction, wind.profile_from_dict(self.profile) if self.profile else None).reference
-
     def wind_options(self):
         options = dict(speed=self.speed, direction=self.direction,
                     resolution=self.resolution, horizontal_padding=self.horizontal_padding,
@@ -254,7 +250,7 @@ class QESWindDataset(SolvedDataset):
         upstream = source_city.dataset_context
         preparation_started = time.perf_counter()
         footprints, bounds, preparation = prepare_city(source_city, args)
-        vertical_grid = args.vertical_grid_spec()
+        vertical_grid = options["vertical_grid"]
         grid = wind._validate_grid(args.resolution, bounds, args.horizontal_padding,
                                    args.vertical_clearance, args.max_cells, vertical_grid=vertical_grid)
         geometry, domain = plan_footprint_domain(footprints,
@@ -347,9 +343,6 @@ def _field_slice(result, args):
         valid = ~_solid(flags) & np.isfinite(velocity).all(axis=-1)
         velocity[~valid] = np.nan
     speed = np.linalg.norm(velocity.astype(np.float64), axis=1)
-    # Speed-up is undefined for calm inflow; keep NaN rather than divide by zero.
-    reference_speed = result.reference_speed
-    speedup = speed / reference_speed if reference_speed is not None and reference_speed > 0 else np.full_like(speed, np.nan)
     points += np.asarray(result.origin)
     physical_bounds = result.metadata["domain"]["effective_bounds"]
     field_slice = FieldSlice(
@@ -367,7 +360,7 @@ def _field_slice(result, args):
                           "sampled_height": sample.sampled_height if sample is not None else None,
                           "solid_cell_flags": [0, 2], "cell_flags_sampling": "nearest_cell_categorical",
                           "validity": "All contributing cells must be fluid with finite velocity; invalid vectors are NaN.",
-                          "speedup_reference": {"speed": reference_speed, "height": result.metadata["profile"]["reference"]["height"]},
+                          "speedup_reference": {"speed": result.reference_speed, "height": result.metadata["profile"]["reference"]["height"]},
                           "profile": result.metadata.get("profile"),
                           "qualification": result.qualification,
                           "vertical_grid": result.metadata["domain"].get("vertical_grid", {"mode": "uniform"}),
@@ -377,7 +370,7 @@ def _field_slice(result, args):
     for name, values, dim, unit in (
         ("velocity", velocity, 3, "m/s"),
         ("speed", speed, 1, "m/s"),
-        ("speedup", speedup, 1, "1"),
+        ("speedup", _speedup(speed, result.reference_speed), 1, "1"),
         ("cell_flags", flags, 1, "1"),
         ("valid", valid, 1, "1"),
     ):

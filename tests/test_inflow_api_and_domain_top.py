@@ -129,7 +129,6 @@ def test_dataset_uses_new_inflow_names_and_rejects_removed_inputs_before_fetch(m
     monkeypatch.setattr(datasets,"city",lambda **kw:pytest.fail("fetched invalid request"))
     shorthand=QESWindArgs(bounds=[0,0,24,24],speed=3.,direction=225.)
     assert shorthand.wind_options()["speed"] == 3.
-    assert shorthand.reference_condition() == wind.LogProfile(3.,225.).reference
     explicit=QESWindArgs(bounds=[0,0,24,24],profile=wind.LogProfile(3.,225.,reference_height=15,roughness_length=.5).to_dict())
     assert not {"speed","direction"}.intersection(explicit.model_dump())
     assert explicit.wind_options()["profile"].roughness_length == .5

@@ -187,7 +187,7 @@ def test_cleaned_extents_determine_padding_when_detail_exceeds_spacing(source_ci
 
     geometry, domain = plan_footprint_domain(
         prepared,
-        reference_height=args.reference_condition()["height"],
+        reference_height=wind.LogProfile.reference_height,
         roughness_length=args.wind_options().get("profile", wind.LogProfile(args.speed,args.direction)).roughness_length,
         **wind._validate_grid(args.resolution, bounds, 0, args.vertical_clearance, args.max_cells),
         terrain=bounds[2],

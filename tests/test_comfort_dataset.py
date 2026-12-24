@@ -121,6 +121,18 @@ def test_bad_weather_fails_before_city_fetch(weather, fetched, monkeypatch, dama
     assert not fetched
 
 
+@pytest.mark.parametrize("criterion", ["city_of_london", "lawson_2019"])
+def test_missing_season_fails_before_city_fetch(weather, fetched, monkeypatch, criterion):
+    monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
+    with pytest.raises(ValueError, match="no valid .* hours"):
+        datasets.qes_wind_comfort.build(args(criterion=criterion, end="2023-02-01"))
+    assert not fetched
+
+
+def test_partial_year_is_accepted_without_seasonal_classes(weather):
+    assert adapt_climate(weather, args(criterion="nen8100", end="2023-02-01")).metadata["coverage"] == 1
+
+
 def test_open_meteo_is_explicit_and_preserves_reanalysis(weather):
     for meta in weather.series_metadata.values():
         meta.update(source="open_meteo", temporal_semantics="instantaneous", quality_available=False)
@@ -206,7 +218,9 @@ def test_native_dataset_product(weather, fetched, monkeypatch, tmp_path, criteri
     plt.close("all")
 
 
-def test_direction_failure_releases_model(weather, fetched, monkeypatch):
+@pytest.mark.parametrize("workers", [1, 4])
+def test_direction_failure_releases_model(weather, fetched, monkeypatch, workers):
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", str(workers))
     monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
     # Build directly so this tests release on failure, independently of validation.
     created = []
@@ -214,9 +228,12 @@ def test_direction_failure_releases_model(weather, fetched, monkeypatch):
     def prepare(*a, **kw):
         model = factory(*a, **kw)
         created.append(model)
-        def fail(*_, **__):
-            raise RuntimeError("required direction failed")
-        model.run = fail
+        solve = model._run_plane_on_runner
+        def fail_at_east(runner, profile, **kwargs):
+            if profile.direction == 90.:
+                raise RuntimeError("required direction failed")
+            return solve(runner, profile, **kwargs)
+        model._run_plane_on_runner = fail_at_east
         return model
     monkeypatch.setattr(wind, "_prepared_model", prepare)
     with pytest.raises(RuntimeError, match="required direction"):
@@ -262,26 +279,25 @@ def test_unknown_quality_cannot_turn_missing_hours_into_calm(weather):
 
 
 # nen8100 runs mean speeds only; city_of_london also solves turbulence for its gust criterion.
+@pytest.mark.parametrize("workers", [1, 4])
 @pytest.mark.parametrize("criterion", ["nen8100", "city_of_london"])
-def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatch, caplog, criterion):
+def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatch, caplog, criterion, workers):
     from dataclasses import replace
 
+    monkeypatch.setenv("DTCC_QES_COMFORT_WORKERS", str(workers))
     monkeypatch.setattr(datasets, "weather_history", lambda **_: weather)
     factory = wind._prepared_model
     created = []
     def prepare(*a, **kw):
         model = factory(*a, **kw)
         created.append(model)
-        run = model.run
-        calls = 0
-        def solve(profile):
-            nonlocal calls
-            calls += 1
+        run = model._run_plane_on_runner
+        def solve(runner, profile, **kwargs):
             # A real capped native solve exercises warning handling and metadata.
-            if calls == 4:
-                return run(profile, solver=replace(a[3], max_iterations=1))
-            return run(profile)
-        model.run = solve
+            if profile.direction == 67.5:
+                kwargs["solver"] = replace(a[3], max_iterations=1)
+            return run(runner, profile, **kwargs)
+        model._run_plane_on_runner = solve
         return model
     monkeypatch.setattr(wind, "_prepared_model", prepare)
     result = datasets.qes_wind_comfort.build(args(criterion=criterion))
@@ -294,7 +310,9 @@ def test_nonconverged_direction_warns_and_completes(weather, fetched, monkeypatc
     assert runs[3]["solver"]["stop_estimate"]["termination"] == "iteration_limit"
     assert all(run["diagnostics"]["converged"] for i, run in enumerate(runs) if i != 3)
     assert any("67.5 degrees did not converge" in warning for warning in context.warnings)
-    assert "Wind solve did not converge after 1 iterations" in caplog.text
+    messages = [r.getMessage() for r in caplog.records if "did not converge after 1 iterations" in r.getMessage()]
+    assert len(messages) == 1  # logged once, by the calling thread
+    assert ("requested turbulence is screening output" in messages[0]) == (criterion == "city_of_london")
     assert result.field("valid").values.any()
     json.dumps(context.model_dump(mode="json"), allow_nan=False)
 
