@@ -151,7 +151,7 @@ def verify_record(record, spec, fingerprint):
             if key not in settings and name not in VERIFIED and name not in changed:
                 continue  # a default setting that the build predates
             # Named selections: the model record holds the native code, the effective record the name.
-            expected = NAMED_CODES[name].index(value) if settings is model and name in NAMED_CODES else value
+            expected = NAMED_CODES[name][value] if settings is model and name in NAMED_CODES else value
             if not _same(settings.get(key), expected):
                 raise ValueError(f"{spec.name}: effective {name} {settings.get(key)!r}, expected {value!r}")
     numerics = record.get("provenance", {}).get("turbulence_numerics")
@@ -163,10 +163,8 @@ def verify_record(record, spec, fingerprint):
         raise ValueError(f"{spec.name}: missing requested turbulence")
 
 
-# Named wind.Parameterizations selections and their native codes (parameterizations.py).
-from dtcc_qes import parameterizations as _p  # noqa: E402
-NAMED_CODES = dict(canyon_vortex=_p._CANYON_VORTEX, along_street_projection=_p._ALONG_STREET,
-                   canyon_search=_p._CANYON_SEARCH, along_street_profile=_p._ALONG_PROFILE, lee_cavity=_p._LEE_CAVITY)
+# Named wind.Parameterizations selections and their native codes.
+from dtcc_qes.parameterizations import _CHOICES as NAMED_CODES  # noqa: E402
 FLAGS = ("rooftop", "upwind_cavity", "street_canyon", "wake", "high_rise", "sidewall", "tall_buildings")
 
 

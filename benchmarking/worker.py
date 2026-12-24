@@ -133,7 +133,7 @@ def _install_comfort_timers():
                                (cd, "prepare_city", "city_prepare"),
                                (cd, "plan_footprint_domain", "domain_plan"),
                                (wind, "_prepared_model", "native_prepare"),
-                               (cd, "_directional_assessment_fast", "directional"),
+                               (cd, "_directional_assessment", "directional"),
                                (cd, "_extract_turbulence_plane", "turbulence_planes"),
                                (comfort, "gust_equivalent_mean", "gust_equivalent"),
                                (comfort, "assess", "assess"), (cd, "_product", "product"),

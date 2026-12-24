@@ -392,13 +392,19 @@ def _prepare_results(results, height, method, use_gem, peak_factor, gust_ratio, 
     return np.stack(fields),np.stack(gems) if use_gem else None,angles,references,runs,actual
 
 
-def exceedance(speeds, directions, fields, field_directions, reference_speed, threshold):
-    """Fraction of valid hours with pedestrian speed above ``threshold`` m/s; NaN where invalid."""
-    threshold = _number(threshold, "threshold", nonnegative=True)
+def _mean_climate(speeds, directions, fields, field_directions, reference_speed):
+    """(speed ratios, all-hours climate, invalid cells) for one stack of mean fields."""
     hourly = _Hourly(speeds, directions, field_directions)
     ratios = _ratios(fields, hourly.field_directions, reference_speed)
     climate = _Climate(hourly.speeds, hourly.sectors, len(hourly.field_directions))
-    return _governing(climate, [ratios], threshold, np.isnan(ratios).any(axis=0))
+    return ratios, climate, np.isnan(ratios).any(axis=0)
+
+
+def exceedance(speeds, directions, fields, field_directions, reference_speed, threshold):
+    """Fraction of valid hours with pedestrian speed above ``threshold`` m/s; NaN where invalid."""
+    threshold = _number(threshold, "threshold", nonnegative=True)
+    ratios, climate, invalid = _mean_climate(speeds, directions, fields, field_directions, reference_speed)
+    return _governing(climate, [ratios], threshold, invalid)
 
 
 def speed_at_exceedance(speeds, directions, fields, field_directions, reference_speed, fraction, *,
@@ -411,10 +417,7 @@ def speed_at_exceedance(speeds, directions, fields, field_directions, reference_
     fraction, tolerance = _number(fraction, "fraction", nonnegative=True), _number(tolerance, "tolerance", positive=True)
     if not 0 < fraction < 1:
         raise ValueError("fraction must be within (0, 1) and tolerance positive")
-    hourly = _Hourly(speeds, directions, field_directions)
-    ratios = _ratios(fields, hourly.field_directions, reference_speed)
-    climate = _Climate(hourly.speeds, hourly.sectors, len(hourly.field_directions))
-    invalid = np.isnan(ratios).any(axis=0)
+    ratios, climate, invalid = _mean_climate(speeds, directions, fields, field_directions, reference_speed)
     top = np.zeros(ratios.shape[1:])
     for k, table in zip(ratios, climate.tables):
         if len(table[0]):

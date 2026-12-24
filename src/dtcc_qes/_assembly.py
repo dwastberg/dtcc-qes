@@ -6,7 +6,7 @@ from importlib.metadata import distribution
 import json
 
 from . import __version__, _qes, _research
-from .parameterizations import Parameterizations
+from .parameterizations import NATIVE_NAMES, Parameterizations
 from .profiles import INFLOW_TKE_PER_USTAR2, VON_KARMAN, friction_velocity, profile_from_dict
 from .result import TurbulenceFields, WakeFields, WindResult
 from .turbulence import _turbulence_metadata
@@ -30,12 +30,6 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     """Assemble owned fields and provenance after execution/failure handling."""
     profile_record = prepared.domain["profile"]
     record = native.get("control")
-    model_names = ("wall_roughness", "rooftop_flag", "upwind_cavity_flag", "street_canyon_flag",
-                   "street_intersection_flag", "wake_flag", "high_rise_flag", "sidewall_flag", "angle_fade", "wake_blend",
-                   "edge_diffusion", "edge_diffusion_floor", "edge_diffusion_keep_far_wake",
-                   "canyon_end_fade", "canyon_vortex", "along_street_projection", "canyon_search",
-                   "along_street_profile", "lee_cavity", "district_background",
-                   "tall_buildings_flag")
     metadata = dict(
         divergence_diagnostic=dict(unit="s^-1", norm="volume-weighted RMS and maximum",
             lateral_boundary_cells="excluded", last_solved_band="reported separately",
@@ -45,17 +39,14 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
         model=dict(backend=_qes.cpu_backend, log_law_flag=0, mesh_type_flag=0, halo_x=0, halo_y=0,
                    vertical_stretching=0 if vertical_grid is None else 1,
                    boundary_layer=profile_record["boundary_layer"], sensor=(prepared.model.sensor_x, prepared.model.sensor_y),
-                   timestamp="2020-01-01T00:00:00", **{name: getattr(prepared.model, name) for name in model_names},
+                   timestamp="2020-01-01T00:00:00",
+                   **{name: getattr(prepared.model, name) for name in (*NATIVE_NAMES, "street_intersection_flag")},
                    parameterizations=Parameterizations._from_model(prepared.model).to_dict()),
         versions=dict(dtcc_qes=__version__, qes=dict(version=_qes.qes_version, revision=_qes.qes_revision),
                       dtcc_core=_dtcc_version(), native_build=dict(compiler_id=_qes.compiler_id,
                           compiler_version=_qes.compiler_version, build_type=_qes.build_type,
                           openmp_enabled=_qes.openmp_enabled, fp_contract=_qes.fp_contract)),
-        buildings=[dict(native_id=i, source_id=source_id, height=height, height_source=source,
-                        original_base_range=base_range, redundant_vertices_removed=removed)
-                   for i, (source_id, height, source, base_range, removed) in enumerate(zip(
-                       geometry.source_ids, geometry.heights, geometry.height_sources,
-                       geometry.base_ranges, geometry.removed_vertices))],
+        buildings=_building_records(geometry, prepared.footprints),
         simplifications=["LOD0 footprints extruded to constant heights", "flat ground",
                          "stair-step cells" if vertical_grid is None else
                          f"stair-step cells with {'automatic' if vertical_grid.mode == 'auto' else 'explicit'} vertical layers"],
@@ -67,8 +58,6 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
         final = prepared.footprints
         metadata["footprints"] = final.metadata
         metadata["solids"] = final.metadata["solids"]
-        metadata["buildings"] = [dict(row)
-            for row in final.metadata["buildings"]]
         metadata["model"].update(exposed_faces=prepared.model.exposed_faces,
             building_geometry="canonical-prisms-v1", exposure_rule="initial-mask-normal-dda-v1")
     if prepared.near_contacts:
@@ -109,6 +98,17 @@ def _result_from_native(native, diagnostics, geometry, prepared, solver, *,
     return WindResult(native["velocity"], native["x"], native["y"], native["z"], native["cell_flags"],
                       prepared.origin, geometry.crs, prepared.resolution, diagnostics, metadata,
                       z_faces=native["z_faces"],turbulence=turbulence_fields, wake=wake_fields)
+
+
+def _building_records(geometry, footprints):
+    """One row per source building, from the cleaned footprints when they were used."""
+    if footprints is not None:
+        return [dict(row) for row in footprints.metadata["buildings"]]
+    return [dict(native_id=i, source_id=source_id, height=height, height_source=source,
+                 original_base_range=base_range, redundant_vertices_removed=removed)
+            for i, (source_id, height, source, base_range, removed) in enumerate(zip(
+                geometry.source_ids, geometry.heights, geometry.height_sources,
+                geometry.base_ranges, geometry.removed_vertices))]
 
 
 def _wake_metadata(profile_record, native, code=3):

@@ -25,152 +25,63 @@ _OFF = dict(tall_buildings=0, edge_diffusion=0.0, edge_diffusion_keep_far_wake=F
             along_street_profile="legacy")
 _CANYON_PACKAGE = ("along_street_projection", "canyon_search", "along_street_profile")
 # What a payload without these fields meant when it was written: these settings did not exist or were off.
-_ABSENT = dict(_OFF, canyon_end_fade=False, edge_diffusion_floor=0.0, canyon_vortex="legacy",
-               along_street_projection="legacy", canyon_search="legacy", along_street_profile="legacy",
-               lee_cavity="legacy")
+_ABSENT = dict(_OFF, canyon_end_fade=False, edge_diffusion_floor=0.0, canyon_vortex="legacy")
 # Named selections and their native codes.
-_CANYON_VORTEX = ("legacy", "closed_loop_v1")
-_ALONG_STREET = ("legacy", "signed")
-_CANYON_SEARCH = ("legacy", "street_axis_v1")
-_ALONG_PROFILE = ("legacy", "mw_v1", "mw_cap_v1")
-_LEE_CAVITY = ("legacy", "reflected_v1", "reflected_gated_v1")
+_CHOICES = dict(
+    canyon_vortex=dict(legacy=0, closed_loop_v1=1),
+    along_street_projection=dict(legacy=0, signed=1),
+    canyon_search=dict(legacy=0, street_axis_v1=1),
+    along_street_profile=dict(legacy=0, mw_v1=1, mw_cap_v1=2),
+    lee_cavity=dict(legacy=0, reflected_v1=1, reflected_gated_v1=2))
+# Upper limits of the nonnegative reals, with the unit used in messages.
+_LIMITS = dict(angle_fade=(10.0, " degrees"), wake_blend=(0.5, ""), edge_diffusion=(0.5, ""),
+               edge_diffusion_floor=(1.0, " cell"))
+_BOOLS = ("edge_diffusion_keep_far_wake", "canyon_end_fade", "district_background")
+# Settings the native ModelSettings stores under the same name and value.
+_PLAIN = ("wall_roughness", *_LIMITS, *_BOOLS)
+NATIVE_NAMES = (*(f"{name}_flag" for name in _FLAG_MAXIMA), *_PLAIN, *_CHOICES)
+"""Every ModelSettings attribute these settings write."""
 
 
 @dataclass(frozen=True)
 class Parameterizations:
     """Empirical building models that shape the initial QES-Winds field.
 
-    Codes follow QES: ``rooftop`` 0 none, 1 log profile, 2 vortex;
-    ``upwind_cavity`` 0 none, 1 Röckle, 2 MVP, 3 HMVP; ``street_canyon`` 0 none,
-    1 Röckle with Fackrell; ``wake`` 0 none, 1 Röckle, 2 modified Röckle,
-    3 modified Röckle cavity with a spreading far wake and wake turbulence
-    (experimental; see below); ``high_rise`` and ``sidewall`` 0 off, 1 on. ``wall_roughness`` is the wall
-    roughness length in metres. Rooftop, street-canyon and sidewall models use
-    the wake geometry, so they require ``wake > 0``.
+    ``docs/parameterizations.md`` describes each model, its evidence and its limits.
+    Settings left at ``None`` resolve to the validated default package with
+    ``wake=2`` and no ``wake_blend``, and to off (``0``, ``False`` or
+    ``"legacy"``) otherwise. The package parts select themselves from the buildings.
 
-    The zone codes default to the QES-Winds defaults. On top of them, with the
-    default ``wake=2``, eight settings left at ``None`` resolve to the validated
-    default package: ``tall_buildings=1``, ``edge_diffusion=0.072`` with
-    ``edge_diffusion_keep_far_wake=True``, ``district_background=True``,
-    ``lee_cavity="reflected_gated_v1"`` and, with ``street_canyon=1`` and no
-    ``canyon_end_fade``, ``along_street_projection="signed"``,
-    ``canyon_search="street_axis_v1"`` and ``along_street_profile="mw_cap_v1"``
-    (``docs/validation.md``, "Default model package"). Each part selects itself
-    from the buildings, so there is nothing to choose for a given city. With any
-    other wake code (or with ``wake_blend``) they resolve to off (``"legacy"``),
-    the combinations the package was not validated with. Set them explicitly to
-    override; ``tall_buildings=0, edge_diffusion=0, district_background=False,
-    lee_cavity="legacy", along_street_projection="legacy", canyon_search="legacy",
-    along_street_profile="legacy"`` gives the QES-Winds model of earlier releases. QES's street
-    intersection model is not implemented, so it is not offered.
+    Zones (QES codes)
+        ``rooftop`` 0 none, 1 log profile, 2 vortex; ``upwind_cavity`` 0 none,
+        1 Röckle, 2 MVP, 3 HMVP; ``street_canyon`` 0 none, 1 Röckle with Fackrell;
+        ``wake`` 0 none, 1 Röckle, 2 modified Röckle, 3 modified Röckle cavity
+        with a spreading far wake and wake turbulence (experimental);
+        ``high_rise`` and ``sidewall`` 0 off, 1 on. Rooftop, street-canyon and
+        sidewall models require ``wake > 0``. ``wall_roughness`` is in metres.
 
-    ``wake=3`` keeps the code-2 cavity but replaces its far wake: each
-    building's shadow, widened by its separation bubble, spreads across the
-    wind and in height (width 0.2 x behind the building), shelters the
-    buildings behind it, and adds a wake turbulence 0.08 U_H² G. The result
-    then carries ``result.wake`` (deficit and turbulence) and
-    ``result.scalar_speed()``. It sets no far-wake cell flag (5).
+    Default package
+        ``tall_buildings=1``: faster air beside, and reversed flow in front of,
+        buildings much taller than their neighbours (also usable with ``wake=3``).
+        ``edge_diffusion=0.072``: zone edges spread like a shear layer, by this
+        width per metre along the wind; ``edge_diffusion_keep_far_wake=True``
+        leaves the far wake's own profile alone.
+        ``district_background=True``: slower initial wind inside dense districts.
+        ``lee_cavity="reflected_gated_v1"``: cavity flow continues along lee faces
+        turned more than 22.5 degrees from the wind.
+        ``along_street_projection="signed"``: along-street wind follows the wind's
+        own sense. ``canyon_search="street_axis_v1"`` with
+        ``along_street_profile="mw_cap_v1"`` caps the along-street speed. These
+        three need ``street_canyon=1`` and exclude ``canyon_end_fade``.
 
-    ``wake_blend`` (experimental, requires ``wake=2``) gives cavity and far-wake
-    edges a Gaussian lateral spread per metre of downwind fetch. Zero keeps the
-    original zones. The primary experimental value 0.072 is motivated by the
-    plane mixing-layer growth measured by Brown and Roshko (1974).
-
-    ``edge_diffusion`` (default 0.072 with ``wake=2``) spreads the hard edges of every zone like a
-    shear layer. After all zones are written, the change they made to each layer's
-    horizontal wind is spread by a Gaussian of width ``edge_diffusion`` times the
-    distance along the wind to the nearest building, up- or downstream, at most
-    150 m. Spreading stops at buildings, so the field next to a wall is kept. The
-    default 0.072 is the plane mixing-layer growth measured by Brown and Roshko
-    (1974). ``edge_diffusion_floor`` (cells, at most 1) keeps a
-    minimum width that vanishes under refinement. Zero keeps the original
-    zones. ``edge_diffusion_keep_far_wake=True`` leaves the code-2 far wake's own
-    lateral profile alone: no across-wind spread between two far-wake cells, so its
-    centreline stays the empirical one. It cannot be combined with ``wake=3`` or
-    ``wake_blend``. See ``docs/edge-diffusion.md``.
-
-    ``canyon_end_fade=True`` (experimental, needs ``street_canyon=1``) fades the
-    street-canyon zone towards the field it replaced where the canyon region ends
-    in open air, over half the canyon width with the canyon vortex's own profile.
-    Without it the field steps from the canyon vortex straight back to the
-    neighbouring wake. Cell flags are unchanged. See ``docs/edge-diffusion.md``.
-
-    ``canyon_search`` and ``along_street_profile`` (default ``"street_axis_v1"`` and ``"mw_cap_v1"`` in the
-    package, ``"legacy"`` otherwise; ``mw_v1`` is experimental; same requirements as the two settings
-    below, and flat ground; an explicit ``canyon_search="legacy"`` leaves the profile ``"legacy"``). ``canyon_search="street_axis_v1"`` searches
-    for the facing wall along each face's own outward normal, from every face at most 90 degrees from
-    the wind (streets parallel to the wind included), as far as the wake length for wind normal to that
-    face; the street width is measured normal to the face and the along-street wind is signed as with
-    ``along_street_projection="signed"``. ``along_street_profile="mw_v1"`` writes the along-street speed
-    with the profile of Wang (2012) as parameterized by Maison et al. (2022a), which slows the flow in
-    streets within 45 degrees of the wind and is the log profile otherwise.
-    ``along_street_profile="mw_cap_v1"`` (requires ``canyon_search="street_axis_v1"``) keeps production's
-    canyon stage and then uses the street-axis search only to cap the along-street part of the existing
-    field at that profile, on faces production's canyons did not write; it only moves a face component
-    of the initial field toward zero, never raising or reversing it, and writes no vertical velocity or
-    cell flag (the solve then redistributes the flow, so cells beside capped streets can get faster).
-    See ``docs/SKEWED_VORTEX_PLAN.md`` (phases 5 and 5b) and
-    ``docs/ALONG_STREET_PROFILE_PLAN.md``.
-
-    ``canyon_vortex`` (experimental, default ``"legacy"``) and ``along_street_projection`` (default
-    ``"signed"`` in the package, ``"legacy"`` otherwise) change the street-canyon zone (``street_canyon=1``) inside the canyons its search finds.
-    ``along_street_projection="signed"`` writes the along-street wind as f (U.t) t for the street
-    tangent t, the reference wind U and the log-profile height factor f. QES takes the magnitude of
-    a quantity that is always -|sin|, so ``"legacy"`` always points the along-street wind against
-    U.t. ``canyon_vortex="closed_loop_v1"`` replaces the cross-street vortex by a closed,
-    divergence-free circulation, added after every other building model: on each face the search
-    writes, a stream function psi = 0.25 U min(H, s) max(0, 4r(1 - r)) eta(1 - eta^2) for the
-    signed cross-street reference speed U, roof reference height H, canyon width s, fractional
-    position r across the street and edge height eta = z/H. The horizontal increment reverses at
-    eta = 1/sqrt(3). psi is limited to the profile's own largest slopes (4 M g / s across, 2 M / H in
-    height, M = 0.25 |U| min(H, s), the 1x bound), so the circulation ends no faster at the end of
-    a canyon than at its walls or roof. Both scale with the inflow speed. Neither changes the
-    cell flags. Neither can be combined with ``canyon_end_fade``, ``wake=3`` or ``wake_blend``,
-    and the circulation needs flat ground. ``closed_loop_v1`` is validated only together with
-    ``signed``. The constants and their provenance are in ``docs/SKEWED_VORTEX_PLAN.md`` and
-    ``dtcc-sim-comparison/SMOOTH_VORTEX.md``; ``result.metadata["canyon_circulation"]`` reports the
-    loops, the limited loops, the peak increments and the local conservation check.
-
-    ``lee_cavity`` (default ``"reflected_gated_v1"`` with ``wake=2``, ``"legacy"`` otherwise; any other
-    value requires ``wake=2`` without ``wake_blend``) sets the direction of the code-2 wake cavity. ``"legacy"`` writes the reversed incident wind -U
-    behind every lee face. ``"reflected_v1"`` writes the incident wind reflected in the lee face,
-    -(U.n) n + (U.t) t for the face's outward normal n and tangent t: the recirculation across the
-    face is kept, and the flow along the face continues in the wind's own sense. The speed, the
-    extent and the cell flags of the cavity are unchanged, and with the wind normal to a face the two
-    are identical. ``"reflected_gated_v1"`` reflects only on lee faces turned more than 22.5 degrees from
-    the wind (plus 0.01 degrees, so a face on the boundary is legacy) and keeps the legacy cavity on the
-    rest, where the reflected direction did not match dtcc-sim. It is part of the default package: on
-    held-out dtcc-sim cases it turns the cavity's direction robustly closer to the reference, with no harm on
-    AIJ; its accepted cost is AIJ Case D at 45 degrees (``docs/validation.md``). ``"reflected_v1"`` stays
-    opt-in. See ``OBLIQUE_CAVITY_PLAN.md``.
-
-    ``district_background`` (default on with ``wake=2``) slows the initial wind inside
-    dense districts, where no building zone reaches: per neighbourhood (200 m)
-    the frontal area index lambda_f for the wind direction sets a weight that
-    rises from 0 at lambda_f = 0.2 to 1 at 0.3, and below 1.8 times the mean
-    building height the approach profile is blended towards an urban log law
-    (roughness 0.05 H). Sparse districts are unchanged. The roughness was chosen
-    on AIJ Case E and no validation case lies inside the lambda_f band; see
-    ``docs/district-background.md``.
-
-    ``angle_fade`` (degrees, experimental) replaces the on/off test of the sidewall
-    zone and the upwind cavity. QES applies both to a wall only within 10 degrees
-    of its aligned direction, so a whole zone appears between two wind
-    directions. With a half-width h the zone has full strength up to 10 - h
-    degrees and fades to nothing at 10 + h. ``0`` keeps the switch; ``2.5`` is
-    the validated value (``docs/angle-fade.md``). Cell flags keep the switch.
-
-    ``tall_buildings=1`` (default with ``wake=2``; opt-in with ``wake=3``) gives a
-    building much taller than its neighbours a zone of faster air near the
-    ground beside it and reversed flow in front of it, from published speed
-    ratios; part of that rise is carried as turbulence in ``result.wake.tke``.
-    With ``wake=3`` the far-wake deficits also combine by the root sum of
-    squares instead of the largest, so that weak wakes that overlap add up in
-    a dense fabric. With ``wake=2`` there is no deficit field: ``result.wake``
-    has a zero deficit and the zone's turbulence, and cavity cells are left
-    alone. It is a model of the scalar speed (``result.scalar_speed()``): the
-    direction of the mean flow near a tall building is not reliable. Heights
-    must be full-scale metres. See ``docs/tall-buildings.md``.
+    Experimental, off by default
+        ``angle_fade`` (degrees) fades the sidewall and upwind-cavity zones with
+        the wind angle; ``wake_blend`` spreads wake edges;
+        ``edge_diffusion_floor`` (cells) is a minimum spreading width;
+        ``canyon_end_fade`` fades canyon ends in open air;
+        ``canyon_vortex="closed_loop_v1"`` is a divergence-free canyon circulation;
+        ``lee_cavity="reflected_v1"`` and ``along_street_profile="mw_v1"`` are
+        research variants.
     """
 
     rooftop: int = 1
@@ -200,70 +111,49 @@ class Parameterizations:
             object.__setattr__(self, name, integer(getattr(self, name), name, minimum=0, maximum=maximum))
         object.__setattr__(self, "wall_roughness",
                            real(self.wall_roughness, "wall_roughness", positive=True, float32=True))
-        fade = real(self.angle_fade, "angle_fade", nonnegative=True)
-        if fade > 10.0:
-            raise ValueError("angle_fade must be at most 10 degrees")
-        object.__setattr__(self, "angle_fade", fade)
-        blend = real(self.wake_blend, "wake_blend", nonnegative=True)
-        if blend > 0.5:
-            raise ValueError("wake_blend must be at most 0.5")
-        if blend > 0 and self.wake != 2:
+        for name, (limit, unit) in _LIMITS.items():
+            value = real(getattr(self, name), name, nonnegative=True)
+            if value > limit:
+                raise ValueError(f"{name} must be at most {limit:g}{unit}")
+            object.__setattr__(self, name, value)
+        for name in _BOOLS:
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a bool")
+        for name, codes in _CHOICES.items():
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in codes:
+                *first, last = codes
+                raise ValueError(f"{name} must be {', '.join(first)} or {last}")
+        self._check_combinations()
+
+    def _check_combinations(self):
+        """Reject settings that do not work together, with the messages of the native ParameterizationFlags
+        (WindModelInputs.h) where it checks the same rule."""
+        other_wake = self.wake == 3 or self.wake_blend > 0
+        if self.wake_blend > 0 and self.wake != 2:
             raise ValueError("wake_blend requires wake=2")
-        object.__setattr__(self, "wake_blend", blend)
-        diffusion = real(self.edge_diffusion, "edge_diffusion", nonnegative=True)
-        if diffusion > 0.5:
-            raise ValueError("edge_diffusion must be at most 0.5")
-        floor = real(self.edge_diffusion_floor, "edge_diffusion_floor", nonnegative=True)
-        if floor > 1:
-            raise ValueError("edge_diffusion_floor must be at most 1 cell")
-        if floor > 0 and diffusion == 0:
-            raise ValueError("edge_diffusion_floor requires edge_diffusion")
-        if diffusion > 0 and (self.wake == 3 or blend > 0):
+        if self.edge_diffusion == 0:
+            for name in ("edge_diffusion_floor", "edge_diffusion_keep_far_wake"):
+                if getattr(self, name):
+                    raise ValueError(f"{name} requires edge_diffusion")
+        elif other_wake:
             raise ValueError("edge_diffusion cannot be combined with wake=3 or wake_blend")
-        object.__setattr__(self, "edge_diffusion", diffusion)
-        object.__setattr__(self, "edge_diffusion_floor", floor)
-        keep = self.edge_diffusion_keep_far_wake
-        if type(keep) is not bool:
-            raise ValueError("edge_diffusion_keep_far_wake must be a bool")
-        if keep and diffusion == 0:
-            raise ValueError("edge_diffusion_keep_far_wake requires edge_diffusion")
-        if type(self.canyon_end_fade) is not bool:
-            raise ValueError("canyon_end_fade must be a bool")
         if self.canyon_end_fade and self.street_canyon != 1:
             raise ValueError("canyon_end_fade requires street_canyon=1")
-        if self.canyon_vortex not in _CANYON_VORTEX:
-            raise ValueError("canyon_vortex must be legacy or closed_loop_v1")
-        if self.along_street_projection not in _ALONG_STREET:
-            raise ValueError("along_street_projection must be legacy or signed")
-        if self.canyon_vortex != "legacy" or self.along_street_projection != "legacy":
-            # Same messages as the native ParameterizationFlags (WindModelInputs.h).
-            if self.street_canyon != 1:
-                raise ValueError("canyon_vortex and along_street_projection require street_canyon=1")
-            if self.canyon_end_fade:
-                raise ValueError("canyon_vortex and along_street_projection cannot be combined with canyon_end_fade")
-            if self.wake == 3 or blend > 0:
-                raise ValueError("canyon_vortex and along_street_projection cannot be combined with wake=3 or wake_blend")
-        if self.canyon_search not in _CANYON_SEARCH:
-            raise ValueError("canyon_search must be legacy or street_axis_v1")
-        if self.along_street_profile not in _ALONG_PROFILE:
-            raise ValueError("along_street_profile must be legacy, mw_v1 or mw_cap_v1")
         if self.along_street_profile == "mw_cap_v1" and self.canyon_search != "street_axis_v1":
             raise ValueError("along_street_profile=mw_cap_v1 requires canyon_search=street_axis_v1")
-        if self.canyon_search != "legacy" or self.along_street_profile != "legacy":
-            # Same messages as the native ParameterizationFlags (WindModelInputs.h).
+        for pair in (("canyon_vortex", "along_street_projection"), ("canyon_search", "along_street_profile")):
+            if all(getattr(self, name) == "legacy" for name in pair):
+                continue
+            label = " and ".join(pair)
             if self.street_canyon != 1:
-                raise ValueError("canyon_search and along_street_profile require street_canyon=1")
+                raise ValueError(f"{label} require street_canyon=1")
             if self.canyon_end_fade:
-                raise ValueError("canyon_search and along_street_profile cannot be combined with canyon_end_fade")
-            if self.wake == 3 or blend > 0:
-                raise ValueError("canyon_search and along_street_profile cannot be combined with wake=3 or wake_blend")
-        if self.lee_cavity not in _LEE_CAVITY:
-            raise ValueError("lee_cavity must be legacy, reflected_v1 or reflected_gated_v1")
-        if self.lee_cavity != "legacy" and (self.wake != 2 or blend > 0):
-            # Same message as the native ParameterizationFlags (WindModelInputs.h).
+                raise ValueError(f"{label} cannot be combined with canyon_end_fade")
+            if other_wake:
+                raise ValueError(f"{label} cannot be combined with wake=3 or wake_blend")
+        if self.lee_cavity != "legacy" and (self.wake != 2 or self.wake_blend > 0):
             raise ValueError("lee_cavity requires wake=2 without wake_blend")
-        if type(self.district_background) is not bool:
-            raise ValueError("district_background must be a bool")
         if self.tall_buildings and self.wake not in (2, 3):
             raise ValueError("tall_buildings requires wake=2 or wake=3")
         if self.wake == 0 and (self.rooftop or self.street_canyon or self.sidewall):
@@ -304,31 +194,15 @@ class Parameterizations:
         """Write these settings into a prepared native ModelSettings."""
         for name in _FLAG_MAXIMA:
             setattr(model, f"{name}_flag", getattr(self, name))
-        model.wall_roughness = self.wall_roughness
-        model.angle_fade = self.angle_fade
-        model.wake_blend = self.wake_blend
-        model.edge_diffusion = self.edge_diffusion
-        model.edge_diffusion_floor = self.edge_diffusion_floor
-        model.edge_diffusion_keep_far_wake = self.edge_diffusion_keep_far_wake
-        model.canyon_end_fade = self.canyon_end_fade
-        model.district_background = self.district_background
-        model.canyon_vortex = _CANYON_VORTEX.index(self.canyon_vortex)
-        model.along_street_projection = _ALONG_STREET.index(self.along_street_projection)
-        model.canyon_search = _CANYON_SEARCH.index(self.canyon_search)
-        model.along_street_profile = _ALONG_PROFILE.index(self.along_street_profile)
-        model.lee_cavity = _LEE_CAVITY.index(self.lee_cavity)
+        for name in _PLAIN:
+            setattr(model, name, getattr(self, name))
+        for name, codes in _CHOICES.items():
+            setattr(model, name, codes[getattr(self, name)])
 
     @classmethod
     def _from_model(cls, model):
         """The settings a native ModelSettings carries."""
+        choices = {name: {code: choice for choice, code in codes.items()} for name, codes in _CHOICES.items()}
         return cls(**{name: getattr(model, f"{name}_flag") for name in _FLAG_MAXIMA},
-                   wall_roughness=model.wall_roughness, angle_fade=model.angle_fade, wake_blend=model.wake_blend,
-                   edge_diffusion=model.edge_diffusion, edge_diffusion_floor=model.edge_diffusion_floor,
-                   edge_diffusion_keep_far_wake=bool(model.edge_diffusion_keep_far_wake),
-                   canyon_end_fade=bool(model.canyon_end_fade),
-                   district_background=bool(model.district_background),
-                   canyon_vortex=_CANYON_VORTEX[model.canyon_vortex],
-                   along_street_projection=_ALONG_STREET[model.along_street_projection],
-                   canyon_search=_CANYON_SEARCH[model.canyon_search],
-                   along_street_profile=_ALONG_PROFILE[model.along_street_profile],
-                   lee_cavity=_LEE_CAVITY[model.lee_cavity])
+                   **{name: getattr(model, name) for name in _PLAIN},
+                   **{name: names[getattr(model, name)] for name, names in choices.items()})

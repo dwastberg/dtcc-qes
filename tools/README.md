@@ -15,6 +15,5 @@ The tools distributed with the package build, test and release it:
 The other scripts in this directory are study tools: they ran the grid,
 precision, solver-control and benchmark studies whose reports are in `docs/`
 and whose evidence is in `docs/data`. They are kept for reproduction, are not
-part of the source distribution, and their tests carry the `archive` pytest
-marker (`pytest -m "not archive"` runs the package tests only).
+part of the source distribution.
 `experiment_tools/` holds the utilities of the validation experiments.

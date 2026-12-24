@@ -186,7 +186,7 @@ def demo(arm, omp):
         outcome["record"]["cells"] = int(np.prod(model._prepared.domain["shape"]))
         raise Done
 
-    comfort_dataset._directional_assessment_fast = probe
+    comfort_dataset._directional_assessment = probe
     settings = comfort_check.demo_settings()
     try:
         datasets.qes_wind_comfort(

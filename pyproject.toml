@@ -52,7 +52,7 @@ sdist.include = [
     "/tools/vertical_grid_diagnostics.cpp", "/tools/vertical_grid_diagnostics.h",
     "/tools/vertical_grid_study.cpp",
     "/docs/angle-fade.md", "/docs/building-contacts.md", "/docs/district-background.md",
-    "/docs/edge-diffusion.md", "/docs/SAMPLING_DIAGNOSTICS.md",
+    "/docs/edge-diffusion.md", "/docs/parameterizations.md", "/docs/SAMPLING_DIAGNOSTICS.md",
     "/docs/solver-control.md", "/docs/solver-control-requalification.md", "/docs/spreading-wake.md",
     "/docs/tall-buildings.md", "/docs/upstream-license-report.md", "/docs/validation.md",
     "/docs/wind-comfort.md", "/docs/wind-comfort-dataset.md", "/docs/wind-profiles.md",

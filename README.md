@@ -179,6 +179,7 @@ cavities, street canyons and wakes, then applies a mass-consistency correction.
 The default modified Röckle wake (`wake=2`) includes tall-building effects,
 smoothing at zone edges and a wind-speed reduction in dense districts.
 `wind.Parameterizations` configures these models in the direct API.
+[Building parameterizations](docs/parameterizations.md) ·
 [Default model and validation](docs/validation.md#default-model-package) ·
 [Experimental spreading wake](docs/spreading-wake.md)
 

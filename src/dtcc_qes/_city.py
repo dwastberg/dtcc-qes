@@ -14,7 +14,7 @@ from dtcc_core.model import Building, BuildingPart, City, Surface, Terrain
 
 from . import _qes
 from .parameterizations import Parameterizations
-from ._grid import MAX_AXIS_CELLS, accumulation_tolerance, cell_centres, exceeds_index_limit
+from ._grid import MAX_AXIS_CELLS, accumulation_tolerance, cell_centres, exceeds_index_limit, uniform_faces
 from ._validation import real as number
 from .vertical_grid import effective_faces
 from ._turbulence_domain import (check_turbulence_faces, extend_turbulence_faces,
@@ -277,18 +277,12 @@ def default_domain_top(heights, reference_height, vertical_clearance, spacing, *
     return top if turbulence_reference is None else max(top, turbulence_top(turbulence_reference, spacing))
 
 
-def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, resolution,
-                   bounds, horizontal_padding, vertical_clearance, max_cells, terrain, vertical_grid=None,
-                   turbulence=False, _footprints=None, _finalize_cache=None):
-    if not isinstance(turbulence, bool):
-        raise ValueError("turbulence must be a bool")
-    z_ref = turbulence_reference_height(city.heights, roughness_length) if turbulence else None
-    if city.has_terrain and terrain is None:
-        raise ValueError("City has terrain; pass terrain='flat' or a ground elevation to explicitly accept flattening")
+def _flat_ground(city, bounds, terrain, footprints):
+    """(ground elevation, source base ranges) after the flatness checks."""
     if not city.rings and bounds is None:
         raise ValueError("An empty city requires explicit grid bounds")
-    base_ranges = city.base_ranges if _footprints is None else tuple(s.base_range for s in _footprints.sources)
-    base_ids = city.source_ids if _footprints is None else tuple(s.source_id for s in _footprints.sources)
+    base_ranges = city.base_ranges if footprints is None else tuple(s.base_range for s in footprints.sources)
+    base_ids = city.source_ids if footprints is None else tuple(s.source_id for s in footprints.sources)
     base = min((lo for lo, _ in base_ranges), default=bounds[2] if bounds else 0.0)
     if terrain is None:
         for source_id, (lo, hi) in zip(base_ids, base_ranges):
@@ -300,13 +294,15 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
         base = bounds[2]
     if bounds and abs(bounds[2] - base) > BASE_TOLERANCE:
         raise ValueError("Grid zmin must equal the flat ground elevation")
-    spacing = float(np.float32(resolution))
-    fixed_top = bounds is not None and bounds[5] is not None
+    return base, base_ranges
+
+
+def _horizontal_extents(city, bounds, base, top, horizontal_padding, spacing):
+    """(origin, extents, padding) of the requested domain; padding is None with explicit bounds."""
     if bounds:
         origin = (bounds[0], bounds[1], base)
         extents = (bounds[3] - origin[0], bounds[4] - origin[1],
-                   bounds[5] - base if fixed_top else
-                   default_domain_top(city.heights, reference_height, vertical_clearance, spacing))
+                   top if bounds[5] is None else bounds[5] - base)
         padding = None
     else:
         xy = np.concatenate(city.rings)
@@ -315,51 +311,59 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
             raise ValueError(f"Horizontal padding exceeds the native {MAX_AXIS_CELLS}-cell dimension limit")
         lower, upper = xy.min(axis=0) - padding, xy.max(axis=0) + padding
         origin = (float(lower[0]), float(lower[1]), base)
-        extents = (float(upper[0] - lower[0]), float(upper[1] - lower[1]),
-                   default_domain_top(city.heights, reference_height, vertical_clearance, spacing))
-    automatic_metadata = None
-    regeneration = None
-    if vertical_grid is not None and vertical_grid.mode == "auto":
-        from ._auto_grid import AutomaticGridFitError, generate_auto_layers
-        settings = vertical_grid._automatic
-        try:
-            layers, automatic_metadata = generate_auto_layers(settings,
-                resolution=spacing, top=extents[2], heights=city.heights)
-        except AutomaticGridFitError as error:
-            # A valid wind-only prefix is always retained. Only endpoint-fit
-            # failures can be recovered by selecting a higher initial top.
-            if not turbulence or fixed_top:
-                raise
-            target = max(default_domain_top(city.heights, reference_height, vertical_clearance,
-                spacing, turbulence_reference=z_ref), error.minimum_top)
-            for attempt in range(1,10001):
-                try:
-                    layers, automatic_metadata = generate_auto_layers(settings,
-                        resolution=spacing, top=target, heights=city.heights)
-                    break
-                except AutomaticGridFitError as retry:
-                    # The generator supplies the next feasible endpoint for
-                    # its fine band/count. Each retry must make progress.
-                    if retry.minimum_top <= target:
-                        raise ValueError("Turbulence regeneration cannot make endpoint progress") from retry
-                    target = retry.minimum_top
-            else:
-                raise ValueError("Turbulence regeneration exceeds the 10000-attempt limit")
-            regeneration = dict(reason=str(error), requested_top=extents[2],
-                                generated_top=target, generated_layers=len(layers), attempts=attempt)
-    else:
-        layers = None if vertical_grid is None else vertical_grid.layers
-    if layers is not None and automatic_metadata is None:
-        requested_top = vertical_grid.faces[-1]
-        if fixed_top:
-            # Compare the requested physical endpoints before float32 narrowing.
-            # Permit only float64 subtraction error in translated global bounds.
-            tolerance = 4 * max(abs(np.spacing(origin[2])), abs(np.spacing(bounds[5])),
-                                abs(np.spacing(requested_top)))
-            if abs(requested_top - extents[2]) > tolerance:
-                raise ValueError("Explicit z_faces top must match bounds height above flat ground")
-        elif requested_top < extents[2]:
-            raise ValueError("Explicit z_faces top must cover the required clearance and reference height")
+        extents = (float(upper[0] - lower[0]), float(upper[1] - lower[1]), top)
+    return origin, extents, padding
+
+
+def _automatic_layers(settings, city, spacing, top, raised_top):
+    """(layers, metadata, regeneration record) of the automatic grid.
+
+    ``raised_top`` is the first top to retry with when the endpoint fit fails, or
+    None when the top may not be raised.
+    """
+    from ._auto_grid import AutomaticGridFitError, generate_auto_layers
+    try:
+        layers, metadata = generate_auto_layers(settings,
+            resolution=spacing, top=top, heights=city.heights)
+        return layers, metadata, None
+    except AutomaticGridFitError as error:
+        # A valid wind-only prefix is always retained. Only endpoint-fit
+        # failures can be recovered by selecting a higher initial top.
+        if raised_top is None:
+            raise
+        target = max(raised_top, error.minimum_top)
+        for attempt in range(1,10001):
+            try:
+                layers, metadata = generate_auto_layers(settings,
+                    resolution=spacing, top=target, heights=city.heights)
+                break
+            except AutomaticGridFitError as retry:
+                # The generator supplies the next feasible endpoint for
+                # its fine band/count. Each retry must make progress.
+                if retry.minimum_top <= target:
+                    raise ValueError("Turbulence regeneration cannot make endpoint progress") from retry
+                target = retry.minimum_top
+        else:
+            raise ValueError("Turbulence regeneration exceeds the 10000-attempt limit")
+        regeneration = dict(reason=str(error), requested_top=top,
+                            generated_top=target, generated_layers=len(layers), attempts=attempt)
+        return layers, metadata, regeneration
+
+
+def _check_explicit_top(requested_top, fixed_top, extents, origin, bounds):
+    if fixed_top:
+        # Compare the requested physical endpoints before float32 narrowing.
+        # Permit only float64 subtraction error in translated global bounds.
+        tolerance = 4 * max(abs(np.spacing(origin[2])), abs(np.spacing(bounds[5])),
+                            abs(np.spacing(requested_top)))
+        if abs(requested_top - extents[2]) > tolerance:
+            raise ValueError("Explicit z_faces top must match bounds height above flat ground")
+    elif requested_top < extents[2]:
+        raise ValueError("Explicit z_faces top must cover the required clearance and reference height")
+
+
+def _cell_counts(extents, spacing, layers, max_cells):
+    """Physical (nx, ny, nz) within the native limits."""
     counts = []
     for axis, extent in zip("xyz", extents):
         if axis == "z" and layers is not None:
@@ -374,63 +378,132 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
         raise ValueError("Grid needs at least three cells in x/y and two in z")
     if nx * ny * nz > max_cells or exceeds_index_limit(nx, ny, nz):
         raise ValueError("Grid exceeds max_cells or the native index limit; increase resolution or reduce bounds")
-    effective = tuple(count * spacing for count in counts)
-    # Match QES's accumulated float32 vertical coordinates for the roof check.
+    return nx, ny, nz
+
+
+def _with_turbulence_margin(faces, layers, spacing, z_ref, nx, ny, max_cells, *, explicit, default_top, regeneration):
+    """Check or extend the layers for QES-Turb's reference height.
+
+    Returns (faces, layers, turbulence metadata, changes to the vertical metadata).
+    """
+    nz = original_count = len(faces) - 1
+    thickness = spacing if layers is None else layers[-1]
+    changes = {}
+    if explicit:
+        check_turbulence_faces(faces, z_ref, last_thickness=thickness, nx=nx, ny=ny, max_cells=max_cells)
+    else:
+        faces = extend_turbulence_faces(faces, z_ref, thickness, nx=nx, ny=ny, max_cells=max_cells)
+        nz = len(faces)-1
+        if layers is not None and nz != original_count:
+            layers = np.r_[layers, np.full(nz-original_count, layers[-1], dtype=np.float64)]
+            # Constant thickness inherits the final layer's valid minimum,
+            # aspect, growth and cap constraints: all upper caps are
+            # nondecreasing. Revalidate native arithmetic on the final grid.
+            faces = effective_faces(layers)
+            planned = np.r_[0., np.cumsum(layers)]
+            gamma = accumulation_tolerance(nz)
+            changes.update(planned_faces=planned.tolist(),
+                solver_layer_thicknesses=layers.astype(np.float32).astype(float).tolist(),
+                endpoint_fit=dict(method="prefix-preserving constant tail", tail_start_index=original_count,
+                    requested_top=float(planned[-1]), planned_top=float(planned[-1]),
+                    effective_top=float(faces[-1]), coordinate_error=float(faces[-1])-float(planned[-1]),
+                    accumulation_tolerance=gamma*float(planned[-1])))
+    metadata = dict(reference_height=z_ref, required_top=float(faces[-1]),
+        default_top=default_top, effective_top=float(faces[-1]),
+        raised=bool(nz > original_count or regeneration is not None), added_layers=nz-original_count,
+        lower_layers_preserved=regeneration is None,
+        extension_policy="check_only" if explicit else "constant_last_thickness")
+    if regeneration is not None:
+        metadata.update(extension_policy="regenerated_then_constant_last_thickness", regeneration=regeneration)
+    return faces, layers, metadata, changes
+
+
+def _native_rings(city, origin, effective, faces, spacing):
+    """(rings, ring offsets) in the local frame, checked at float32 precision."""
+    top_centre = float(np.float32(0.5) * (faces[-2] + faces[-1]))
+    upper = np.asarray(effective[:2]) - 2 * spacing
+    local_rings, narrowed_polygons, offsets = [], [], [0]
+    for source_id, ring, height in zip(city.source_ids, city.rings, city.heights):
+        local = ring - np.asarray(origin[:2], dtype=np.float64)
+        clearance = f"Building {source_id!r}: footprint needs two cells of clearance inside the effective bounds"
+        narrowed = narrowed_inside(local, spacing, upper, clearance, clearance)
+        if np.float32(height) >= top_centre:
+            raise ValueError(f"Building {source_id!r}: roof needs clearance below the top physical cell centre")
+        polygon = Polygon(narrowed)
+        if (repeated_vertex(narrowed)
+                or not polygon.is_valid or polygon.area <= 0 or polygon.exterior.is_ccw):
+            raise ValueError(f"Building {source_id!r}: footprint loses valid edges or area at float32 precision")
+        local_rings.append(local)
+        narrowed_polygons.append(polygon)
+        offsets.append(offsets[-1] + len(local))
+    reject_intersections(narrowed_polygons, city.source_ids, context=" after float32 conversion")
+    return local_rings, offsets
+
+
+def _finalized(footprints, cache, *, effective_faces, origin, resolution, shape, terrain, max_cells):
+    """finalize_footprints, reusing the result for a grid already seen in this planning run."""
+    from ._footprints import finalize_footprints
+    key = (tuple(map(float, origin)), shape, resolution, tuple(effective_faces.tolist()), terrain, max_cells)
+    if cache is not None and key in cache:
+        return cache[key]
+    final = finalize_footprints(footprints, effective_faces=effective_faces, origin=origin, resolution=resolution,
+                                shape=shape, terrain=terrain, max_cells=max_cells)
+    if cache is not None:
+        cache[key] = final
+    return final
+
+
+def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, resolution,
+                   bounds, horizontal_padding, vertical_clearance, max_cells, terrain, vertical_grid=None,
+                   turbulence=False, _footprints=None, _finalize_cache=None):
+    if not isinstance(turbulence, bool):
+        raise ValueError("turbulence must be a bool")
+    z_ref = turbulence_reference_height(city.heights, roughness_length) if turbulence else None
+    if city.has_terrain and terrain is None:
+        raise ValueError("City has terrain; pass terrain='flat' or a ground elevation to explicitly accept flattening")
+    base, base_ranges = _flat_ground(city, bounds, terrain, _footprints)
+    spacing = float(np.float32(resolution))
+    fixed_top = bounds is not None and bounds[5] is not None
+    explicit = fixed_top or (vertical_grid is not None and vertical_grid.mode == "explicit")
+    planned_top = default_domain_top(city.heights, reference_height, vertical_clearance, spacing)
+    origin, extents, padding = _horizontal_extents(city, bounds, base, planned_top, horizontal_padding, spacing)
+    layers = automatic_metadata = regeneration = None
+    if vertical_grid is not None and vertical_grid.mode == "auto":
+        raised_top = None if not turbulence or fixed_top else default_domain_top(
+            city.heights, reference_height, vertical_clearance, spacing, turbulence_reference=z_ref)
+        layers, automatic_metadata, regeneration = _automatic_layers(
+            vertical_grid._automatic, city, spacing, extents[2], raised_top)
+    elif vertical_grid is not None:
+        layers = vertical_grid.layers
+        _check_explicit_top(vertical_grid.faces[-1], fixed_top, extents, origin, bounds)
+    nx, ny, nz = _cell_counts(extents, spacing, layers, max_cells)
     if layers is None:
-        faces = np.r_[np.float32(0), np.cumsum(np.full(nz, spacing, dtype=np.float32), dtype=np.float32)]
+        # Match QES's accumulated float32 vertical coordinates for the roof check.
+        faces = uniform_faces(nz, spacing)
         vertical_metadata = dict(mode="uniform", uniform=True)
     else:
         faces = effective_faces(layers)
-        effective = (*effective[:2], float(faces[-1]))
-        vertical_metadata = vertical_grid.to_metadata()
-        if automatic_metadata is not None:
-            vertical_metadata.update(automatic_metadata)
+        vertical_metadata = vertical_grid.to_metadata() | (automatic_metadata or {})
     wind_only_top = float(faces[-1])
+    base_endpoint_fit = vertical_metadata.get("endpoint_fit")
     turbulence_metadata = None
     if turbulence:
-        default_top = extents[2] if regeneration is not None else float(faces[-1])
-        original_count = nz
-        thickness = spacing if layers is None else layers[-1]
-        explicit = fixed_top or (vertical_grid is not None and vertical_grid.mode == "explicit")
-        if explicit:
-            check_turbulence_faces(faces, z_ref, last_thickness=thickness, nx=nx, ny=ny, max_cells=max_cells)
-        else:
-            faces = extend_turbulence_faces(faces, z_ref, thickness, nx=nx, ny=ny, max_cells=max_cells)
-            nz = len(faces)-1
-            if layers is not None and nz != original_count:
-                layers = np.r_[layers, np.full(nz-original_count, layers[-1], dtype=np.float64)]
-                # Constant thickness inherits the final layer's valid minimum,
-                # aspect, growth and cap constraints: all upper caps are
-                # nondecreasing. Revalidate native arithmetic on the final grid.
-                faces = effective_faces(layers)
-                planned = np.r_[0., np.cumsum(layers)]
-                gamma = accumulation_tolerance(nz)
-                vertical_metadata.update(planned_faces=planned.tolist(),
-                    solver_layer_thicknesses=layers.astype(np.float32).astype(float).tolist(),
-                    base_endpoint_fit=vertical_metadata["endpoint_fit"],
-                    endpoint_fit=dict(method="prefix-preserving constant tail", tail_start_index=original_count,
-                        requested_top=float(planned[-1]), planned_top=float(planned[-1]),
-                        effective_top=float(faces[-1]), coordinate_error=float(faces[-1])-float(planned[-1]),
-                        accumulation_tolerance=gamma*float(planned[-1])))
-        counts = [nx,ny,nz]
-        effective = (*effective[:2], float(faces[-1]))
-        turbulence_metadata = dict(reference_height=z_ref, required_top=float(faces[-1]),
-            default_top=default_top, effective_top=float(faces[-1]),
-            raised=bool(nz > original_count or regeneration is not None), added_layers=nz-original_count,
-            lower_layers_preserved=regeneration is None,
-            extension_policy="check_only" if explicit else "constant_last_thickness")
-        if regeneration is not None:
-            turbulence_metadata.update(extension_policy="regenerated_then_constant_last_thickness",
-                                       regeneration=regeneration)
+        faces, layers, turbulence_metadata, changes = _with_turbulence_margin(
+            faces, layers, spacing, z_ref, nx, ny, max_cells, explicit=explicit,
+            default_top=extents[2] if regeneration is not None else wind_only_top, regeneration=regeneration)
+        if changes:
+            vertical_metadata.update(changes, base_endpoint_fit=base_endpoint_fit)
+        nz = len(faces) - 1
+    # Without layers or a turbulence margin the uniform top is count * spacing, not its float32 accumulation.
+    effective = (nx * spacing, ny * spacing,
+                 nz * spacing if layers is None and not turbulence else float(faces[-1]))
     vertical_metadata.update(effective_faces=faces.tolist(),
         min_thickness=float(np.diff(faces).min()), max_thickness=float(np.diff(faces).max()))
     solver_layers = np.full(nz, spacing, dtype=np.float32) if layers is None else layers.astype(np.float32)
     vertical_metadata.update(max_growth_ratio=float(np.max(solver_layers[1:] / solver_layers[:-1])),
         max_thin_cell_aspect_ratio=float(spacing / solver_layers.min()),
         max_tall_cell_aspect_ratio=float(solver_layers.max() / spacing))
-    centres_z = cell_centres(faces)
-    top_requirements = dict(height_datum="metres above flat ground", fixed_top=bool(
-            fixed_top or vertical_grid is not None and vertical_grid.mode == "explicit"),
+    top_requirements = dict(height_datum="metres above flat ground", fixed_top=explicit,
         requested_top=vertical_grid.faces[-1] if vertical_grid is not None and
             vertical_grid.mode == "explicit" else extents[2], effective_top=float(faces[-1]),
         roof_clearance=dict(minimum_top=max(city.heights,default=0.) + max(vertical_clearance,spacing),
@@ -441,32 +514,14 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
         auto_grid_endpoint_fit=None if automatic_metadata is None else dict(
             target_top=regeneration["generated_top"] if regeneration is not None else extents[2],
             effective_top_before_turbulence=wind_only_top,
-            endpoint_fit=vertical_metadata.get("base_endpoint_fit",vertical_metadata["endpoint_fit"]),
-            regeneration=regeneration),
+            endpoint_fit=base_endpoint_fit, regeneration=regeneration),
         turbulence_reference=None if not turbulence else dict(reference_height=z_ref,
             required_layers_above=2, minimum_margin_face=z_ref, effective_margin_face=float(faces[-4])),
         turbulence_rotation_15m=None if not turbulence else dict(minimum_top=15.))
-    vertical_metadata["roof_representation"] = [
-        dict(source_id=source_id, requested_height=height,
-             represented_height=float(faces[np.searchsorted(centres_z, np.float32(height), side="right")]),
-             error=float(faces[np.searchsorted(centres_z, np.float32(height), side="right")]) - height)
-        for source_id, height in zip(city.source_ids, city.heights)
-    ]
     final_footprints = None
     if _footprints is not None:
-        from ._footprints import finalize_footprints
-        cache_key = (
-            (tuple(map(float, origin)), (nz, ny, nx), spacing, tuple(faces.tolist()), terrain, max_cells)
-            if _finalize_cache is not None
-            else None
-        )
-        if cache_key is not None and cache_key in _finalize_cache:
-            final_footprints = _finalize_cache[cache_key]
-        else:
-            final_footprints = finalize_footprints(_footprints, effective_faces=faces,
-                origin=origin, resolution=spacing, shape=(nz,ny,nx), terrain=terrain, max_cells=max_cells)
-            if cache_key is not None:
-                _finalize_cache[cache_key] = final_footprints
+        final_footprints = _finalized(_footprints, _finalize_cache, effective_faces=faces, origin=origin,
+                                      resolution=spacing, shape=(nz, ny, nx), terrain=terrain, max_cells=max_cells)
         local_rings = [np.asarray(c.polygon.exterior.coords)+np.asarray(_footprints.anchor)-origin[:2]
                        for c in final_footprints.solids]
         vertical_metadata["roof_representation"] = [dict(native_id=r["native_id"],
@@ -474,25 +529,15 @@ def prepare_domain(city: CityGeometry, *, reference_height, roughness_length, re
             represented_height=r["represented_roof"], error=r["roof_error"])
             for r in final_footprints.metadata["solids"]]
     else:
-        top_centre = float(np.float32(0.5) * (faces[-2] + faces[-1]))
-        upper = np.asarray(effective[:2]) - 2 * spacing
-        local_rings, narrowed_polygons, offsets = [], [], [0]
-        for source_id, ring, height in zip(city.source_ids, city.rings, city.heights):
-            local = ring - np.asarray(origin[:2], dtype=np.float64)
-            clearance = f"Building {source_id!r}: footprint needs two cells of clearance inside the effective bounds"
-            narrowed = narrowed_inside(local, spacing, upper, clearance, clearance)
-            if np.float32(height) >= top_centre:
-                raise ValueError(f"Building {source_id!r}: roof needs clearance below the top physical cell centre")
-            polygon = Polygon(narrowed)
-            if (repeated_vertex(narrowed)
-                    or not polygon.is_valid or polygon.area <= 0 or polygon.exterior.is_ccw):
-                raise ValueError(f"Building {source_id!r}: footprint loses valid edges or area at float32 precision")
-            local_rings.append(local)
-            narrowed_polygons.append(polygon)
-            offsets.append(offsets[-1] + len(local))
-        reject_intersections(narrowed_polygons, city.source_ids, context=" after float32 conversion")
+        centres_z = cell_centres(faces)
+        vertical_metadata["roof_representation"] = [
+            dict(source_id=source_id, requested_height=height, represented_height=roof, error=roof - height)
+            for source_id, height in zip(city.source_ids, city.heights)
+            for roof in [float(faces[np.searchsorted(centres_z, np.float32(height), side="right")])]
+        ]
+        local_rings, offsets = _native_rings(city, origin, effective, faces, spacing)
     native_grid = _qes.GridConfig()
-    native_grid.nx, native_grid.ny, native_grid.nz = counts
+    native_grid.nx, native_grid.ny, native_grid.nz = nx, ny, nz
     native_grid.cell_size, native_grid.max_cells = spacing, max_cells
     model = _qes.ModelSettings()
     # The Python default model (with its default package), so every product built on a prepared domain
